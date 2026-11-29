@@ -48,6 +48,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [to, setTo] = useState("");
   // The capital ledger's starting amount. Empty runs without a ledger, as before.
   const [capital, setCapital] = useState("35000");
+  // Lots grow with the balance: 1 lot per ₹35,000 (₹70,000 = 2 ...), never down.
+  const [growLots, setGrowLots] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -120,7 +122,13 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
       const res = await fetch("/api/backtest", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ setups: picked, from, to, capital: capital.trim() === "" ? null : Number(capital) }),
+        body: JSON.stringify({
+          setups: picked,
+          from,
+          to,
+          capital: capital.trim() === "" ? null : Number(capital),
+          growLots: capital.trim() !== "" && growLots,
+        }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -172,6 +180,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             onTo={setTo}
             capital={capital}
             onCapital={setCapital}
+            growLots={growLots}
+            onGrowLots={setGrowLots}
             coverage={coverage}
             outOfRange={!!outOfRange}
             busy={busy}
@@ -221,6 +231,8 @@ function Ask({
   onTo,
   capital,
   onCapital,
+  growLots,
+  onGrowLots,
   coverage,
   outOfRange,
   busy,
@@ -238,6 +250,8 @@ function Ask({
   onTo: (v: string) => void;
   capital: string;
   onCapital: (v: string) => void;
+  growLots: boolean;
+  onGrowLots: (v: boolean) => void;
   coverage: ArchiveCoverage | null;
   outOfRange: boolean;
   busy: boolean;
@@ -391,6 +405,19 @@ function Ask({
             onChange={(e) => onCapital(e.target.value)}
             className="w-28 rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink"
           />
+        </label>
+
+        <label
+          className={`flex items-center gap-1.5 self-end pb-1 text-[11.5px] ${capital.trim() === "" ? "text-faint" : "text-ink2"}`}
+          title="1 lot per ₹35,000 of balance (₹70,000 = 2 lots, ₹105,000 = 3 ...), read at each entry. Never comes down after a loss. Stop and ladder stay the same per lot (₹600 ladder = ₹600 a lot). Needs a capital."
+        >
+          <input
+            type="checkbox"
+            checked={growLots && capital.trim() !== ""}
+            disabled={capital.trim() === ""}
+            onChange={(e) => onGrowLots(e.target.checked)}
+          />
+          Lots grow with balance (1 per ₹35k)
         </label>
 
         <button
@@ -590,7 +617,7 @@ function RunRow({
             className="ml-2 rounded-[3px] border border-accent px-1 py-px text-[9.5px] text-accent"
             title={run.ledger ? `Ledger: ₹${Math.round(run.ledger.capital).toLocaleString("en-IN")} → ₹${Math.round(run.ledger.final).toLocaleString("en-IN")}, ${run.ledger.skipped} trades skipped for capital` : "Capital ledger"}
           >
-            ₹{Math.round(run.capitalRupees / 1000)}k ledger
+            ₹{Math.round(run.capitalRupees / 1000)}k ledger{run.lotStepRupees ? " · lots grow" : ""}
           </span>
         ) : null}
       </td>

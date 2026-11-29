@@ -276,6 +276,25 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Lots that grow with the balance (`--capital 35000 --grow-lots`; the dashboard's "Lots grow with balance" box)
+
+As Gaurav asked on 2026-11-29, to see what bigger size does to a year: on a run with a capital
+ledger, the balance buys **1 lot per Rs 35,000** (`ledger.LOT_STEP_RUPEES`) - Rs 35,000 is 1 lot,
+Rs 70,000 two, Rs 1,05,000 three - read at each entry off the balance of closed trades. The count
+**never comes down**: a loss after reaching 2 lots keeps 2 lots.
+
+Each trade's risk is scaled by its lots (`ledger.scale_risk`: `lots`, `rupeesPerTrade`, and the
+pullback stop's `minRiskRupees` / `maxRiskRupees`), so stop, target and ladder sit at the same
+premium points as at 1 lot - the Rs 600 ladder is Rs 600 a lot, R 650 is Rs 650 a lot. Profit and
+charges grow with the quantity. A trade whose premium at that size does not fit in what is free is
+skipped (`not enough capital (ledger)`), never taken at fewer lots. Book-wide rupee limits (the -DL
+daily loss limit, the -CAP/-35K budget) are not scaled. The NIFTY opening-range rule (ORB) has its
+own replay and stays at 1 lot.
+
+Trades record `context.lots`; the ledger's day rows carry `lots`, its report `lotStepRupees` and
+`lots`. The lot step joins the run id only when set (`|lotstep=35000`, mirrored in `key.ts`).
+`tests/test_lot_growth.py`, `scripts/test-ledger-ts.mjs`.
+
 ## Backtest-only rules: NIFTY on the ATR600 exit (`--setups A-NATR2 B-NATR2 C-NATR2`, `A-NATR1 B-NATR1 C-NATR1`, `B-NLVL2`, `B-NLVL1`)
 
 As Gaurav chose them on 2026-11-29, after the A/B/C-NIFTY v1 run (28 Oct 2025 - 13 Nov 2026: 934
@@ -464,6 +483,7 @@ python tests/test_pivot_skew.py  5x for R1/R3/S1/S3, any for R2/S2/P: the pick, 
 python tests/test_step_cost.py   v11 / v7: skip when one price step across the lot is over 0.2R
 python tests/test_nifty_abc.py   A/B/C-NIFTY: the scan on the index, 1 per setup/day, R 650, 0 DTE, OPTIDX gate
 python tests/test_nifty_atr.py   -NATR2/-NATR1/-NLVL: NIFTY ATR stop, re-arm, 2 a day, no expiry day, B pivots
+python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, never down, risk scaled per lot
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

@@ -55,8 +55,10 @@ def execute(run, conn, db):
     floors = run.get("gateFloors") or S.GATE_FLOORS
     # The capital ledger's starting amount, when the run was asked with one.
     capital = run.get("capitalRupees") or None
+    # Lots growing with the balance (1 lot per this many rupees), when asked for.
+    lot_step = (run.get("lotStepRupees") or None) if capital else None
     _, payload = fingerprint(setup_ids, start, end, floors,
-                             data_revision(conn, start, end, setup_ids), capital)
+                             data_revision(conn, start, end, setup_ids), capital, lot_step)
     results.record_conditions(db, run_id, payload)
 
     log(f"run {run_id}: setups {describe(setup_ids)} from {start} to {end}")
@@ -65,7 +67,8 @@ def execute(run, conn, db):
         results.set_progress(db, run_id, done, total, day)
 
     positions, report = run_range(conn, setup_ids, start, end,
-                                  floors, log=None, on_progress=on_progress, capital=capital)
+                                  floors, log=None, on_progress=on_progress, capital=capital,
+                                  lot_step=lot_step)
     results.save_results(db, run_id, positions, report)
 
     summary = report["summary"]

@@ -9,8 +9,19 @@ from then on its balance decides which trades are taken:
              the balance less the premium already sitting in open trades. A
              trade that does not fit is skipped, never made room for by closing
              another, and counted as `not enough capital (ledger)`.
-  size       1 lot, always - the balance decides whether a trade fits, never
-             how big it is, so a run stays comparable with every other run.
+  size       1 lot - the balance decides whether a trade fits, never how big
+             it is, so a run stays comparable with every other run. Unless the
+             run asks for lots to grow (below).
+
+Lots that grow with the balance (2026-11-29, as Gaurav asked for it): with a lot
+step of Rs 35,000, the balance buys 1 lot per Rs 35,000 - Rs 35,000 is 1 lot,
+Rs 70,000 two, Rs 105,000 three - read at each entry off the balance of closed
+trades. The count never comes down: a loss after reaching 2 lots keeps 2 lots.
+The trade's risk is scaled with it - rupees per trade (and the pullback stop's
+floor and cap) times the lots - so the stop, target and ladder sit at the same
+premium points as at 1 lot: the Rs 600 ladder is Rs 600 a lot. A trade whose
+premium at that size does not fit in what is free is skipped, as before; it is
+never taken at fewer lots.
 
 Money moves when a trade closes, at its exit minute, before that minute's new
 signals are looked at - a stop at 10:04 frees its premium for a signal at 10:04.
@@ -22,15 +33,41 @@ days spent below a previous peak. A balance at or under zero takes nothing more.
 """
 from . import charges
 
+# The balance that buys one more lot, when a run asks for lots to grow.
+LOT_STEP_RUPEES = 35000
+
+# Risk amounts quoted per lot, scaled with the lot count.
+_PER_LOT_RUPEES = ("rupeesPerTrade", "minRiskRupees", "maxRiskRupees")
+
+
+def scale_risk(risk, lots):
+    """A trade's risk at `lots` x its rule's lots: every rupee amount quoted per
+    trade grows with it, so every distance in premium points stays the same."""
+    if lots == 1:
+        return risk
+    out = dict(risk, lots=risk["lots"] * lots)
+    for key in _PER_LOT_RUPEES:
+        if out.get(key) is not None:
+            out[key] = out[key] * lots
+    return out
+
+
+def scale_strategy(strategy, lots):
+    """The rule with its risk at `lots`. Its per-leg overrides (`legRisk`) carry no
+    rupee amounts, so they apply on top unchanged."""
+    return strategy if lots == 1 else dict(strategy, risk=scale_risk(strategy["risk"], lots))
+
 
 def premium_of(position):
     return position.entry * position.qty
 
 
 class Ledger:
-    def __init__(self, capital):
+    def __init__(self, capital, lot_step=None):
         self.capital = float(capital)
         self.balance = self.capital
+        self.lot_step = float(lot_step) if lot_step else None
+        self.lots = self._lots_for(self.capital)
         self.peak = self.capital
         self.low = self.capital
         self.max_drawdown = 0.0          # rupees, <= 0
@@ -38,6 +75,18 @@ class Ledger:
         self.skipped = 0
         self.days = []
         self._day = None
+
+    # ---- the size ----
+    def _lots_for(self, balance):
+        if self.lot_step is None:
+            return 1
+        return max(1, int(balance // self.lot_step))
+
+    def lots_now(self):
+        """The lots the next trade is sized at: one per lot step of the balance,
+        never fewer than already reached. Always 1 without a lot step."""
+        self.lots = max(self.lots, self._lots_for(self.balance))
+        return self.lots
 
     # ---- the day ----
     def start_day(self, day):
@@ -48,6 +97,7 @@ class Ledger:
         if self._day is None:
             return
         self._day["close"] = round(self.balance, 2)
+        self._day["lots"] = self.lots
         self._day["pnl"] = round(self._day["pnl"], 2)
         self._day["charges"] = round(self._day["charges"], 2)
         self.days.append(self._day)
@@ -101,5 +151,7 @@ class Ledger:
             "maxDrawdownPct": round(self.max_drawdown_pct, 2),
             "longestUnderwaterDays": longest,
             "skipped": self.skipped,
+            "lotStepRupees": self.lot_step,
+            "lots": self.lots,
             "days": self.days,
         }
