@@ -28,7 +28,7 @@ from collections import defaultdict
 
 from . import atr_stop, charges, db, orb, pullback_stop, what_if
 from .adr import adr_pct
-from .ledger import Ledger
+from .ledger import Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
 from .fills import step_position
 from .gate import CLEAR, assess, contract_tick, fill_price, step_too_costly
@@ -344,8 +344,11 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         # The pullback-stop variant's stop is on the stock, so its minute bar
         # is looked at before the option's. No-op for every other rule.
         pullback_stop.watch_stock(position, bar_at[position.symbol].get(minute), minute)
+        # A trade sized above its rule's lots (the ledger's growing lots) reads its
+        # rule's risk at that size, as it was opened.
         risk, apply = pullback_stop.exit_rule(
-            position, risk_of(STRATEGIES[position.strategy_id], position.setup))
+            position, scale_risk(risk_of(STRATEGIES[position.strategy_id], position.setup),
+                                 position.context.get("lots", 1)))
         risk = atr_stop.ladder_risk(position, risk)
         if extra is not None:
             risk = what_if.risk_for(risk, extra)
@@ -456,10 +459,12 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                     notes["rejected"][f"{book_cap} a day reached (all setups)"] += 1
                     continue
 
+                # The ledger's growing lots: read now, off the balance of closed trades.
+                lots = ledger.lots_now() if ledger is not None else 1
                 position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
                                      minute, floors, option_data, gate_cache, notes,
                                      bar_at[symbol],
-                                     atrs[symbol].value if symbol in atrs else None)
+                                     atrs[symbol].value if symbol in atrs else None, lots)
                 if position is None:
                     continue
                 # Over budget: skipped, never made room for by closing an open trade.
@@ -539,8 +544,18 @@ def day_net(closed):
 
 
 def _try_fill(conn, day, prev, strategy, signal, plan, minute, floors,
-              option_data, gate_cache, notes, spot_bars=None, atr=None):
+              option_data, gate_cache, notes, spot_bars=None, atr=None, lots=1):
     """Picks the contract, runs the gate, and opens the position - or explains why not."""
+    position = _fill(conn, day, prev, scale_strategy(strategy, lots), signal, plan, minute, floors,
+                     option_data, gate_cache, notes, spot_bars, atr)
+    if position is not None and lots != 1:
+        position.context["lots"] = lots
+    return position
+
+
+def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
+          option_data, gate_cache, notes, spot_bars=None, atr=None):
+    """_try_fill at a given size: `strategy` already carries the trade's lots."""
     side = option_type(strategy, signal.setup)
     # This setup's risk: the strategy's, with its leg's own overrides (legRisk).
     leg_risk = risk_of(strategy, signal.setup)
@@ -651,7 +666,7 @@ def _try_fill(conn, day, prev, strategy, signal, plan, minute, floors,
 
 # ---------------- the run ----------------
 
-def run_key(setup_ids, start, end, capital=None):
+def run_key(setup_ids, start, end, capital=None, lot_step=None):
     """A run's id, from the three things the person actually chose.
 
     Deliberately *not* a hash of everything that decides the result. The
@@ -672,10 +687,13 @@ def run_key(setup_ids, start, end, capital=None):
     # before the ledger keeps its id. `lib/backtest/key.ts` does the same.
     if capital:
         base += f"|capital={int(round(capital))}"
+    # Lots growing with the balance: its own run, the same way.
+    if lot_step:
+        base += f"|lotstep={int(round(lot_step))}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
-def fingerprint(setup_ids, start, end, floors, data_revision, capital=None):
+def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_step=None):
     """(run id, everything that decided the result) - the latter stored for the record."""
     setup_ids = sorted(setup_ids)
     strategy_ids, _ = selection(setup_ids)
@@ -690,9 +708,11 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None):
         "dataRevision": data_revision,
         "capitalRupees": capital or None,
     }
+    if lot_step:
+        payload["lotStepRupees"] = lot_step
     blob = json.dumps(payload, sort_keys=True, default=str)
     payload["conditions"] = hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
-    return run_key(setup_ids, start, end, capital), payload
+    return run_key(setup_ids, start, end, capital, lot_step), payload
 
 
 def data_revision(conn, start, end, setup_ids=()):
@@ -762,7 +782,8 @@ def summarise(positions):
     }
 
 
-def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None):
+def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None,
+              lot_step=None):
     """Replays every trading day in [start, end]. Returns (positions, report).
 
     `setup_ids` names the legs to replay - A, B, C or any mix. One leg at a time
@@ -782,7 +803,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     by_setup = defaultdict(int)
 
     # The capital ledger, when the run has a capital: carried across every day.
-    ledger = Ledger(capital) if capital else None
+    ledger = Ledger(capital, lot_step) if capital else None
 
     for i, day in enumerate(days, 1):
         if ledger is not None:

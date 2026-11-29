@@ -194,6 +194,7 @@ def queue_run(db, run_id, payload, setup_ids, start, end, requested_by=None):
             "dataRevision": payload["dataRevision"],
             "conditions": payload["conditions"],
             "capitalRupees": payload.get("capitalRupees"),
+            "lotStepRupees": payload.get("lotStepRupees"),
             "status": "queued",
             "progress": {"done": 0, "total": None, "day": None},
             "requestedBy": requested_by,

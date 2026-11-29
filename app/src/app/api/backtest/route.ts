@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { mongoMessage } from "@/lib/mongo";
-import { runKey } from "@/lib/backtest/key";
+import { LOT_STEP_RUPEES, runKey } from "@/lib/backtest/key";
 import {
   deleteRun,
   ensureIndexes,
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { setups?: unknown; from?: unknown; to?: unknown; capital?: unknown };
+  let body: { setups?: unknown; from?: unknown; to?: unknown; capital?: unknown; growLots?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -103,7 +103,9 @@ export async function POST(request: NextRequest) {
 
   try {
     await ensureIndexes();
-    const id = runKey(ids, from, to, capital);
+    // Lots growing with the balance (1 per ₹35,000) only means something on a ledger.
+    const lotStep = capital !== null && body.growLots === true ? LOT_STEP_RUPEES : null;
+    const id = runKey(ids, from, to, capital, lotStep);
     const setups = [...new Set(ids)].sort();
     const strategyIds = strategiesFor(setups);
     const catalogue = listSetups();
@@ -123,6 +125,7 @@ export async function POST(request: NextRequest) {
       dataRevision: "",
       requestedBy: null,
       capitalRupees: capital === null ? null : Math.round(capital),
+      lotStepRupees: lotStep,
     });
 
     return ok({ run, created, queued: created || run.status === "queued" });

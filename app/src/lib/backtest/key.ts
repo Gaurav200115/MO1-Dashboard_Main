@@ -18,10 +18,21 @@ import { createHash } from "node:crypto";
  * had picked the job up. What the key leaves out is recorded on the run instead
  * (`dataRevision`, `gateFloors`, the rule versions) and shown beside it.
  */
-export function runKey(setupIds: string[], from: string, to: string, capital?: number | null): string {
+/** The balance that buys one more lot when a run's lots grow (backtest/ledger.py LOT_STEP_RUPEES). */
+export const LOT_STEP_RUPEES = 35000;
+
+export function runKey(
+  setupIds: string[],
+  from: string,
+  to: string,
+  capital?: number | null,
+  lotStep?: number | null
+): string {
   let base = [[...setupIds].sort().join(","), from, to].join("|");
   // A run with a capital ledger is its own run: the capital joins the id, and
   // only when set, so every run made before the ledger keeps its id.
   if (capital) base += `|capital=${Math.round(capital)}`;
+  // Lots growing with the balance: its own run, the same way (runner.run_key).
+  if (lotStep) base += `|lotstep=${Math.round(lotStep)}`;
   return createHash("sha1").update(base, "utf8").digest("hex").slice(0, 16);
 }

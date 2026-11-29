@@ -81,6 +81,8 @@ export interface BacktestRun {
   chargesBroker?: string;
   /** The capital ledger's starting amount, when the run was asked with one. */
   capitalRupees?: number | null;
+  /** Lots growing with the balance: 1 lot per this many rupees (₹35,000), never down. */
+  lotStepRupees?: number | null;
   /** The capital ledger (backtest/ledger.py), on runs with a capital. */
   ledger?: LedgerReport | null;
 }
@@ -95,6 +97,8 @@ export interface LedgerDay {
   trades: number;
   /** Signals skipped because their premium did not fit in what was left. */
   skipped: number;
+  /** Lots the next trade would be sized at, at the day's close (growing-lots runs). */
+  lots?: number;
 }
 
 export interface LedgerReport {
@@ -107,6 +111,10 @@ export interface LedgerReport {
   maxDrawdownPct: number;
   longestUnderwaterDays: number;
   skipped: number;
+  /** Set when lots grew with the balance: the rupees that buy each lot. */
+  lotStepRupees?: number | null;
+  /** Lots reached by the end of the run (never comes down). */
+  lots?: number;
   days: LedgerDay[];
 }
 

@@ -10,10 +10,12 @@ import type { LedgerDay, LedgerReport } from "@/lib/backtest/store";
  * is the whole run - the page's filters do not apply to it.
  *
  * The balance decided the trades: a signal whose premium did not fit in what was
- * left after the open trades was skipped (counted per day). 1 lot always.
+ * left after the open trades was skipped (counted per day). 1 lot, unless the run
+ * asked for lots to grow: 1 per ₹35,000 of balance, never coming down.
  */
 export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
   const [openMonth, setOpenMonth] = useState<string | null>(null);
+  const grows = !!ledger.lotStepRupees;
 
   const months = useMemo(() => {
     const byMonth = new Map<string, LedgerDay[]>();
@@ -33,6 +35,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
       trades: days.reduce((s, d) => s + d.trades, 0),
       skipped: days.reduce((s, d) => s + d.skipped, 0),
       charges: days.reduce((s, d) => s + d.charges, 0),
+      lots: days[days.length - 1].lots ?? 1,
     }));
   }, [ledger.days]);
 
@@ -44,11 +47,15 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
         <h3 className="text-[11px] font-bold uppercase tracking-[0.13em] text-muted">Capital ledger</h3>
         <span className="text-[10.5px] text-faint">
           Whole run, after charges. A trade was taken only if its premium fitted in the balance left
-          after open trades; 1 lot always. The filters above do not apply here.
+          after open trades;{" "}
+          {grows
+            ? `lots grew with the balance, 1 per ${rupees(ledger.lotStepRupees ?? 0)}, never coming down.`
+            : "1 lot always."}{" "}
+          The filters above do not apply here.
         </span>
       </div>
 
-      <div className="grid gap-2 px-4 py-3 sm:grid-cols-3 xl:grid-cols-7">
+      <div className={`grid gap-2 px-4 py-3 sm:grid-cols-3 ${grows ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}>
         <Stat label="Started with" value={rupees(ledger.capital)} />
         <Stat label="Ended with" value={rupees(ledger.final)} hint={signed(change)} tone={change} />
         <Stat label="Highest" value={rupees(ledger.peak)} />
@@ -61,6 +68,9 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
         />
         <Stat label="Longest below a high" value={`${ledger.longestUnderwaterDays} days`} />
         <Stat label="Skipped, no capital" value={String(ledger.skipped)} hint="signals that did not fit" />
+        {grows ? (
+          <Stat label="Lots at the end" value={String(ledger.lots ?? 1)} hint={`1 per ${rupees(ledger.lotStepRupees ?? 0)}`} />
+        ) : null}
       </div>
 
       <BalanceChart days={ledger.days} capital={ledger.capital} />
@@ -77,6 +87,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
               <th className="px-3 py-1 text-right font-bold">Change</th>
               <th className="px-3 py-1 text-right font-bold">Trades</th>
               <th className="px-3 py-1 text-right font-bold">Skipped</th>
+              {grows ? <th className="px-3 py-1 text-right font-bold">Lots</th> : null}
               <th className="px-3 py-1" />
             </tr>
           </thead>
@@ -95,6 +106,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
                   <td className={`px-3 py-1.5 text-right font-mono ${tone(m.close - m.open)}`}>{signed(m.close - m.open)}</td>
                   <td className="px-3 py-1.5 text-right font-mono">{m.trades}</td>
                   <td className="px-3 py-1.5 text-right font-mono text-muted">{m.skipped || "—"}</td>
+                  {grows ? <td className="px-3 py-1.5 text-right font-mono">{m.lots}</td> : null}
                   <td className="px-3 py-1.5 text-[10.5px] text-faint">{openMonth === m.month ? "hide days" : "days"}</td>
                 </tr>
                 {openMonth === m.month
@@ -109,6 +121,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
                         <td className={`px-3 py-1 text-right font-mono ${tone(d.close - d.open)}`}>{signed(d.close - d.open)}</td>
                         <td className="px-3 py-1 text-right font-mono">{d.trades}</td>
                         <td className="px-3 py-1 text-right font-mono text-muted">{d.skipped || "—"}</td>
+                        {grows ? <td className="px-3 py-1 text-right font-mono">{d.lots ?? 1}</td> : null}
                         <td />
                       </tr>
                     ))
