@@ -260,6 +260,12 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     if index:
         coverage = {index: db.index_coverage(conn, day, index)}
         full = db.INDEX_SERIES_PER_DAY
+        # -NATR2 / -NATR1 / -NLVL2 / -NLVL1: no entries on the weekly expiry day.
+        # Nothing is held overnight, so a day without entries is a day without trades.
+        if any(st["params"].get("skipExpiryDay") for st in strategies) \
+                and db.index_entry_expiry(conn, day, index) == day:
+            notes["skipped"]["weekly expiry day - no entries"] += 1
+            return [], notes
         plans = _index_plans(conn, day, prev, strategies, index)
     else:
         universe = db.option_universe(conn, day)
@@ -425,6 +431,14 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 
                 notes["signals"] += 1
                 notes["bySetup"][signal.setup] += 1
+
+                # -NLVL2 / -NLVL1: the leg trades only off the pivots listed for it
+                # (B: the level it crosses). Turned away here, it is not taken and
+                # does not count toward the day's entries; the leg has re-armed.
+                pivots = strategy["params"].get("legPivots", {}).get(leg_of(strategy, signal.setup))
+                if pivots is not None and signal.level.pivot not in pivots:
+                    notes["rejected"][f"level {signal.level.pivot} not in {'/'.join(pivots)}"] += 1
+                    continue
 
                 # Checked first, so a signal turned away by it is counted against
                 # the limit rather than against whatever else was also true.

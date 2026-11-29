@@ -847,6 +847,136 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "atr600-fa",
     tag: "ATR600-FA · all filters",
   },
+
+  /*
+   * NIFTY on the ATR600 exit (2026-11-29), after the A/B/C-NIFTY v1 analysis (69% of
+   * trades at the first stop). Four books: A/B/C on every pivot, or B alone at R1/S1/S2,
+   * each with the stop at NIFTY's 5-min ATR / 2 or / 1 in premium points; ₹600 ladder,
+   * re-arm, 2 entries a day, no entries on the weekly expiry day.
+   *
+   * Python: `NIFTY_*_NATR2` / `_NATR1` / `NIFTY_B_LEVELS_NLVL2` / `_NLVL1` in
+   * backtest/strategies.py; tests/test_nifty_atr.py checks these eight entries match.
+   */
+  {
+    setup: "A-NATR2",
+    strategy: "nifty-breakout-retrace-21ema-atr2",
+    strategyName: "NIFTY Level Break → 21 EMA Retrace [NIFTY, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Break & retrace",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup A on NIFTY weekly calls, SL = NIFTY 5-min ATR/2 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-atr2",
+    tag: "NIFTY · SL ATR/2 · ₹600 ladder · 2 a day · no expiry day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "B-NATR2",
+    strategy: "nifty-breakout-retrace-21ema-atr2",
+    strategyName: "NIFTY Level Break → 21 EMA Retrace [NIFTY, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B on NIFTY weekly calls, every pivot, SL = NIFTY 5-min ATR/2 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-atr2",
+    tag: "NIFTY · SL ATR/2 · ₹600 ladder · 2 a day · no expiry day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "C-NATR2",
+    strategy: "nifty-breakdown-retrace-21ema-atr2",
+    strategyName: "NIFTY Support Break → 21 EMA Retrace (Short) [NIFTY, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Breakdown & retrace",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "Setup C on NIFTY weekly puts, SL = NIFTY 5-min ATR/2 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-atr2",
+    tag: "NIFTY · SL ATR/2 · ₹600 ladder · 2 a day · no expiry day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "A-NATR1",
+    strategy: "nifty-breakout-retrace-21ema-atr1",
+    strategyName: "NIFTY Level Break → 21 EMA Retrace [NIFTY, ATR/1 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Break & retrace",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup A on NIFTY weekly calls, SL = NIFTY 5-min ATR/1 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-atr1",
+    tag: "NIFTY · SL ATR/1 · ₹600 ladder · 2 a day · no expiry day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "B-NATR1",
+    strategy: "nifty-breakout-retrace-21ema-atr1",
+    strategyName: "NIFTY Level Break → 21 EMA Retrace [NIFTY, ATR/1 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B on NIFTY weekly calls, every pivot, SL = NIFTY 5-min ATR/1 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-atr1",
+    tag: "NIFTY · SL ATR/1 · ₹600 ladder · 2 a day · no expiry day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "C-NATR1",
+    strategy: "nifty-breakdown-retrace-21ema-atr1",
+    strategyName: "NIFTY Support Break → 21 EMA Retrace (Short) [NIFTY, ATR/1 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Breakdown & retrace",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "Setup C on NIFTY weekly puts, SL = NIFTY 5-min ATR/1 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-atr1",
+    tag: "NIFTY · SL ATR/1 · ₹600 ladder · 2 a day · no expiry day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "B-NLVL2",
+    strategy: "nifty-b-levels-atr2",
+    strategyName: "NIFTY Level Break → 21 EMA Retrace [NIFTY, B at R1/S1/S2, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B only, and only when the level it crosses is R1, S1 or S2. SL = NIFTY 5-min ATR/2 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-b-levels-atr2",
+    tag: "NIFTY · B at R1/S1/S2 · SL ATR/2 · 2 a day",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "B-NLVL1",
+    strategy: "nifty-b-levels-atr1",
+    strategyName: "NIFTY Level Break → 21 EMA Retrace [NIFTY, B at R1/S1/S2, ATR/1 SL, ladder Rs 600, 2 a day, no expiry day]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B only, and only when the level it crosses is R1, S1 or S2. SL = NIFTY 5-min ATR/1 in premium points, ₹600 ladder (cost at +₹900, +₹600 at +₹1,200). Re-arms after each signal; max 2 entries a day across the run; no entries on expiry day.",
+    backtestOnly: true,
+    book: "nifty-b-levels-atr1",
+    tag: "NIFTY · B at R1/S1/S2 · SL ATR/1 · 2 a day",
+    instrument: "NIFTY",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -881,7 +1011,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA) and the -NIFTY legs are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }

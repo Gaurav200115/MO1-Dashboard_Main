@@ -52,6 +52,11 @@ Every command that replays takes --setups, defaulting to all of them:
                       ATR600 with fewer entries: -F = A no cost move + till
                       12:00, C skipped under 0.2% stock ATR; -FA = all of it on
                       every setup - backtest only
+    --setups A-NATR2 B-NATR2 C-NATR2  /  A-NATR1 B-NATR1 C-NATR1
+    --setups B-NLVL2  /  B-NLVL1
+                      NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2 (or
+                      /1), re-arm, 2 entries a day, none on expiry day; -NLVL =
+                      B only, at R1/S1/S2 - backtest only
 
 `levels` and `session` print and store nothing. `now` and `queue` write to Mongo.
 """
