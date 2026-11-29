@@ -276,6 +276,28 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rules: NIFTY on the ATR600 exit (`--setups A-NATR2 B-NATR2 C-NATR2`, `A-NATR1 B-NATR1 C-NATR1`, `B-NLVL2`, `B-NLVL1`)
+
+As Gaurav chose them on 2026-11-29, after the A/B/C-NIFTY v1 run (28 Oct 2025 - 13 Nov 2026: 934
+trades, 69% at the first stop, 27% stopped inside 5 minutes - the Rs 650 stop is ~10 premium
+points). Four books, each its own run:
+
+| Book | Setups | Stop |
+|---|---|---|
+| `nifty-atr2` | A, B, C on every pivot | NIFTY 5-min ATR(14) / 2 |
+| `nifty-atr1` | A, B, C on every pivot | NIFTY 5-min ATR(14) / 1 |
+| `nifty-b-levels-atr2` | B only, crossing R1, S1 or S2 | ATR / 2 |
+| `nifty-b-levels-atr1` | B only, crossing R1, S1 or S2 | ATR / 1 |
+
+All four: the stop in premium points straight off NIFTY's ATR, the -ATR600 ladder (cost at
++900, +600 locked at +1,200, then every +600); re-arm after every signal (as v1) with at most 2
+entries a day across the run's setups (`maxTradesPerDayBook`); **no entries on the weekly expiry
+day** (`skipExpiryDay`, counted as `weekly expiry day - no entries`); the day before trades the
+current weekly. Next week's contract on those days was asked for, but the archive holds only the
+nearest weekly (downloader `INDEX_EXPIRY_FLAG = "WEEK"`, expiry code 1) - revisit when Dhan is
+renewed. The pivot filter (`legPivots`, per leg) turns a B signal away when the level it crossed
+is not listed (`level R2 not in R1/S1/S2`); it does not count toward the 2. `tests/test_nifty_atr.py`.
+
 ## Backtest-only rules: ATR600-F and ATR600-FA, fewer entries (`--setups A-F B-F C-F`, `A-FA B-FA C-FA`)
 
 As Gaurav chose them on 2026-11-28, from the per-setup numbers of A-ATR600 / A-2X: on the -ATR600
@@ -441,6 +463,7 @@ python tests/test_daily_loss.py  the ₹1,700 day stop: net of closed trades, op
 python tests/test_pivot_skew.py  5x for R1/R3/S1/S3, any for R2/S2/P: the pick, plans, sessions
 python tests/test_step_cost.py   v11 / v7: skip when one price step across the lot is over 0.2R
 python tests/test_nifty_abc.py   A/B/C-NIFTY: the scan on the index, 1 per setup/day, R 650, 0 DTE, OPTIDX gate
+python tests/test_nifty_atr.py   -NATR2/-NATR1/-NLVL: NIFTY ATR stop, re-arm, 2 a day, no expiry day, B pivots
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

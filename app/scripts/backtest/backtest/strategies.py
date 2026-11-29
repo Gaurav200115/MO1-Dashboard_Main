@@ -767,6 +767,79 @@ BREAKDOWN_RETRACE_21EMA_FA = dict(
     _atr600_variant("breakdown-retrace-21ema-atr600-fa", "Support Break -> 21 EMA Retrace (Short)", FA_TAG,
                     "atr600-fa", "FA", FA_SHORT_PARAMS, "SHORT"), risk=dict(ATR600_NO_BE_RISK))
 
+# NIFTY on the ATR600 exit (2026-11-29, as Gaurav chose it), after the analysis of
+# the A/B/C-NIFTY v1 run (28 Oct 2025 - 13 Nov 2026: 934 trades, 69% at the first
+# stop, 27% stopped inside 5 minutes - the Rs 650 stop is ~10 premium points).
+# Backtest only. Four books, two choices crossed:
+#
+#   stop    -NATR2: NIFTY's 5-min ATR(14) / 2, straight in premium points
+#           -NATR1: the full ATR
+#           and the -ATR600 ladder on both: cost at +900, +600 locked at +1,200,
+#           then every +600
+#   setups  A, B, C on every pivot (A/B/C-NATR2, A/B/C-NATR1), or
+#           B alone, and only when the level it crosses is R1, S1 or S2
+#           (B-NLVL2, B-NLVL1) - B at P / R2 / R3 lost money in the analysis
+#
+# and in all four:
+#   - no entries on the weekly expiry day (Tuesday; whatever day it falls on when
+#     a holiday moves it). The day before trades the current weekly. He asked for
+#     next week's contract on those days, but the archive holds only the nearest
+#     weekly's minutes (downloader WEEK, expiry code 1), so expiry day is skipped
+#     until that contract is downloaded.
+#   - re-arm after every signal (as v1), at most 2 entries a day across the run's
+#     setups; a signal turned away by the pivot filter does not count toward them.
+#   - otherwise the NIFTY legs' rule: levels, ADR retrace, 13:00 cutoff, 15:15 flat,
+#     3 open.
+NATR2_TAG = "NIFTY, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day"
+NATR1_TAG = "NIFTY, ATR/1 SL, ladder Rs 600, 2 a day, no expiry day"
+NLVL2_TAG = "NIFTY, B at R1/S1/S2, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day"
+NLVL1_TAG = "NIFTY, B at R1/S1/S2, ATR/1 SL, ladder Rs 600, 2 a day, no expiry day"
+NIFTY_LEVEL_PIVOTS = ["R1", "S1", "S2"]
+
+NIFTY_ATR_PARAMS = dict(NIFTY_ABC_PARAMS, rearmAfterSignal=True, maxTradesPerDayBook=2,
+                        skipExpiryDay=True)
+NIFTY_LEVEL_PARAMS = dict(NIFTY_ATR_PARAMS, legPivots={"B": list(NIFTY_LEVEL_PIVOTS)})
+
+
+def _nifty_atr(sid, name, tag, book, setups, side, params, divisor):
+    labels = {"A": "NIFTY break & retrace", "B": "NIFTY support hold & level cross",
+              "C": "NIFTY breakdown & retrace"}
+    return {
+        "id": sid,
+        "version": 1,
+        "name": f"{name} [{tag}]",
+        "backtestOnly": True,
+        "instrument": "NIFTY",
+        "book": book,
+        "setups": list(setups),
+        "setupLabels": {s: f"{labels[s[0]]} [{tag}]" for s in setups},
+        "sides": {s: side for s in setups},
+        "legs": {s: s[0] for s in setups},
+        "params": dict(params),
+        "risk": dict(ATR600_RISK, atrStopDivisor=divisor),
+    }
+
+
+_NL, _NS = "NIFTY Level Break -> 21 EMA Retrace", "NIFTY Support Break -> 21 EMA Retrace (Short)"
+NIFTY_BREAKOUT_RETRACE_21EMA_NATR2 = _nifty_atr(
+    "nifty-breakout-retrace-21ema-atr2", _NL, NATR2_TAG, "nifty-atr2", ["A-NATR2", "B-NATR2"], "LONG",
+    NIFTY_ATR_PARAMS, 2)
+NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2 = _nifty_atr(
+    "nifty-breakdown-retrace-21ema-atr2", _NS, NATR2_TAG, "nifty-atr2", ["C-NATR2"], "SHORT",
+    NIFTY_ATR_PARAMS, 2)
+NIFTY_BREAKOUT_RETRACE_21EMA_NATR1 = _nifty_atr(
+    "nifty-breakout-retrace-21ema-atr1", _NL, NATR1_TAG, "nifty-atr1", ["A-NATR1", "B-NATR1"], "LONG",
+    NIFTY_ATR_PARAMS, 1)
+NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1 = _nifty_atr(
+    "nifty-breakdown-retrace-21ema-atr1", _NS, NATR1_TAG, "nifty-atr1", ["C-NATR1"], "SHORT",
+    NIFTY_ATR_PARAMS, 1)
+NIFTY_B_LEVELS_NLVL2 = _nifty_atr(
+    "nifty-b-levels-atr2", _NL, NLVL2_TAG, "nifty-b-levels-atr2", ["B-NLVL2"], "LONG",
+    NIFTY_LEVEL_PARAMS, 2)
+NIFTY_B_LEVELS_NLVL1 = _nifty_atr(
+    "nifty-b-levels-atr1", _NL, NLVL1_TAG, "nifty-b-levels-atr1", ["B-NLVL1"], "LONG",
+    NIFTY_LEVEL_PARAMS, 1)
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M,
                   BREAKOUT_RETRACE_21EMA_ADR, BREAKDOWN_RETRACE_21EMA_ADR,
                   BREAKOUT_RETRACE_21EMA_PB, BREAKDOWN_RETRACE_21EMA_PB,
@@ -782,7 +855,10 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   BREAKOUT_RETRACE_21EMA_ATR2, BREAKDOWN_RETRACE_21EMA_ATR2,
                   BREAKOUT_RETRACE_21EMA_ATR1, BREAKDOWN_RETRACE_21EMA_ATR1,
                   BREAKOUT_RETRACE_21EMA_F, BREAKDOWN_RETRACE_21EMA_F,
-                  BREAKOUT_RETRACE_21EMA_FA, BREAKDOWN_RETRACE_21EMA_FA)
+                  BREAKOUT_RETRACE_21EMA_FA, BREAKDOWN_RETRACE_21EMA_FA,
+                  NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
+                  NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
+                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -885,7 +961,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA) and the -NIFTY legs are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

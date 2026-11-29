@@ -198,8 +198,11 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
   return setups.filter((s) => !s.backtestOnly && instrumentOf(s) === "STOCKS").map((s) => s.setup);
 }
 
-/** Strategy groups kept visible in the picker however old: ATR600, the current favourite. */
-const PINNED_BOOKS = ["atr-stop-600"];
+/**
+ * Strategy groups kept visible in the picker however old: ATR600, the current
+ * favourite, and the four NIFTY ATR books built to be compared side by side.
+ */
+const PINNED_BOOKS = ["atr-stop-600", "nifty-atr2", "nifty-atr1", "nifty-b-levels-atr2", "nifty-b-levels-atr1"];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
   { value: "STOCKS", label: "Stocks", hint: "NIFTY 200 stock options (the top 100 archived each month)" },
