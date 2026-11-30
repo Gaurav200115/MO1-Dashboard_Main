@@ -977,6 +977,224 @@ const BACKTEST_ONLY: SetupOption[] = [
     tag: "NIFTY · B at R1/S1/S2 · SL ATR/1 · 2 a day",
     instrument: "NIFTY",
   },
+
+  /*
+   * NIFTY OI reversal at pivot + OI levels (2026-11-30) - built from scratch, not a variant of
+   * A/B/C. Levels each morning: the top-2 call-OI strikes above the 09:15 open and top-2 put-OI
+   * strikes below it (previous day's OI, share of a +-10-strike band), kept only with a daily
+   * Fibonacci pivot within 50 points; re-picked if a strike's live share is 20% bigger for 15 min.
+   * Within 25 points of a level: resistance + call OI up >= 5/10% in 15 min (zone = strike +-2)
+   * buys a 1-ITM put; support + put OI up buys a 1-ITM call; "both sides" also needs the other
+   * side's OI down. Stop: NIFTY 5-min ATR / 1, 2 or 3 on NIFTY's price; at +3R stop to +2R, then
+   * +5 per 5 NIFTY points. 2 trades a day (1 on expiry day), flat 15:15. Each version runs alone.
+   *
+   * Python: `OI_LEVELS_RULES` in backtest/strategies.py, replay in backtest/oi_levels.py;
+   * tests/test_oi_levels.py checks these twelve entries match.
+   */
+  {
+    setup: "OIS5-A1",
+    strategy: "nifty-oi-reversal-s5-atr1",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [single side, OI 5% in 15 min, SL NIFTY ATR/1, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up in the zone at a resistance buys a put; put OI up at a support buys a call. Threshold 5% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/1 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI single side · 5% · SL ATR/1",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIS5-A2",
+    strategy: "nifty-oi-reversal-s5-atr2",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [single side, OI 5% in 15 min, SL NIFTY ATR/2, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up in the zone at a resistance buys a put; put OI up at a support buys a call. Threshold 5% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/2 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI single side · 5% · SL ATR/2",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIS5-A3",
+    strategy: "nifty-oi-reversal-s5-atr3",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [single side, OI 5% in 15 min, SL NIFTY ATR/3, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up in the zone at a resistance buys a put; put OI up at a support buys a call. Threshold 5% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/3 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI single side · 5% · SL ATR/3",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIS10-A1",
+    strategy: "nifty-oi-reversal-s10-atr1",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [single side, OI 10% in 15 min, SL NIFTY ATR/1, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up in the zone at a resistance buys a put; put OI up at a support buys a call. Threshold 10% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/1 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI single side · 10% · SL ATR/1",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIS10-A2",
+    strategy: "nifty-oi-reversal-s10-atr2",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [single side, OI 10% in 15 min, SL NIFTY ATR/2, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up in the zone at a resistance buys a put; put OI up at a support buys a call. Threshold 10% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/2 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI single side · 10% · SL ATR/2",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIS10-A3",
+    strategy: "nifty-oi-reversal-s10-atr3",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [single side, OI 10% in 15 min, SL NIFTY ATR/3, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up in the zone at a resistance buys a put; put OI up at a support buys a call. Threshold 10% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/3 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI single side · 10% · SL ATR/3",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIB5-A1",
+    strategy: "nifty-oi-reversal-b5-atr1",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [both sides, OI 5% in 15 min, SL NIFTY ATR/1, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up and put OI down in the zone at a resistance buys a put; put OI up and call OI down at a support buys a call. Threshold 5% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/1 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI both sides · 5% · SL ATR/1",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIB5-A2",
+    strategy: "nifty-oi-reversal-b5-atr2",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [both sides, OI 5% in 15 min, SL NIFTY ATR/2, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up and put OI down in the zone at a resistance buys a put; put OI up and call OI down at a support buys a call. Threshold 5% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/2 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI both sides · 5% · SL ATR/2",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIB5-A3",
+    strategy: "nifty-oi-reversal-b5-atr3",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [both sides, OI 5% in 15 min, SL NIFTY ATR/3, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up and put OI down in the zone at a resistance buys a put; put OI up and call OI down at a support buys a call. Threshold 5% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/3 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI both sides · 5% · SL ATR/3",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIB10-A1",
+    strategy: "nifty-oi-reversal-b10-atr1",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [both sides, OI 10% in 15 min, SL NIFTY ATR/1, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up and put OI down in the zone at a resistance buys a put; put OI up and call OI down at a support buys a call. Threshold 10% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/1 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI both sides · 10% · SL ATR/1",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIB10-A2",
+    strategy: "nifty-oi-reversal-b10-atr2",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [both sides, OI 10% in 15 min, SL NIFTY ATR/2, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up and put OI down in the zone at a resistance buys a put; put OI up and call OI down at a support buys a call. Threshold 10% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/2 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI both sides · 10% · SL ATR/2",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "OIB10-A3",
+    strategy: "nifty-oi-reversal-b10-atr3",
+    strategyName: "NIFTY OI reversal at pivot + OI levels [both sides, OI 10% in 15 min, SL NIFTY ATR/3, 1:3 then 5-pt trail]",
+    version: 1,
+    label: "NIFTY OI reversal",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Call OI up and put OI down in the zone at a resistance buys a put; put OI up and call OI down at a support buys a call. Threshold 10% over 15 min, zone = level strike ±2, NIFTY within 25 points. " +
+      "1-ITM weekly option, SL = NIFTY 5-min ATR/3 on NIFTY's price, +3R → +2R then 5-pt trail, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-oi-reversal",
+    tag: "OI both sides · 10% · SL ATR/3",
+    instrument: "NIFTY",
+  },
 ];
 
 export function listSetups(): SetupOption[] {

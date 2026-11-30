@@ -383,6 +383,24 @@ def option_day(conn, day, symbol, expiry, option_type):
     return dict(by_strike), band
 
 
+def option_oi_day(conn, day, symbol, expiry):
+    """{(option_type, strike_rs): [(minute, oi)]} - every minute's open interest of one expiry's
+    calls and puts for one session, oldest first. Only minutes that carry OI (`option_1min.oi`,
+    kept since 2026-11-30): a minute the contract did not trade has no row, and the last OI
+    before it still stands. For the NIFTY OI-reversal rule (oi_levels.py)."""
+    start = dt.datetime.combine(day, dt.time(0, 0), tzinfo=IST)
+    end = start + dt.timedelta(days=1)
+    rows = conn.execute(
+        "SELECT option_type, strike_paise, ts, oi FROM option_1min "
+        "WHERE symbol = %s AND expiry_date = %s AND ts >= %s AND ts < %s AND oi IS NOT NULL "
+        "ORDER BY option_type, strike_paise, ts",
+        (symbol, expiry, start, end))
+    out = defaultdict(list)
+    for opt_type, strike, ts, oi in rows:
+        out[(str(opt_type).strip(), _rs(strike))].append((_ist(ts), float(oi)))
+    return dict(out)
+
+
 def atm_strike_at(by_strike, band, minute):
     """The strike to buy at the entry minute: offset 0, the at-the-money one *that* minute.
 

@@ -102,6 +102,11 @@ def trade_document(position, run_id):
     if context.get("atrStop"):
         trigger["atrStop"] = dict(context["atrStop"])
 
+    # NIFTY OI-reversal rule only (oi_levels.py): the zone's OI changes that fired it, the level's
+    # source and share, the gap at the open, and the NIFTY-price stop it ran on.
+    if context.get("oiSignal"):
+        trigger["oiSignal"] = dict(context["oiSignal"])
+
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
     what = None

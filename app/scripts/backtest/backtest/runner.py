@@ -26,7 +26,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, charges, db, orb, pullback_stop, what_if
+from . import atr_stop, charges, db, oi_levels, orb, pullback_stop, what_if
 from .adr import adr_pct
 from .ledger import Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -246,6 +246,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     """
     if strategies[0]["id"] == NIFTY_ORB_15M["id"]:
         return orb.replay_session(conn, day, strategies[0], log=log)
+    # The NIFTY OI-reversal rule (oi_levels.py): its own replay too, books its trades in the
+    # ledger itself as they close.
+    if strategies[0].get("replay") == "oi-levels":
+        return oi_levels.replay_session(conn, day, strategies[0], log=log, ledger=ledger)
 
     notes = {"signals": 0, "rejected": defaultdict(int), "skipped": defaultdict(int),
              "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
