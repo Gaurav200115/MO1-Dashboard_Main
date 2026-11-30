@@ -8,6 +8,7 @@ from ..config import PROFILE, S, end_date, today_ist
 from ..context import say
 
 PAUSE = 0.4     # seconds between NSE downloads
+INDEX_DATASET = "fo_bhavcopy_index"   # done markers of days kept with NIFTY's rows only (index_walk)
 
 
 def fo_bhavcopy(ctx):
@@ -59,6 +60,48 @@ def fo_bhavcopy(ctx):
         + (f" (+{len(ctx.all_sessions) - len(ctx.sessions)} before it for the liquidity ranking)"
            if len(ctx.all_sessions) > len(ctx.sessions) else "")
         + f" | downloaded {fetched}, weekday holidays found {holidays}")
+    if S.INDEX_YEARS and "index_options_1min" in S.DATASETS:
+        index_walk(ctx, s)
+
+
+def index_walk(ctx, s=None):
+    """NIFTY's own range: carry the walk on back to INDEX_YEARS years before the run's last day.
+    Days before the profile's range keep only the rows of the INDEX_OPTIONS symbols (NIFTY's options
+    and futures) - all the NIFTY backtests and the expiry mapping read - so five years cost ~3,000
+    rows a day instead of the whole market. Sets ctx.index_sessions: NIFTY's trading days, oldest
+    first. Stops cleanly at the end of the run window and carries on the next night."""
+    conn, s = ctx.conn, s or nse.session()
+    first = ctx.end - dt.timedelta(days=round(365.25 * S.INDEX_YEARS)) + dt.timedelta(days=1)
+    known = ctx.all_sessions
+    cal = db.calendar(conn)
+    full, part = db.done_keys(conn, "fo_bhavcopy"), db.done_keys(conn, INDEX_DATASET)
+    keep = set(S.INDEX_OPTIONS)
+    older, fetched = [], 0
+    d = known[0] - dt.timedelta(days=1)
+    while d >= first and not ctx.time_up():
+        if cal.get(d) is True and (("*", "", d) in full or ("*", "", d) in part):
+            older.append(d)
+        elif cal.get(d) is not False:
+            content, took = nse.get(s, nse.fo_url(d))
+            if content is None:
+                if d < today_ist():
+                    db.set_calendar(conn, d, False)
+                ctx.log(INDEX_DATASET, "NSE F&O bhavcopy, NIFTY rows", str(d), 404, 0, took)
+            else:
+                rows = [r for r in nse.fo_rows(content, d) if r[2] in keep]
+                db.insert_rows(conn, "fo_bhavcopy", nse.FO_COLUMNS, rows)
+                db.set_calendar(conn, d, True)
+                db.mark_done(conn, INDEX_DATASET, "*", "", d, len(rows))
+                ctx.log(INDEX_DATASET, "NSE F&O bhavcopy, NIFTY rows", str(d), 200, len(rows), took)
+                older.append(d)
+                fetched += 1
+            conn.commit()
+            time.sleep(PAUSE)
+        d -= dt.timedelta(days=1)
+    ctx.index_sessions = sorted(older) + [x for x in known if x >= first]
+    say(f"F&O bhavcopy, NIFTY's {S.INDEX_YEARS}-year range: {len(ctx.index_sessions)} trading days "
+        f"{ctx.index_sessions[0]} -> {ctx.index_sessions[-1]} | downloaded {fetched} older day(s)"
+        + (" - stopped for the run window, carries on next time" if d >= first else ""))
 
 
 def _per_day(ctx, dataset, url_for, rows_for, table=None, columns=None, want_zip=True):

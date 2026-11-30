@@ -21,7 +21,8 @@ LABELS = {
     "spot_1min": "Spot 1-minute",
     "vix_1min": f"India VIX 1-minute (last {S.VIX_YEARS} years)",
     "futures_1min": "Futures 1-minute (live contracts)",
-    "index_options_1min": "NIFTY options 1-minute (weekly)",
+    "index_options_1min": f"NIFTY options 1-minute with OI ({' + '.join(f'{f.lower()}ly' for f, _ in S.INDEX_EXPIRIES)}, "
+                          f"last {S.INDEX_YEARS} years)",
     "options_1min": "Options 1-minute",
 }
 
@@ -36,6 +37,7 @@ class Progress:
         self.opt_mark = None      # (monotonic time, options done) when options started this run
         self.band = None
         self.vix_from = None
+        self.index_from = None
 
     def set_plan(self, band, futures_contracts):
         ctx, n = self.ctx, len(self.ctx.sessions)
@@ -54,9 +56,10 @@ class Progress:
             elif name == "futures_1min":
                 self.plan[name] = (futures_contracts * n, fno, "FUT:%")
             elif name == "index_options_1min":
-                series = (2 * S.INDEX_STRIKE_BAND + 1) * len(S.OPTION_TYPES)
-                self.plan[name] = (len(S.INDEX_OPTIONS) * series * n, list(S.INDEX_OPTIONS),
-                                   f"{S.INDEX_EXPIRY_FLAG}{S.EXPIRY_CODE}:%")
+                days = minute.index_days(ctx)
+                self.index_from = days[0] if days else None
+                series = len(minute.index_series())    # every expiry's series, monthly duplicates included
+                self.plan[name] = (len(S.INDEX_OPTIONS) * series * len(days), list(S.INDEX_OPTIONS), "%")
             elif name == "options_1min" and band:
                 series = (2 * band + 1) * len(S.OPTION_TYPES)
                 pieces = sum(len(days) for days in ctx.option_days.values()) * series
@@ -69,7 +72,9 @@ class Progress:
                 "SELECT count(*) FROM done d JOIN liquidity_rank r ON r.symbol = d.symbol AND r.selected "
                 "AND r.month = date_trunc('month', d.d)::date WHERE d.dataset = %s AND d.d BETWEEN %s AND %s "
                 "AND d.series LIKE %s", (name, self.ctx.start, self.ctx.end, pattern)).fetchone()[0]
-        start = self.vix_from if name == "vix_1min" else self.ctx.start      # VIX has its own range
+        start = (self.vix_from if name == "vix_1min"                         # VIX and NIFTY options
+                 else self.index_from if name == "index_options_1min"         # have their own ranges
+                 else None) or self.ctx.start
         return conn.execute(
             "SELECT count(*) FROM done WHERE dataset = %s AND d BETWEEN %s AND %s AND symbol = ANY(%s) "
             "AND series LIKE %s", (name, start, self.ctx.end, syms, pattern)).fetchone()[0]

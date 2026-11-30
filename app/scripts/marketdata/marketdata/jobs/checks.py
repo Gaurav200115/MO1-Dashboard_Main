@@ -5,6 +5,7 @@ import statistics
 from .. import db
 from ..config import LOGS, S, window_hours
 from ..context import say
+from . import minute
 
 TRADING_DAYS_PER_YEAR = 250
 
@@ -91,15 +92,23 @@ def run(ctx):
 
     if "index_options_1min" in S.DATASETS:
         idx_n = (2 * S.INDEX_STRIKE_BAND + 1) * len(S.OPTION_TYPES)
-        out(f"Index options 1-minute: {S.INDEX_EXPIRY_FLAG}{S.EXPIRY_CODE}, ATM+-{S.INDEX_STRIKE_BAND}, "
-            f"{idx_n} series a day")
+        idx_days = minute.index_days(ctx)
+        idx_rng = (idx_days[0], idx_days[-1])
+        out(f"Index options 1-minute, with open interest: {' + '.join(f'{f}{c}' for f, c in S.INDEX_EXPIRIES)}, "
+            f"ATM+-{S.INDEX_STRIKE_BAND}, {idx_n} series a day each, {idx_rng[0]} -> {idx_rng[1]}")
         idx = list(S.INDEX_OPTIONS)
-        complete = dict(_q(ctx, """
-            SELECT symbol, count(*) FROM (SELECT symbol, d FROM done WHERE dataset = 'index_options_1min'
-                AND symbol = ANY(%s) AND d BETWEEN %s AND %s GROUP BY 1, 2 HAVING count(*) = %s) x GROUP BY 1""",
-            (idx, *rng, idx_n)))
-        for sym in idx:
-            out(f"   {sym:<12} complete days {complete.get(sym, 0)}/{len(ctx.sessions)}")
+        for flag, code in S.INDEX_EXPIRIES:
+            complete = dict(_q(ctx, """
+                SELECT symbol, count(*) FROM (SELECT symbol, d FROM done WHERE dataset = 'index_options_1min'
+                    AND symbol = ANY(%s) AND d BETWEEN %s AND %s AND series LIKE %s
+                    GROUP BY 1, 2 HAVING count(*) = %s) x GROUP BY 1""",
+                (idx, *idx_rng, f"{flag}{code}:%", idx_n)))
+            for sym in idx:
+                out(f"   {sym:<12} {flag}{code}: complete days {complete.get(sym, 0)}/{len(idx_days)}")
+        (with_oi, rows_n), = _q(ctx, """
+            SELECT count(oi), count(*) FROM option_1min WHERE symbol = ANY(%s) AND ts >= %s AND ts < %s::date + 1""",
+            (idx, check_from, ctx.end))
+        out(f"   open interest, last {len(ctx.sessions[-20:])} trading days: {with_oi:,}/{rows_n:,} rows carry it")
         (total, ok), = _q(ctx, """
             SELECT count(*), count(*) FILTER (WHERE o.open_paise = f.open_paise) FROM option_1min o
             JOIN fo_bhavcopy f ON f.symbol = o.symbol AND f.instrument = 'OPTIDX' AND f.expiry_date = o.expiry_date

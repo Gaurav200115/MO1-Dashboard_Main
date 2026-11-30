@@ -155,8 +155,8 @@ def cmd_coverage(args):
         print("\nNIFTY OPTIONS (index_options_1min) - for the opening-range rule\n")
         row = conn.execute(
             "SELECT min(d), max(d), count(*) FROM ("
-            "  SELECT d FROM done WHERE dataset = %s GROUP BY d HAVING count(*) >= %s) x",
-            (archive.INDEX_DATASET, archive.INDEX_SERIES_PER_DAY)).fetchone()
+            "  SELECT d FROM done WHERE dataset = %s AND series LIKE %s GROUP BY d HAVING count(*) >= %s) x",
+            (archive.INDEX_DATASET, archive.INDEX_TRADED_SERIES, archive.INDEX_SERIES_PER_DAY)).fetchone()
         if not row or not row[2]:
             print("  none yet - add index_options_1min to the downloader's DATASETS")
         else:

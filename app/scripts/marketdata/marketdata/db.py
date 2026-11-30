@@ -17,10 +17,14 @@ def init_schema(conn):
     conn.commit()
 
 
-def insert_rows(conn, table, columns, rows):
+def insert_rows(conn, table, columns, rows, fill=None, key=None):
     """Bulk insert through COPY into a temp table, then INSERT ... ON CONFLICT DO NOTHING, so a
     re-run never duplicates and never fails on rows already stored. Returns rows added.
-    Does not commit - the caller commits together with the done markers."""
+    Does not commit - the caller commits together with the done markers.
+
+    `fill` (with the table's primary-key columns as `key`): columns a row already stored may be
+    missing - e.g. `oi` on option rows saved before it was kept. On a conflict those columns are
+    filled in where they are still empty; nothing else about the stored row changes."""
     if not rows:
         return 0
     cols = ", ".join(columns)
@@ -30,7 +34,14 @@ def insert_rows(conn, table, columns, rows):
         with cur.copy(f"COPY {tmp} ({cols}) FROM STDIN") as cp:
             for r in rows:
                 cp.write_row(r)
-        cur.execute(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {tmp} ON CONFLICT DO NOTHING")
+        if fill:
+            conflict = (f"ON CONFLICT ({', '.join(key)}) DO UPDATE SET "
+                        + ", ".join(f"{c} = EXCLUDED.{c}" for c in fill)
+                        + " WHERE " + " OR ".join(f"({table}.{c} IS NULL AND EXCLUDED.{c} IS NOT NULL)"
+                                                  for c in fill))
+        else:
+            conflict = "ON CONFLICT DO NOTHING"
+        cur.execute(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {tmp} {conflict}")
         added = cur.rowcount
         cur.execute(f"DELETE FROM {tmp}")
     return added

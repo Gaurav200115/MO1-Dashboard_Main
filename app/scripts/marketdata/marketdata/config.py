@@ -26,7 +26,7 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 _KEYS = ("DATABASE_URL", "DHAN_CLIENT_ID", "CLIENT_ID", "DHAN_PIN", "DHAN_TOTP_SECRET", "DHAN_ACCESS_TOKEN",
          "MARKETDATA_PROFILE", "MARKETDATA_DATASETS", "MARKETDATA_END_DATE", "MARKETDATA_TRADING_DAYS",
-         "MARKETDATA_RUN_WINDOW")
+         "MARKETDATA_RUN_WINDOW", "MARKETDATA_INDEX_YEARS", "MARKETDATA_INDEX_EXPIRIES")
 
 
 def _parse_env(path):
@@ -67,6 +67,19 @@ def client_id():
     return ENV.get("DHAN_CLIENT_ID") or ENV.get("CLIENT_ID") or need("DHAN_CLIENT_ID")
 
 
+def _expiries(text):
+    """"WEEK1,MONTH1" -> [("WEEK", 1), ("MONTH", 1)]. The first listed is the one the backtest trades."""
+    out = []
+    for part in (x.strip().upper() for x in text.split(",") if x.strip()):
+        flag, code = part.rstrip("0123456789"), part[len(part.rstrip("0123456789")):]
+        if flag not in ("WEEK", "MONTH") or not code or int(code) < 1:
+            raise SystemExit(f"MARKETDATA_INDEX_EXPIRIES: {part!r} is not WEEK<n> or MONTH<n> (e.g. WEEK1,MONTH1)")
+        out.append((flag, int(code)))
+    if not out or out[0] != ("WEEK", 1):
+        raise SystemExit("MARKETDATA_INDEX_EXPIRIES must start with WEEK1 - the contract the backtest trades")
+    return out
+
+
 def _load_settings():
     spec = importlib.util.spec_from_file_location("settings", ROOT / "settings.py")
     mod = importlib.util.module_from_spec(spec)
@@ -79,6 +92,10 @@ def _load_settings():
         mod.END_DATE = ENV["MARKETDATA_END_DATE"]
     if ENV.get("MARKETDATA_RUN_WINDOW"):             # e.g. "16:00-06:00"
         mod.RUN_WINDOW = tuple(ENV["MARKETDATA_RUN_WINDOW"].split("-"))
+    if ENV.get("MARKETDATA_INDEX_YEARS"):           # NIFTY's range; e.g. 0.02 (about a week) for a trial
+        mod.INDEX_YEARS = float(ENV["MARKETDATA_INDEX_YEARS"])
+    if ENV.get("MARKETDATA_INDEX_EXPIRIES"):        # NIFTY's contracts, e.g. "WEEK1" or "WEEK1,MONTH1"
+        mod.INDEX_EXPIRIES = _expiries(ENV["MARKETDATA_INDEX_EXPIRIES"])
     if ENV.get("MARKETDATA_TRADING_DAYS"):          # a quick trial with fewer days
         mod.PROFILES[mod.PROFILE] = {**mod.PROFILES[mod.PROFILE], "trading_days": int(ENV["MARKETDATA_TRADING_DAYS"])}
     if mod.PROFILE not in mod.PROFILES:
