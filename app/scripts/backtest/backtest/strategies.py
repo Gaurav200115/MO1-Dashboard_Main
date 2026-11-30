@@ -840,6 +840,75 @@ NIFTY_B_LEVELS_NLVL1 = _nifty_atr(
     "nifty-b-levels-atr1", _NL, NLVL1_TAG, "nifty-b-levels-atr1", ["B-NLVL1"], "LONG",
     NIFTY_LEVEL_PARAMS, 1)
 
+# NIFTY OI reversal at pivot + OI levels (2026-11-30, as Gaurav specified it) - a rule built from
+# scratch, not a variant of A / B / C. Backtest only; its own replay in oi_levels.py, whose
+# docstring has the full rule. Twelve versions, each run on its own:
+#
+#   signal   S = single side (resistance: call OI up -> buy put; support: put OI up -> buy call)
+#            B = both sides (the same, and the other side's OI in the zone has fallen)
+#   OI       5 or 10 = the zone's OI change over 15 minutes, in percent
+#   stop     A1 / A2 / A3 = NIFTY 5-min ATR(14) / 1, / 2, / 3, on NIFTY's price
+#
+# Setup ids read OI<signal><OI>-A<divisor>, e.g. OIS5-A1, OIB10-A3.
+OI_LEVELS_TAG = "NIFTY OI reversal at pivot + OI levels"
+OI_LEVELS_PARAMS = {
+    "symbol": "NIFTY",
+    "instrument": "NIFTY",
+    "strikeStep": 50,
+    "bandStrikes": 10,             # the morning's "share of OI" band: +-10 strikes around the 09:15 open
+    "liveBandStrikes": 5,          # the minute data's band, for the re-pick's live shares
+    "levelsPerSide": 2,
+    "pivotWithinPoints": 50,
+    "zoneStrikes": 2,              # a level's zone: its strike +-2 strikes
+    "minZoneStrikes": 3,           # strikes with OI at both minutes needed to read a zone
+    "nearPoints": 25,
+    "oiWindowMinutes": 15,
+    "repickMinShareRatio": 1.2,
+    "repickHoldMinutes": 15,
+    "firstSignalIst": "09:30",
+    "flattenIst": "15:15",
+    "maxTradesPerDay": 2,
+    "maxTradesExpiryDay": 1,
+    "maxOpenTrades": 1,
+}
+OI_LEVELS_RISK = {
+    "lots": 1,
+    "moneyness": "ITM1",
+    "stopBasis": "nifty-atr",
+    "atrPeriod": 14,
+    "atrIntervalMinutes": 5,
+    "lockAtR": 3,                  # at +3R the stop moves to +2R ...
+    "lockR": 2,
+    "trailStepPoints": 5,          # ... then up 5 NIFTY points for every further 5
+    "assumedDelta": 0.6,           # riskPerUnit only (R figures on the analysis page)
+}
+
+
+def _oi_levels(confirm, pct, divisor):
+    mode = "B" if confirm else "S"
+    setup = f"OI{mode}{pct}-A{divisor}"
+    what = (f"{'both sides' if confirm else 'single side'}, OI {pct}% in 15 min, "
+            f"SL NIFTY ATR/{divisor}, 1:3 then 5-pt trail")
+    return {
+        "id": f"nifty-oi-reversal-{mode.lower()}{pct}-atr{divisor}",
+        "version": 1,
+        "name": f"{OI_LEVELS_TAG} [{what}]",
+        "backtestOnly": True,
+        "standalone": True,
+        "replay": "oi-levels",
+        "book": "nifty-oi-reversal",
+        "instrument": "NIFTY",
+        "setups": [setup],
+        "setupLabels": {setup: f"NIFTY OI reversal [{what}]"},
+        "sides": {setup: "BOTH"},
+        "params": dict(OI_LEVELS_PARAMS, oiChangePct=pct, confirm=confirm),
+        "risk": dict(OI_LEVELS_RISK, atrStopDivisor=divisor),
+    }
+
+
+OI_LEVELS_RULES = tuple(_oi_levels(confirm, pct, divisor)
+                        for confirm in (False, True) for pct in (5, 10) for divisor in (1, 2, 3))
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M,
                   BREAKOUT_RETRACE_21EMA_ADR, BREAKDOWN_RETRACE_21EMA_ADR,
                   BREAKOUT_RETRACE_21EMA_PB, BREAKDOWN_RETRACE_21EMA_PB,
@@ -858,7 +927,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   BREAKOUT_RETRACE_21EMA_FA, BREAKDOWN_RETRACE_21EMA_FA,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
-                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1)
+                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 

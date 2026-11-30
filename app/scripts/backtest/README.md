@@ -276,6 +276,28 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rule: NIFTY OI reversal at pivot + OI levels (`--setups OIS5-A1` ... `OIB10-A3`, each alone)
+
+Built from scratch on 2026-11-30 as Gaurav specified it - not a variant of A/B/C. Its own replay,
+`backtest/oi_levels.py` (the docstring has the full rule); needs `option_1min.oi`, so a day without
+minute OI is skipped (`no minute open interest for the day`).
+
+- **Levels, each morning:** daily Fibonacci pivots; the previous day's OI of the weekly contract
+  over +-10 strikes around the **09:15 open** (so a gap re-sides them); the top-2 call strikes above
+  the open and top-2 put strikes below by share of OI, each kept only with a pivot within 50 points.
+- **Re-pick:** a same-side strike whose live share is >= 1.2x the weakest level's for 15 minutes
+  replaces it (pivot within 50 too).
+- **Signal, OI only:** NIFTY within 25 points of a level; zone = strike +-2; change = zone OI now vs
+  15 minutes ago. Resistance + call OI up >= threshold -> buy a put; support + put OI up -> buy a
+  call. "Both sides" (B) also needs the other side's zone OI down. First signal 09:30.
+- **Trade:** 1-ITM weekly option, 1 lot; stop on NIFTY's price at R = 5-min ATR(14) / divisor; at
+  +3R the stop moves to +2R, then +5 per 5 NIFTY points; flat 15:15; 2 trades a day (1 on expiry
+  day), one per level, one open at a time.
+
+Twelve versions: `OI<S|B><5|10>-A<1|2|3>` = single/both sides x 5%/10% x ATR/1, /2, /3. Each trade
+stores `trigger.oiSignal` (zone changes, level source and share, gap at the open, ATR, R, the NIFTY
+stop). `riskPerUnit` is R x 0.6 (assumed delta), for the R figures only. `tests/test_oi_levels.py`.
+
 ## Lots that grow with the balance (`--capital 35000 --grow-lots`; the dashboard's "Lots grow with balance" box)
 
 As Gaurav asked on 2026-11-29, to see what bigger size does to a year: on a run with a capital
@@ -484,6 +506,7 @@ python tests/test_step_cost.py   v11 / v7: skip when one price step across the l
 python tests/test_nifty_abc.py   A/B/C-NIFTY: the scan on the index, 1 per setup/day, R 650, 0 DTE, OPTIDX gate
 python tests/test_nifty_atr.py   -NATR2/-NATR1/-NLVL: NIFTY ATR stop, re-arm, 2 a day, no expiry day, B pivots
 python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, never down, risk scaled per lot
+python tests/test_oi_levels.py   NIFTY OI reversal: levels, zone OI, NIFTY-price stop, re-pick, caps
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

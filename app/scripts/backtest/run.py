@@ -57,6 +57,9 @@ Every command that replays takes --setups, defaulting to all of them:
                       NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2 (or
                       /1), re-arm, 2 entries a day, none on expiry day; -NLVL =
                       B only, at R1/S1/S2 - backtest only
+    --setups OIS5-A1 (one of OI<S|B><5|10>-A<1|2|3>, each alone)
+                      NIFTY OI reversal at pivot + OI levels: single/both sides,
+                      OI 5%/10% in 15 min, SL NIFTY ATR/1,/2,/3 - backtest only
 
 `levels` and `session` print and store nothing. `now` and `queue` write to Mongo.
 """
