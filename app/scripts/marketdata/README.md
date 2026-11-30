@@ -20,3 +20,31 @@ Downloads NIFTY 200 market data into PostgreSQL (TimescaleDB) on the VPS, every 
 - Full build and deploy steps: `DATA/VPS-SETUP-GUIDE.pdf`.
 
 Run by hand (any hour): `MARKETDATA_DATA_DIR=/opt/marketdata MARKETDATA_IGNORE_WINDOW=1 /opt/marketdata/venv/bin/python -m marketdata.backfill`
+
+## NIFTY options with open interest, weekly + monthly, 5 years (2026-11-30)
+
+`index_options_1min` now keeps Dhan's **open interest** on every minute (`option_1min.oi`, shares;
+null on rows stored before) and downloads **every expiry in `INDEX_EXPIRIES`** - the nearest weekly
+(`WEEK1:...` series, the one the backtest trades) and the nearest monthly (`MONTH1:...`) - over
+**NIFTY's own range, `INDEX_YEARS` = 5 years**, longer than the profile's 250 days:
+
+- the F&O bhavcopy walk carries on back 5 years (`nse_daily.index_walk`); days before the profile's
+  range keep **only NIFTY's rows** (done markers `fo_bhavcopy_index`), ~3,000 rows a day
+- NIFTY spot 1-minute covers the same 5 years (~22 calls)
+- a day on which the monthly is the weekly (expiry week) is marked done for the monthly series
+  without a call - the weekly's rows are that contract
+- **once**, on the first run with this code, the NIFTY done markers are cleared (meta
+  `index_options_oi_reset`) so the year already stored is fetched again: those rows get `oi` filled
+  in through `ON CONFLICT ... DO UPDATE SET oi` (TimescaleDB 2.11+ updates compressed chunks), nothing
+  else about them changes. Stock option rows fill `oi` the same way when they are fetched.
+
+Estimate for 5 years, ATM+-5, weekly + monthly: ~48,000 series-days, ~29,000 Dhan calls (~32-35k
+with splits and retries); NIFTY calls take 15-19 s each, so at 10 in parallel ~1,650-3,300 calls an
+hour -> **9-21 h, about two nights**. ~18 million rows, **0.5-0.7 GB compressed** (plus ~0.1 GB of
+NIFTY bhavcopy and spot); keep ~3 GB free for the night's uncompressed chunks.
+
+A trial first: `MARKETDATA_INDEX_YEARS=0.02 MARKETDATA_IGNORE_WINDOW=1` (about a week of NIFTY),
+then read the report's "open interest ... rows carry it" line. `tests/test_index_oi.py`.
+
+Not yet in the backtest: NIFTY's lot size before 2024-07-08 (the old bhavcopy has no lot column), so
+NIFTY trades before then cannot be sized until it is derived from the downloaded data.

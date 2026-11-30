@@ -125,9 +125,12 @@ CREATE TABLE IF NOT EXISTS option_1min (
     open_paise integer, high_paise integer, low_paise integer, close_paise integer,
     volume         bigint,                 -- shares
     spot_paise     integer,                -- the underlying that minute
+    oi             bigint,                 -- open interest at the minute, shares (Dhan's); null on rows
+                                           -- stored before 2026-11-30
     PRIMARY KEY (symbol, expiry_date, strike_paise, option_type, ts)
 );
 SELECT create_hypertable('option_1min', by_range('ts', INTERVAL '7 days'), if_not_exists => TRUE);
+ALTER TABLE option_1min ADD COLUMN IF NOT EXISTS oi bigint;   -- for databases made before it
 
 -- ---------------------------------------------------------------- bookkeeping
 CREATE TABLE IF NOT EXISTS download_log (

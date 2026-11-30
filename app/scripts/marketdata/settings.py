@@ -45,13 +45,20 @@ OPTION_STOCKS = 100
 MIN_ATM_OI_LOTS = 500
 RANK_DAYS = 20              # the extra bhavcopy days before the range are downloaded for the first month
 
-# ---------------- index options (for the NIFTY opening-range backtest only) ----------------
+# ---------------- index options (the NIFTY backtests) ----------------
 # Every trading day of the range, no liquidity ranking. Stored in option_1min beside the stock
 # options (symbol NIFTY), with their own done markers (dataset index_options_1min), so the
 # stock-option counts, progress and report are unchanged.
 INDEX_OPTIONS = ["NIFTY"]   # must also be in INDEX_SPOT (that is where the Dhan ID comes from)
-INDEX_EXPIRY_FLAG = "WEEK"  # NIFTY options expire weekly; expiry code 1 = the nearest, the
-                            # expiring contract included on its expiry day (measured, Stage 1)
+INDEX_EXPIRIES = [("WEEK", 1), ("MONTH", 1)]
+                            # the contracts downloaded each day: the nearest weekly and the nearest
+                            # monthly (code 1 = the nearest, the expiring contract included on its
+                            # expiry day - measured, Stage 1). The first is the one the backtest
+                            # trades. On a day the monthly IS the weekly (expiry week) the monthly
+                            # is not fetched again - the weekly's rows already hold it.
+INDEX_YEARS = 5             # NIFTY's own range, longer than the profile's: the last 5 years of
+                            # NIFTY options, NIFTY spot, and the F&O bhavcopy's NIFTY rows (days
+                            # before the profile's range keep only NIFTY's rows, to stay small)
 INDEX_STRIKE_BAND = 5       # ATM-5..ATM+5 = 11 strikes x CE/PE = 22 series a day. Dhan serves up to
                             # ATM+-10 for index options; +-5 (250 NIFTY points) was measured in Stage 1
 
@@ -80,7 +87,8 @@ DATASETS = [
     "vix_1min",             # Dhan 1-minute India VIX, the last VIX_YEARS years
     # "futures_1min",       # Dhan 1-minute, live futures only - dropped (futures end of day is in the
                             # F&O bhavcopy, which is always downloaded)
-    "index_options_1min",   # Dhan 1-minute NIFTY weekly options, ATM+-INDEX_STRIKE_BAND, calls and
-                            # puts (~1-2 h for a year; before the stock options so it lands first)
+    "index_options_1min",   # Dhan 1-minute NIFTY options with open interest, weekly + monthly,
+                            # ATM+-INDEX_STRIKE_BAND, calls and puts, INDEX_YEARS years (~15 h for
+                            # 5 years, two nights; before the stock options so it lands first)
     "options_1min",         # Dhan 1-minute options, ATM band, calls and puts
 ]

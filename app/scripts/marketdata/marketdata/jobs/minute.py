@@ -12,7 +12,7 @@ from ..nse import paise
 INTRADAY = "/charts/intraday"
 ROLLING = "/charts/rollingoption"
 SPOT_WINDOW = 85           # Dhan allows 90 days per intraday call
-OPTION_FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]   # oi/iv not stored
+OPTION_FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]   # iv not stored
 SIDE = {"CALL": ("ce", "CE"), "PUT": ("pe", "PE")}
 SPOT_COLUMNS = ["ts", "symbol", "open_paise", "high_paise", "low_paise", "close_paise", "volume"]
 
@@ -23,7 +23,7 @@ def _arrays(body, key=None):
     return block if block and block.get("timestamp") else None
 
 
-def _handle(ctx, dataset, symbol, series, job_days, results, rows_for_day, table, columns, workers):
+def _handle(ctx, dataset, symbol, series, job_days, results, rows_for_day, table, columns, workers, fill=None):
     """Write one job's answers: rows + done markers per day in one transaction; gaps for failures."""
     conn = ctx.conn
     for days, status, body, took, err in results:
@@ -34,7 +34,10 @@ def _handle(ctx, dataset, symbol, series, job_days, results, rows_for_day, table
                 if rows is None:                      # cannot be stored (e.g. no expiry) - a gap
                     db.add_gap(conn, dataset, symbol, series, d, "no expiry for this day in the F&O bhavcopy")
                     continue
-                db.insert_rows(conn, table, columns, rows)
+                if fill:
+                    db.insert_rows(conn, table, columns, rows, fill=fill, key=OPTION_KEY)
+                else:
+                    db.insert_rows(conn, table, columns, rows)
                 db.mark_done(conn, dataset, symbol, series, d, len(rows))
                 saved += len(rows)
         elif not (err or "").endswith(pool.SPLIT):          # a split's halves follow in `results`
@@ -55,7 +58,7 @@ def _todo(ctx, dataset, symbol, series, days=None):
 def _bars_by_day(block):
     """{date: [(epoch, o, h, l, c, v, ...)]} for the minutes 09:15-15:29."""
     out = {}
-    keys = [k for k in ("open", "high", "low", "close", "volume", "strike", "spot") if k in block]
+    keys = [k for k in ("open", "high", "low", "close", "volume", "strike", "spot", "oi") if k in block]
     for i, ep in enumerate(block["timestamp"]):
         if pool.in_session(ep):
             out.setdefault(pool.ist_day(ep), []).append((ep, *[block[k][i] for k in keys]))
@@ -73,8 +76,12 @@ def spot_1min(ctx):
     symbols = list(S.INDEX_SPOT) + [s for s in ctx.universe if s in ctx.security_id]
     jobs = []
     for sym in symbols:
-        seg, inst = ("IDX_I", "INDEX") if sym in S.INDEX_SPOT else ("NSE_EQ", "EQUITY")
-        for days in pool.windows(_todo(ctx, "spot_1min", sym, "1m"), SPOT_WINDOW):
+        index = sym in S.INDEX_SPOT
+        seg, inst = ("IDX_I", "INDEX") if index else ("NSE_EQ", "EQUITY")
+        # An index's spot covers NIFTY's own range (INDEX_YEARS), so the NIFTY backtests have
+        # their levels and EMA on every day the NIFTY options cover.
+        for days in pool.windows(_todo(ctx, "spot_1min", sym, "1m", index_days(ctx) if index else None),
+                                 SPOT_WINDOW):
             jobs.append((sym, seg, inst, ctx.security_id[sym], days))
     t0 = time.monotonic()
 
@@ -193,23 +200,26 @@ def _offset_int(label):
     return 0 if label == "ATM" else int(label[3:])
 
 
-def _option_payload(sid, offset, opt, a, b, instrument="OPTSTK", flag=S.EXPIRY_FLAG):
+def _option_payload(sid, offset, opt, a, b, instrument="OPTSTK", flag=S.EXPIRY_FLAG, code=S.EXPIRY_CODE):
     return {"exchangeSegment": "NSE_FNO", "interval": S.INTERVAL, "securityId": sid, "instrument": instrument,
-            "expiryFlag": flag, "expiryCode": S.EXPIRY_CODE, "strike": offset, "drvOptionType": opt,
+            "expiryFlag": flag, "expiryCode": code, "strike": offset, "drvOptionType": opt,
             "requiredData": OPTION_FIELDS, "fromDate": str(a), "toDate": str(b)}
 
 
 OPTION_COLUMNS = ["ts", "symbol", "expiry_date", "strike_paise", "option_type", "strike_offset", "open_paise",
-                  "high_paise", "low_paise", "close_paise", "volume", "spot_paise"]
+                  "high_paise", "low_paise", "close_paise", "volume", "spot_paise", "oi"]
+OPTION_KEY = ["symbol", "expiry_date", "strike_paise", "option_type", "ts"]   # option_1min's primary key
+OPTION_FILL = ["oi"]       # filled in on rows stored before open interest was kept
 
 
-def _expiry_of(ctx, instrument, symbols, flag, code):
+def _expiry_of(ctx, instrument, symbols, flag, code, start=None, end=None):
     """{(symbol, day): expiry} of the series Dhan serves for each symbol and day, from that day's F&O
-    bhavcopy. MONTH keeps only the last expiry of each month; WEEK keeps them all."""
+    bhavcopy. MONTH keeps only the last expiry of each month; WEEK keeps them all. Over the run's
+    range unless `start` / `end` say otherwise (NIFTY's own, longer range)."""
     exp_rows = ctx.conn.execute(
         "SELECT symbol, trade_date, array_agg(DISTINCT expiry_date ORDER BY expiry_date) FROM fo_bhavcopy "
         "WHERE instrument = %s AND symbol = ANY(%s) AND trade_date BETWEEN %s AND %s GROUP BY 1, 2",
-        (instrument, sorted(symbols), ctx.start, ctx.end)).fetchall()
+        (instrument, sorted(symbols), start or ctx.start, end or ctx.end)).fetchall()
     expiry_of = {}
     for sym, d, exps in exp_rows:
         if flag == "MONTH":
@@ -239,8 +249,13 @@ def _option_rows(expiry_of, sym, opt, offset):
         i = {k: n + 1 for n, k in enumerate(keys)}
         return [(_ts(b[0]), sym, expiry, paise(b[i["strike"]]), kind, off, paise(b[i["open"]]),
                  paise(b[i["high"]]), paise(b[i["low"]]), paise(b[i["close"]]), int(b[i["volume"]] or 0),
-                 paise(b[i["spot"]])) for b in by_day.get(d, [])]
+                 paise(b[i["spot"]]), _oi(b[i["oi"]]) if "oi" in i else None) for b in by_day.get(d, [])]
     return rows_for_day
+
+
+def _oi(value):
+    """Open interest as whole shares, or None when Dhan sent none."""
+    return None if value is None else int(round(value))
 
 
 def strike_band(ctx):
@@ -300,7 +315,7 @@ def options_1min(ctx):
     def handle(job, results):
         sym, offset, opt, series, days = job
         _handle(ctx, "options_1min", sym, series, days, results, _option_rows(expiry_of, sym, opt, offset),
-                "option_1min", OPTION_COLUMNS, S.WORKERS)
+                "option_1min", OPTION_COLUMNS, S.WORKERS, fill=OPTION_FILL)
         starts[days[0]] -= 1
         handled[0] += len(days)
 
@@ -320,43 +335,100 @@ def options_1min(ctx):
         + (f", {took / handled[0]:.2f} s per series-day" if handled[0] else ""))
 
 
-# ---------------------------------------------------------------- index options (NIFTY weekly)
+# ---------------------------------------------------------------- index options (NIFTY)
+
+INDEX_OI_RESET = "index_options_oi_reset"     # meta key: the one-time re-fetch for open interest
+
+
+def index_days(ctx):
+    """NIFTY's trading days: the last INDEX_YEARS years up to the run's last day, as the F&O
+    bhavcopy's walk found them (nse_daily.fo_bhavcopy). The run's own days when it found none."""
+    return getattr(ctx, "index_sessions", None) or ctx.sessions
+
+
+def index_series(band=None):
+    """[(flag, code, offset, opt, series)] - every NIFTY series downloaded each day."""
+    band = S.INDEX_STRIKE_BAND if band is None else band
+    return [(flag, code, offset, opt, f"{flag}{code}:{offset}:{opt}")
+            for flag, code in S.INDEX_EXPIRIES for offset in _offsets(band) for opt in S.OPTION_TYPES]
+
+
+def same_as_first(expiries, sym, d, flag_code):
+    """True when, on day d, the contract of (flag, code) is the first expiry's - the monthly in its
+    expiry week is the weekly. Fetching it again would bring back the same rows."""
+    first = S.INDEX_EXPIRIES[0]
+    if flag_code == first:
+        return False
+    mine = expiries[flag_code].get((sym, d))
+    return mine is not None and mine == expiries[first].get((sym, d))
+
+
+def reset_for_oi(ctx):
+    """Once: forget which NIFTY option days are done, so the days downloaded before open interest
+    was kept are fetched again - their rows get `oi` filled in (OPTION_FILL), nothing else moves."""
+    if db.get_meta(ctx.conn, INDEX_OI_RESET):
+        return 0
+    n = ctx.conn.execute("DELETE FROM done WHERE dataset = 'index_options_1min'").rowcount
+    db.set_meta(ctx.conn, INDEX_OI_RESET, f"{n} done markers cleared {dt.date.today()}")
+    ctx.conn.commit()
+    say(f"index options: open interest is now kept - {n} NIFTY series-days already stored will be "
+        f"fetched again to fill it in")
+    return n
+
 
 def index_options_1min(ctx):
-    """NIFTY weekly options -> option_1min (symbol NIFTY), every trading day of the range.
+    """NIFTY options -> option_1min (symbol NIFTY), with open interest: every expiry in
+    INDEX_EXPIRIES (the nearest weekly and the nearest monthly), ATM+-INDEX_STRIKE_BAND, calls and
+    puts, every trading day of the last INDEX_YEARS years.
 
-    For the NIFTY opening-range backtest only. Done markers go under their own dataset name, so
-    the stock-option counts (14 series a stock-day, chosen by liquidity) are not disturbed. No
-    speed is recorded: an index call takes far longer than a stock one (15-19 s against ~0.1 s,
-    measured), and mixing the two would wreck the stock options' ETA."""
+    Done markers go under their own dataset name, so the stock-option counts (14 series a stock-day,
+    chosen by liquidity) are not disturbed. A day on which the monthly is the weekly is marked done
+    for the monthly series without a call: the weekly's rows are the same contract. No speed is
+    recorded: an index call takes far longer than a stock one (15-19 s against ~0.1 s, measured),
+    and mixing the two would wreck the stock options' ETA."""
     ctx._done_cache = {}
     missing = [s for s in S.INDEX_OPTIONS if s not in ctx.security_id]
     if missing:
         raise SystemExit(f"settings.py INDEX_OPTIONS: {missing} must also be in INDEX_SPOT")
-    flag, code, band = S.INDEX_EXPIRY_FLAG, S.EXPIRY_CODE, S.INDEX_STRIKE_BAND
-    expiry_of = _expiry_of(ctx, "OPTIDX", S.INDEX_OPTIONS, flag, code)
+    reset_for_oi(ctx)
+    days = index_days(ctx)
+    if not days:
+        say("index options: no trading days known yet")
+        return
+    band = S.INDEX_STRIKE_BAND
+    expiries = {(flag, code): _expiry_of(ctx, "OPTIDX", S.INDEX_OPTIONS, flag, code, days[0], days[-1])
+                for flag, code in S.INDEX_EXPIRIES}
 
-    jobs = []
+    jobs, same = [], 0
     for sym in S.INDEX_OPTIONS:
-        for offset in _offsets(band):
-            for opt in S.OPTION_TYPES:
-                series = f"{flag}{code}:{offset}:{opt}"
-                for days in pool.windows(_todo(ctx, "index_options_1min", sym, series), S.WINDOW_DAYS):
-                    jobs.append((sym, offset, opt, series, days))
-    jobs.sort(key=lambda j: (j[4][0], j[0]))
-    say(f"index options: {'/'.join(S.INDEX_OPTIONS)} {flag}{code} x ATM+-{band} x {'/'.join(S.OPTION_TYPES)}, "
-        f"{len(jobs)} jobs planned, {sum(len(j[4]) for j in jobs)} series-days left")
+        for flag, code, offset, opt, series in index_series(band):
+            todo = _todo(ctx, "index_options_1min", sym, series, days)
+            dup = [d for d in todo if same_as_first(expiries, sym, d, (flag, code))]
+            for d in dup:                         # the weekly's rows hold this contract already
+                db.mark_done(ctx.conn, "index_options_1min", sym, series, d, 0)
+            same += len(dup)
+            dup = set(dup)
+            for window in pool.windows([d for d in todo if d not in dup], S.WINDOW_DAYS):
+                jobs.append((sym, flag, code, offset, opt, series, window))
+    ctx.conn.commit()
+    jobs.sort(key=lambda j: (j[6][0], j[0]))
+    names = " + ".join(f"{f}{c}" for f, c in S.INDEX_EXPIRIES)
+    say(f"index options: {'/'.join(S.INDEX_OPTIONS)} {names} x ATM+-{band} x {'/'.join(S.OPTION_TYPES)}, "
+        f"{days[0]} -> {days[-1]}, {len(jobs)} jobs planned, {sum(len(j[6]) for j in jobs)} series-days left"
+        + (f" ({same} monthly series-days are the weekly's contract - no call)" if same else ""))
     t0 = time.monotonic()
 
     def fetch(job):
-        sym, offset, opt, _, days = job
-        payload = partial(_option_payload, ctx.security_id[sym], offset, opt, instrument="OPTIDX", flag=flag)
-        return pool.fetch_split(ctx.dhan, ROLLING, payload, days)
+        sym, flag, code, offset, opt, _, window = job
+        payload = partial(_option_payload, ctx.security_id[sym], offset, opt, instrument="OPTIDX",
+                          flag=flag, code=code)
+        return pool.fetch_split(ctx.dhan, ROLLING, payload, window)
 
     def handle(job, results):
-        sym, offset, opt, series, days = job
-        _handle(ctx, "index_options_1min", sym, series, days, results, _option_rows(expiry_of, sym, opt, offset),
-                "option_1min", OPTION_COLUMNS, S.WORKERS)
+        sym, flag, code, offset, opt, series, window = job
+        _handle(ctx, "index_options_1min", sym, series, window, results,
+                _option_rows(expiries[(flag, code)], sym, opt, offset),
+                "option_1min", OPTION_COLUMNS, S.WORKERS, fill=OPTION_FILL)
 
     pool.run(jobs, fetch, handle, S.WORKERS, stop=ctx.time_up, tick=ctx.tick)
     say(f"index options: {len(jobs)} jobs, {(time.monotonic() - t0) / 60:.1f} min")

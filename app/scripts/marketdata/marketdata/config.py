@@ -79,6 +79,8 @@ def _load_settings():
         mod.END_DATE = ENV["MARKETDATA_END_DATE"]
     if ENV.get("MARKETDATA_RUN_WINDOW"):             # e.g. "16:00-06:00"
         mod.RUN_WINDOW = tuple(ENV["MARKETDATA_RUN_WINDOW"].split("-"))
+    if ENV.get("MARKETDATA_INDEX_YEARS"):           # NIFTY's range; e.g. 0.02 (about a week) for a trial
+        mod.INDEX_YEARS = float(ENV["MARKETDATA_INDEX_YEARS"])
     if ENV.get("MARKETDATA_TRADING_DAYS"):          # a quick trial with fewer days
         mod.PROFILES[mod.PROFILE] = {**mod.PROFILES[mod.PROFILE], "trading_days": int(ENV["MARKETDATA_TRADING_DAYS"])}
     if mod.PROFILE not in mod.PROFILES:

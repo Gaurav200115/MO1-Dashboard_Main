@@ -412,14 +412,17 @@ def atm_strike_at(by_strike, band, minute):
 # in option_1min beside the stock ones, with their own done markers.
 INDEX_DATASET = "index_options_1min"
 INDEX_SERIES_PER_DAY = 22
+# The weekly series - what the NIFTY legs trade. The downloader also keeps the nearest monthly
+# (MONTH1:...) since 2026-11-30; those markers are not counted as coverage of the weekly.
+INDEX_TRADED_SERIES = "WEEK1:%"
 INDEX_SYMBOLS = ["NIFTY"]
 
 
 def index_coverage(conn, day, symbol):
     """How many of the index's option series were downloaded for `day`."""
     row = conn.execute(
-        "SELECT count(*) FROM done WHERE dataset = %s AND d = %s AND symbol = %s",
-        (INDEX_DATASET, day, symbol)).fetchone()
+        "SELECT count(*) FROM done WHERE dataset = %s AND d = %s AND symbol = %s AND series LIKE %s",
+        (INDEX_DATASET, day, symbol, INDEX_TRADED_SERIES)).fetchone()
     return row[0] if row else 0
 
 
@@ -470,8 +473,8 @@ def archive_coverage(conn):
 
     row = conn.execute(
         "SELECT min(d), max(d), count(*) FROM ("
-        "  SELECT d FROM done WHERE dataset = %s GROUP BY d HAVING count(*) >= %s) x",
-        (INDEX_DATASET, INDEX_SERIES_PER_DAY)).fetchone()
+        "  SELECT d FROM done WHERE dataset = %s AND series LIKE %s GROUP BY d HAVING count(*) >= %s) x",
+        (INDEX_DATASET, INDEX_TRADED_SERIES, INDEX_SERIES_PER_DAY)).fetchone()
     if row and row[2]:
         out["indexOptions"] = {"symbol": INDEX_SYMBOLS[0], "from": str(row[0]),
                                "to": str(row[1]), "days": row[2]}
