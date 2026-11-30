@@ -285,6 +285,25 @@ check("and reaches within a week of it", (full.index_sessions[0] - (END - dt.tim
 (nse.get, nse.fo_rows, db.calendar, db.done_keys, db.insert_rows, db.set_calendar, db.mark_done,
  nse_daily.PAUSE, nse_daily.today_ist) = orig_w
 
+# ---------------- the .env switch for the contracts ----------------
+from marketdata.config import _expiries  # noqa: E402
+check("WEEK1 alone (1 year weekly first)", _expiries("WEEK1"), [("WEEK", 1)])
+check("WEEK1,MONTH1 (later)", _expiries(" week1 , MONTH1 "), [("WEEK", 1), ("MONTH", 1)])
+
+
+def refused(text):
+    try:
+        _expiries(text)
+    except SystemExit:
+        return True
+    return False
+
+
+check("refused: not starting with WEEK1, or nonsense", [refused(t) for t in ("MONTH1", "DAY1", "WEEK0", "", "WEEK")],
+      [True, True, True, True, True])
+weekly_only = [x for x in minute.index_series() if x[0] == "WEEK"]
+check("weekly only = 22 series a day", len(weekly_only), 22)
+
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:
     print("  FAIL  " + f)

@@ -43,6 +43,11 @@ with splits and retries); NIFTY calls take 15-19 s each, so at 10 in parallel ~1
 hour -> **9-21 h, about two nights**. ~18 million rows, **0.5-0.7 GB compressed** (plus ~0.1 GB of
 NIFTY bhavcopy and spot); keep ~3 GB free for the night's uncompressed chunks.
 
+Both are switchable in `/opt/marketdata/.env` without a code change:
+`MARKETDATA_INDEX_EXPIRIES=WEEK1` (weekly only; default `WEEK1,MONTH1`, must start with WEEK1) and
+`MARKETDATA_INDEX_YEARS=1` (default 5). Plan as of 2026-11-30: 1 year weekly first (~3,300 calls,
+~1-2 h), then remove both lines for the 5 years weekly + monthly - days already done are skipped.
+
 A trial first: `MARKETDATA_INDEX_YEARS=0.02 MARKETDATA_IGNORE_WINDOW=1` (about a week of NIFTY),
 then read the report's "open interest ... rows carry it" line. `tests/test_index_oi.py`.
 
