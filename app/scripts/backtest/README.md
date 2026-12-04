@@ -276,6 +276,26 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rule: ATR600 on the stock itself (`--setups A-EQ B-EQ C-EQ`)
+
+As Gaurav specified it on 2026-12-04: -ATR600's entries exactly, but the trade buys the stock (long)
+or sells it short (short), intraday on 5x margin - no option. `backtest/cash.py`:
+
+- **Stop:** the stock's 5-min ATR(14) per share, never under 0.3% of price.
+- **Shares:** min(650 / stop, 2.5 lakh / price, free margin x 5 / price); free margin = the capital
+  (the run's ledger balance, else Rs 20,000) less open trades' value / 5; under 1 share -> skipped
+  (`not enough margin for 1 share`). With the 0.3% floor the 2.5 lakh cap never binds (650 / 0.3% =
+  2.17 lakh).
+- **Ladder:** ATR600's Rs 600 steps on the whole position (cost at +900, +600 at +1,200, every +600).
+- Flat 15:15, 3 open, no option book gate, no what-if shadows. Equity intraday charges
+  (`charges.EQUITY_INTRADAY_RATES`, = charges.ts `BACKTEST_EQUITY_INTRADAY_RATES`).
+- A short runs on the price mirrored around 2 x entry; the trade document turns it back.
+  `trigger.cash` holds side, stop per share, what bound the size, margin, rupees at risk.
+
+Run it with **Capital = 20000** on the dashboard (the box defaults to 35,000, and a run's ledger
+balance is the capital the sizing uses). At Rs 20,000 x 5 = Rs 1 lakh of stock, the margin - not
+the Rs 650 - sets the size on most trades. `tests/test_cash.py`.
+
 ## Backtest-only rule: NIFTY pivot continuation with OI (`--setups PVC-A1` / `PVC-A2`, each alone)
 
 As Gaurav specified it on 2026-12-04 - continuation trades off the daily Fibonacci pivots, with the
@@ -529,6 +549,7 @@ python tests/test_nifty_atr.py   -NATR2/-NATR1/-NLVL: NIFTY ATR stop, re-arm, 2 
 python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, never down, risk scaled per lot
 python tests/test_oi_levels.py   NIFTY OI reversal: levels, zone OI, NIFTY-price stop, re-pick, caps
 python tests/test_pivot_continuation.py  NIFTY pivot continuation: break, OI, EMA pullback, trail, caps
+python tests/test_cash.py         A/B/C-EQ: stock sizing on margin, 0.3% floor, mirrored shorts, equity charges
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

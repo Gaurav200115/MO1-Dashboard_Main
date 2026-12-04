@@ -26,7 +26,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, charges, db, oi_levels, orb, pivot_continuation, pullback_stop, what_if
+from . import atr_stop, cash, charges, db, oi_levels, orb, pivot_continuation, pullback_stop, what_if
 from .adr import adr_pct
 from .ledger import Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -346,8 +346,14 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # (what_if.py). Never part of the book: no slot, budget or count.
     shadows = []
 
+    # A/B/C-EQ: each cash position runs on its stock's own minutes (cash.series), not an option's.
+    cash_series = {}
+
     def step_one(position, minute, extra=None):
-        expiry, by_strike, band = option_cache[(position.symbol, position.option_type)][0:3]
+        if position.context.get("cash"):
+            by_strike, band = cash_series[id(position)]
+        else:
+            expiry, by_strike, band = option_cache[(position.symbol, position.option_type)][0:3]
         # The pullback-stop variant's stop is on the stock, so its minute bar
         # is looked at before the option's. No-op for every other rule.
         pullback_stop.watch_stock(position, bar_at[position.symbol].get(minute), minute)
@@ -468,10 +474,21 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 
                 # The ledger's growing lots: read now, off the balance of closed trades.
                 lots = ledger.lots_now() if ledger is not None else 1
-                position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
-                                     minute, floors, option_data, gate_cache, notes,
-                                     bar_at[symbol],
-                                     atrs[symbol].value if symbol in atrs else None, lots)
+                if cash.applies(strategy):
+                    # A/B/C-EQ: the stock itself, sized on the margin still free.
+                    capital = ledger.balance if ledger is not None else strategy["risk"]["cashCapitalRupees"]
+                    position = cash.open_cash(
+                        strategy, risk_of(strategy, signal.setup), signal,
+                        strategy["sides"][signal.setup], bar_at[symbol][minute]["close"],
+                        atrs[symbol].value if symbol in atrs else None,
+                        cash.free_margin(capital, open_positions), notes, day.isoformat())
+                    if position is not None:
+                        cash_series[id(position)] = cash.series(position, bar_at[symbol])
+                else:
+                    position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
+                                         minute, floors, option_data, gate_cache, notes,
+                                         bar_at[symbol],
+                                         atrs[symbol].value if symbol in atrs else None, lots)
                 if position is None:
                     continue
                 # Over budget: skipped, never made room for by closing an open trade.
@@ -491,7 +508,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                     state.a_trades += 1
                 taken[sid] += 1
                 open_positions.append(position)
-                shadows.extend(what_if.open_shadows(position))
+                # The what-if exits replay option premiums; a cash trade has none to replay.
+                if not cash.applies(strategy):
+                    shadows.extend(what_if.open_shadows(position))
 
     # Anything still open at the end of the data is flattened on its last price.
     for position in open_positions:

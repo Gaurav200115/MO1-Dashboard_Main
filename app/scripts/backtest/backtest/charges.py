@@ -29,6 +29,18 @@ ZERODHA_RATES = {
 RATES = dict(ZERODHA_RATES, brokeragePerOrder=0, gstPct=0)
 BROKER = "Kotak Neo"
 
+# The stock itself, intraday (A/B/C-EQ, cash.py): equity intraday statutory rates, Kotak Neo's
+# no brokerage and no GST as above. From https://zerodha.com/charges, Equity - Intraday.
+# charges.ts BACKTEST_EQUITY_INTRADAY_RATES holds the same; tests/test_charges.py checks.
+EQUITY_INTRADAY_RATES = {
+    "brokeragePerOrder": 0,
+    "sttSellPct": 0.025,        # sell side, on the traded value
+    "exchangePct": 0.00297,     # NSE, both sides
+    "sebiPerCrore": 10,
+    "stampBuyPct": 0.003,       # buy side
+    "gstPct": 0,
+}
+
 
 def round_trip(buy_value, sell_value, rates=RATES):
     """Total charges on one bought-and-sold option; values are premium x quantity."""
@@ -47,4 +59,14 @@ def of_position(position):
     exit_price = getattr(position, "exit_price", None)
     if exit_price is None or getattr(position, "entry", None) is None or not getattr(position, "qty", None):
         return 0.0
+    cash = (getattr(position, "context", None) or {}).get("cash")
+    if cash:
+        # A short was run on the mirrored price (cash.py): turned back, it sold at the entry and
+        # bought back at the exit - STT falls on the sale, stamp duty on the purchase.
+        k = cash.get("mirror")
+        exit_real = (k - exit_price) if k else exit_price
+        entry_value, exit_value = position.entry * position.qty, exit_real * position.qty
+        if cash.get("side") == "SHORT":
+            return round_trip(exit_value, entry_value, EQUITY_INTRADAY_RATES)
+        return round_trip(entry_value, exit_value, EQUITY_INTRADAY_RATES)
     return round_trip(position.entry * position.qty, position.exit_price * position.qty)

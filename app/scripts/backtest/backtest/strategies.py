@@ -840,6 +840,23 @@ NIFTY_B_LEVELS_NLVL1 = _nifty_atr(
     "nifty-b-levels-atr1", _NL, NLVL1_TAG, "nifty-b-levels-atr1", ["B-NLVL1"], "LONG",
     NIFTY_LEVEL_PARAMS, 1)
 
+# The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
+# -ATR600 enters them, but the trade buys the stock (long) or sells it short (short), intraday on
+# 5x margin. Backtest only; cash.py has the sizing. Stop = the stock's 5-min ATR(14) per share, never
+# under 0.3% of price; shares = min(650 / stop, 2.5 lakh / price, free margin x 5 / price) on a
+# Rs 20,000 capital (the run's ledger balance when it has one); ATR600's Rs 600 ladder (cost at +900,
+# +600 at +1,200, every +600); flat 15:15; 3 open. No option, so no option book gate.
+EQ_TAG = "stock intraday 5x, risk Rs 650, SL 5-min ATR (>= 0.3%), ladder Rs 600"
+EQ_RISK = dict(ATR600_RISK, atrStopDivisor=1, riskRupees=650, minStopPct=0.3, maxPositionRupees=250_000,
+               leverage=5, cashCapitalRupees=20_000)
+EQ_PARAMS = dict(PIVOT_SKEW_PARAMS, underlying="cash")
+BREAKOUT_RETRACE_21EMA_EQ = dict(
+    _atr600_variant("breakout-retrace-21ema-eq", "Level Break -> 21 EMA Retrace", EQ_TAG, "atr600-cash", "EQ",
+                    EQ_PARAMS, "LONG"), risk=dict(EQ_RISK))
+BREAKDOWN_RETRACE_21EMA_EQ = dict(
+    _atr600_variant("breakdown-retrace-21ema-eq", "Support Break -> 21 EMA Retrace (Short)", EQ_TAG, "atr600-cash",
+                    "EQ", EQ_PARAMS, "SHORT"), risk=dict(EQ_RISK))
+
 # NIFTY OI reversal at pivot + OI levels (2026-11-30, as Gaurav specified it) - a rule built from
 # scratch, not a variant of A / B / C. Backtest only; its own replay in oi_levels.py, whose
 # docstring has the full rule. Twelve versions, each run on its own:
@@ -983,7 +1000,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   BREAKOUT_RETRACE_21EMA_FA, BREAKDOWN_RETRACE_21EMA_FA,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
-                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES + PIVOT_CONT_RULES
+                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES + PIVOT_CONT_RULES + (
+                      BREAKOUT_RETRACE_21EMA_EQ, BREAKDOWN_RETRACE_21EMA_EQ)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1086,7 +1104,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

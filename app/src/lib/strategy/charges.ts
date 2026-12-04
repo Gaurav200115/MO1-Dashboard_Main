@@ -49,6 +49,26 @@ export const BACKTEST_CHARGE_RATES = {
   gstPct: 0,
 } as const;
 
+/**
+ * The stock itself, intraday (backtest A/B/C-EQ): equity intraday statutory rates, with Kotak
+ * Neo's no brokerage and no GST. scripts/backtest/backtest/charges.py EQUITY_INTRADAY_RATES holds
+ * the same numbers; tests/test_charges.py fails when the two disagree.
+ */
+export const BACKTEST_EQUITY_INTRADAY_RATES = {
+  /** Flat, per executed order. */
+  brokeragePerOrder: 0,
+  /** On the sell side, on the traded value. */
+  sttSellPct: 0.025,
+  /** NSE, both sides. */
+  exchangePct: 0.00297,
+  /** Per crore of turnover. */
+  sebiPerCrore: 10,
+  /** On the buy side. */
+  stampBuyPct: 0.003,
+  /** On brokerage + exchange charges + SEBI fee. */
+  gstPct: 0,
+} as const;
+
 export type ChargeRates = { [K in keyof typeof CHARGE_RATES]: number };
 
 /** Who the charges are estimated for, as the page names them. */
@@ -84,9 +104,20 @@ export function tradeCharges(
     qty: number;
     buy: { price: number };
     sell: { price: number } | null;
+    side?: string;
+    instrument?: { type?: string } | null;
   },
   rates: ChargeRates = CHARGE_RATES
 ): number {
   if (!trade.sell) return 0;
-  return roundTripCharges(trade.buy.price * trade.qty, trade.sell.price * trade.qty, rates).total;
+  const entry = trade.buy.price * trade.qty;
+  const exit = trade.sell.price * trade.qty;
+  // A backtest cash trade (A/B/C-EQ): equity intraday rates. `buy` is its entry and `sell` its
+  // exit, so a short sold at the entry and bought back at the exit.
+  if (trade.instrument?.type === "EQ") {
+    return trade.side === "SHORT"
+      ? roundTripCharges(exit, entry, BACKTEST_EQUITY_INTRADAY_RATES).total
+      : roundTripCharges(entry, exit, BACKTEST_EQUITY_INTRADAY_RATES).total;
+  }
+  return roundTripCharges(entry, exit, rates).total;
 }
