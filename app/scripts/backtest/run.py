@@ -60,6 +60,10 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups OIS5-A1 (one of OI<S|B><5|10>-A<1|2|3>, each alone)
                       NIFTY OI reversal at pivot + OI levels: single/both sides,
                       OI 5%/10% in 15 min, SL NIFTY ATR/1,/2,/3 - backtest only
+    --setups PVC-A1  /  PVC-A2 (each alone)
+                      NIFTY pivot continuation with OI: break of a pivot with
+                      call OI since the open, pullback to the 5-min 21 EMA, SL
+                      NIFTY ATR/1 or /2, trail +15 -> +10 - backtest only
 
 `levels` and `session` print and store nothing. `now` and `queue` write to Mongo.
 """
