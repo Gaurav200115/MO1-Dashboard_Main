@@ -219,6 +219,7 @@ const PINNED_BOOKS = [
   "nifty-b-levels-atr2",
   "nifty-b-levels-atr1",
   "nifty-oi-reversal",
+  "nifty-pivot-continuation",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

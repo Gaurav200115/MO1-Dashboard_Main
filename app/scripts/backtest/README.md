@@ -276,6 +276,27 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rule: NIFTY pivot continuation with OI (`--setups PVC-A1` / `PVC-A2`, each alone)
+
+As Gaurav specified it on 2026-12-04 - continuation trades off the daily Fibonacci pivots, with the
+call OI change around them. Its own replay, `backtest/pivot_continuation.py` (docstring = full rule);
+needs `option_1min.oi`.
+
+- **Bias:** NIFTY above P -> longs only; below P -> shorts only.
+- **Break:** a 5-minute close through a level from at or behind it - longs P/R1/R2/R3, shorts P/S1/S2/S3
+  (P counts when coming from the other side).
+- **OI:** call OI change since the start of the day (the previous session's bhavcopy OI -> the latest
+  minute OI), totalled over the 4 strikes at or beyond the level: long < 0 on the 4 above, short > 0 on
+  the 4 below. Checked at the break and again at the entry.
+- **Entry:** a later 5-minute candle touches the 21 EMA (low <= EMA long, high >= EMA short), then a
+  candle closes beyond the EMA and beyond the touching close: entry at that close, ATM weekly option,
+  1 lot. A close back through the level or across P cancels; a newer break that passes OI takes over.
+- **Exit:** stop on NIFTY's price at R = 5-min ATR(14) / 1 (PVC-A1) or / 2 (PVC-A2); at +15 NIFTY
+  points the stop moves to +10, then +5 per further 5; flat 15:15. 2 a day, one per level, one open.
+
+Each trade stores `trigger.pivotCont` (OI strikes, call OI change at break and entry, P, ATR, R, the
+NIFTY stop). `tests/test_pivot_continuation.py`.
+
 ## Backtest-only rule: NIFTY OI reversal at pivot + OI levels (`--setups OIS5-A1` ... `OIB10-A3`, each alone)
 
 Built from scratch on 2026-11-30 as Gaurav specified it - not a variant of A/B/C. Its own replay,
@@ -507,6 +528,7 @@ python tests/test_nifty_abc.py   A/B/C-NIFTY: the scan on the index, 1 per setup
 python tests/test_nifty_atr.py   -NATR2/-NATR1/-NLVL: NIFTY ATR stop, re-arm, 2 a day, no expiry day, B pivots
 python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, never down, risk scaled per lot
 python tests/test_oi_levels.py   NIFTY OI reversal: levels, zone OI, NIFTY-price stop, re-pick, caps
+python tests/test_pivot_continuation.py  NIFTY pivot continuation: break, OI, EMA pullback, trail, caps
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

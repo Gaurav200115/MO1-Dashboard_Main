@@ -106,6 +106,10 @@ def trade_document(position, run_id):
     # source and share, the gap at the open, and the NIFTY-price stop it ran on.
     if context.get("oiSignal"):
         trigger["oiSignal"] = dict(context["oiSignal"])
+    # NIFTY pivot-continuation rule only: the OI strikes and their call OI change at the break and
+    # at the entry, P, the ATR and the NIFTY-price stop.
+    if context.get("pivotCont"):
+        trigger["pivotCont"] = dict(context["pivotCont"])
 
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.

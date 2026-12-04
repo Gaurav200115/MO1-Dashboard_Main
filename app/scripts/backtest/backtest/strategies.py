@@ -909,6 +909,62 @@ def _oi_levels(confirm, pct, divisor):
 OI_LEVELS_RULES = tuple(_oi_levels(confirm, pct, divisor)
                         for confirm in (False, True) for pct in (5, 10) for divisor in (1, 2, 3))
 
+# NIFTY pivot continuation with OI (2026-12-04, as Gaurav specified it). Backtest only; its own
+# replay in pivot_continuation.py, whose docstring has the full rule. Continuation trades: above P
+# longs only, below P shorts only; a 5-minute break of a pivot (P/R1-R3 up, P/S1-S3 down) with the
+# call OI change since the start of the day over the 4 strikes beyond it (long: < 0 above, short:
+# > 0 below) - checked at the break and at the entry; entry on the pullback to the 5-minute 21 EMA
+# and the turn back; ATM option; stop on NIFTY's price at its 5-min ATR / 1 or / 2; trail +15 ->
+# +10, then +5 per 5 NIFTY points; 2 a day, one per level, one open; flat 15:15.
+PIVOT_CONT_TAG = "NIFTY pivot continuation with OI"
+PIVOT_CONT_PARAMS = {
+    "symbol": "NIFTY",
+    "instrument": "NIFTY",
+    "strikeStep": 50,
+    "oiStrikes": 4,
+    "oiChangeFrom": "start of day (previous session's closing OI)",
+    "emaPeriod": 21,
+    "emaIntervalMinutes": 5,
+    "flattenIst": "15:15",
+    "maxTradesPerDay": 2,
+    "maxOpenTrades": 1,
+}
+PIVOT_CONT_RISK = {
+    "lots": 1,
+    "moneyness": "ATM",
+    "stopBasis": "nifty-atr",
+    "atrPeriod": 14,
+    "atrIntervalMinutes": 5,
+    "trailBasis": "nifty-points",
+    "trailStartPoints": 15,        # at +15 NIFTY points the stop moves to +10 ...
+    "trailLockPoints": 10,
+    "trailStepPoints": 5,          # ... then +5 for every further 5
+    "assumedDelta": 0.5,           # riskPerUnit only (R figures on the analysis page)
+}
+
+
+def _pivot_cont(divisor):
+    setup = f"PVC-A{divisor}"
+    what = f"SL NIFTY ATR/{divisor}, trail +15 -> +10 then 5-pt steps"
+    return {
+        "id": f"nifty-pivot-continuation-atr{divisor}",
+        "version": 1,
+        "name": f"{PIVOT_CONT_TAG} [{what}]",
+        "backtestOnly": True,
+        "standalone": True,
+        "replay": "pivot-cont",
+        "book": "nifty-pivot-continuation",
+        "instrument": "NIFTY",
+        "setups": [setup],
+        "setupLabels": {setup: f"NIFTY pivot continuation [{what}]"},
+        "sides": {setup: "BOTH"},
+        "params": dict(PIVOT_CONT_PARAMS),
+        "risk": dict(PIVOT_CONT_RISK, atrStopDivisor=divisor),
+    }
+
+
+PIVOT_CONT_RULES = (_pivot_cont(1), _pivot_cont(2))
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M,
                   BREAKOUT_RETRACE_21EMA_ADR, BREAKDOWN_RETRACE_21EMA_ADR,
                   BREAKOUT_RETRACE_21EMA_PB, BREAKDOWN_RETRACE_21EMA_PB,
@@ -927,7 +983,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   BREAKOUT_RETRACE_21EMA_FA, BREAKDOWN_RETRACE_21EMA_FA,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
-                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES
+                  NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES + PIVOT_CONT_RULES
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 

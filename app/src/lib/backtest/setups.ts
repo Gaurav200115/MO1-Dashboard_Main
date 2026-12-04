@@ -1195,6 +1195,56 @@ const BACKTEST_ONLY: SetupOption[] = [
     tag: "OI both sides · 10% · SL ATR/3",
     instrument: "NIFTY",
   },
+
+  /*
+   * NIFTY pivot continuation with OI (2026-12-04). Above P longs only, below P shorts only. A
+   * 5-minute close through a pivot (P/R1-R3 up, P/S1-S3 down) with the call OI change since the
+   * start of the day over the 4 strikes beyond it - long: < 0 above, short: > 0 below - checked at
+   * the break and at the entry; entry when a 5-minute candle touches the 21 EMA and a later one
+   * closes back beyond the EMA and the touching close. ATM option, 1 lot; stop on NIFTY's price at
+   * its 5-min ATR / 1 or / 2; trail +15 -> +10 then +5 per 5 NIFTY points; 2 a day, flat 15:15.
+   *
+   * Python: `PIVOT_CONT_RULES` in backtest/strategies.py, replay in backtest/pivot_continuation.py;
+   * tests/test_pivot_continuation.py checks these two entries match.
+   */
+  {
+    setup: "PVC-A1",
+    strategy: "nifty-pivot-continuation-atr1",
+    strategyName: "NIFTY pivot continuation with OI [SL NIFTY ATR/1, trail +15 -> +10 then 5-pt steps]",
+    version: 1,
+    label: "NIFTY pivot continuation",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Above P: a 5-min close above P/R1/R2/R3 with call OI down (since the open) on the 4 strikes above, " +
+      "then a pullback to the 5-min 21 EMA and a close back above it buys the ATM call; below P the mirror " +
+      "with call OI up on the 4 strikes below buys the ATM put. SL = NIFTY 5-min ATR/1 on NIFTY's price, " +
+      "+15 → +10 then 5-pt trail, 2 a day, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-pivot-continuation",
+    tag: "Pivot continuation · SL ATR/1",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "PVC-A2",
+    strategy: "nifty-pivot-continuation-atr2",
+    strategyName: "NIFTY pivot continuation with OI [SL NIFTY ATR/2, trail +15 -> +10 then 5-pt steps]",
+    version: 1,
+    label: "NIFTY pivot continuation",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "Above P: a 5-min close above P/R1/R2/R3 with call OI down (since the open) on the 4 strikes above, " +
+      "then a pullback to the 5-min 21 EMA and a close back above it buys the ATM call; below P the mirror " +
+      "with call OI up on the 4 strikes below buys the ATM put. SL = NIFTY 5-min ATR/2 on NIFTY's price, " +
+      "+15 → +10 then 5-pt trail, 2 a day, flat 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-pivot-continuation",
+    tag: "Pivot continuation · SL ATR/2",
+    instrument: "NIFTY",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
