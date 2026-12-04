@@ -64,6 +64,10 @@ Every command that replays takes --setups, defaulting to all of them:
                       NIFTY pivot continuation with OI: break of a pivot with
                       call OI since the open, pullback to the 5-min 21 EMA, SL
                       NIFTY ATR/1 or /2, trail +15 -> +10 - backtest only
+    --setups A-EQ B-EQ C-EQ
+                      ATR600 on the stock itself, intraday 5x: risk Rs 650, SL
+                      5-min ATR (>= 0.3%), sized within free margin (use
+                      --capital 20000) - backtest only
 
 `levels` and `session` print and store nothing. `now` and `queue` write to Mongo.
 """

@@ -59,6 +59,11 @@ def scale_strategy(strategy, lots):
 
 
 def premium_of(position):
+    """What an open trade holds of the balance: an option's premium; a cash trade's margin
+    (its value at entry over the leverage - A/B/C-EQ, cash.py)."""
+    cash = position.context.get("cash") if hasattr(position, "context") else None
+    if cash:
+        return cash["entryValue"] / cash["leverage"]
     return position.entry * position.qty
 
 

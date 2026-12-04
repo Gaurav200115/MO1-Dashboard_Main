@@ -1245,6 +1245,62 @@ const BACKTEST_ONLY: SetupOption[] = [
     tag: "Pivot continuation · SL ATR/2",
     instrument: "NIFTY",
   },
+
+  /*
+   * The ATR600 rule on the stock itself (2026-12-04): A, B and C exactly as -ATR600 enters them,
+   * but buying the stock (long) or selling it short (short), intraday on 5x margin. Stop = the
+   * stock's 5-min ATR per share, never under 0.3% of price; shares = min(650 / stop, 2.5 lakh /
+   * price, free margin x 5 / price) on Rs 20,000 (the run's capital ledger when set); ATR600's
+   * Rs 600 ladder; flat 15:15; equity intraday charges.
+   *
+   * Python: `BREAKOUT_RETRACE_21EMA_EQ` / `BREAKDOWN_RETRACE_21EMA_EQ` in backtest/strategies.py,
+   * sizing in backtest/cash.py; tests/test_cash.py checks these three entries match.
+   */
+  {
+    setup: "A-EQ",
+    strategy: "breakout-retrace-21ema-eq",
+    strategyName: "Level Break → 21 EMA Retrace [stock intraday 5x, risk Rs 650, SL 5-min ATR (>= 0.3%), ladder Rs 600]",
+    version: 1,
+    label: "Break & retrace",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup A-ATR600's entry, but buys the stock intraday on 5x margin: SL = the stock's 5-min ATR per share " +
+      "(at least 0.3% of price), shares sized so a full stop loses ₹650 within the free margin; ₹600 ladder, flat 15:15.",
+    backtestOnly: true,
+    book: "atr600-cash",
+    tag: "Stock 5x · risk ₹650 · SL ATR",
+  },
+  {
+    setup: "B-EQ",
+    strategy: "breakout-retrace-21ema-eq",
+    strategyName: "Level Break → 21 EMA Retrace [stock intraday 5x, risk Rs 650, SL 5-min ATR (>= 0.3%), ladder Rs 600]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B-ATR600's entry, but buys the stock intraday on 5x margin: SL = the stock's 5-min ATR per share " +
+      "(at least 0.3% of price), shares sized so a full stop loses ₹650 within the free margin; ₹600 ladder, flat 15:15.",
+    backtestOnly: true,
+    book: "atr600-cash",
+    tag: "Stock 5x · risk ₹650 · SL ATR",
+  },
+  {
+    setup: "C-EQ",
+    strategy: "breakdown-retrace-21ema-eq",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [stock intraday 5x, risk Rs 650, SL 5-min ATR (>= 0.3%), ladder Rs 600]",
+    version: 1,
+    label: "Breakdown & retrace",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "Setup C-ATR600's entry, but sells the stock short intraday on 5x margin: SL = the stock's 5-min ATR per share " +
+      "(at least 0.3% of price), shares sized so a full stop loses ₹650 within the free margin; ₹600 ladder, flat 15:15.",
+    backtestOnly: true,
+    book: "atr600-cash",
+    tag: "Stock 5x · risk ₹650 · SL ATR",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -1279,7 +1335,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }
