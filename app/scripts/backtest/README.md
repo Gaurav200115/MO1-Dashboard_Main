@@ -276,13 +276,15 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
-## Backtest-only rule: NIFTY 30-minute opening range breakout at 40% (`--setups ORB30`, alone)
+## Backtest-only rules: NIFTY opening range breakout at 40% (`--setups ORB15-40` / `ORB30` / `ORB45-40`, each alone)
 
-As Gaurav specified it on 2026-12-05. Its own replay, `backtest/orb30.py`:
+As Gaurav specified it on 2026-12-05, in three range lengths from 09:15 - 15 minutes (ORB15-40,
+entries from 09:30), 30 minutes (ORB30, from 09:45) and 45 minutes (ORB45-40, from 10:00); every
+other rule identical, the stop included. Its own replay, `backtest/orb30.py`:
 
-- Range = the high and low of NIFTY's 1-minute bars 09:15-09:44 (a missing minute skips the day).
+- Range = the high and low of NIFTY's 1-minute bars over the window (a missing minute skips the day).
 - Buy line = range high + 40% of the range; sell line = range low - 40% of the range.
-- From 09:45 the first 1-minute **close** beyond a line buys the ATM weekly call (above) or put
+- From the range's end the first 1-minute **close** beyond a line buys the ATM weekly call (above) or put
   (below), 1 lot, at that minute's close. One trade a day - the first break only.
 - Stop = the other side of the range, on NIFTY's price (range low for a call, range high for a put).
 - Not in his rules, so defaults: no target (stop or the 15:15 square-off), no entry cutoff before 15:15.
@@ -564,7 +566,7 @@ python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, 
 python tests/test_oi_levels.py   NIFTY OI reversal: levels, zone OI, NIFTY-price stop, re-pick, caps
 python tests/test_pivot_continuation.py  NIFTY pivot continuation: break, OI, EMA pullback, trail, caps
 python tests/test_cash.py         A/B/C-EQ: stock sizing on margin, 0.3% floor, mirrored shorts, equity charges
-python tests/test_orb30.py        ORB30: 30-min range, lines +-40%, close beyond, stop other side, 1 a day
+python tests/test_orb30.py        ORB15-40/ORB30/ORB45-40: range, lines +-40%, close beyond, stop other side
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 
