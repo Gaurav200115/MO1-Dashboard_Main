@@ -68,6 +68,9 @@ Every command that replays takes --setups, defaulting to all of them:
                       NIFTY 15 / 30 / 45-min opening range from 09:15, lines at
                       range high/low +- 40%, 1-min close beyond -> ATM call/put,
                       stop the other side of the range, 1 a day - backtest only
+    --setups ORB15-40S / -40BE / -40TR, ORB30S / ORB30BE / ORB30TR (each alone)
+                      the same, shorts only (the first break decides); BE = stop
+                      to the entry at +1R; TR = then 1R behind NIFTY's best
     --setups A-EQ B-EQ C-EQ
                       ATR600 on the stock itself, intraday 5x: risk Rs 650, SL
                       5-min ATR (>= 0.3%), sized within free margin (use

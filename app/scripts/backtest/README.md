@@ -290,7 +290,15 @@ other rule identical, the stop included. Its own replay, `backtest/orb30.py`:
 - Not in his rules, so defaults: no target (stop or the 15:15 square-off), no entry cutoff before 15:15.
 
 Each trade stores `trigger.openingRange` (high, low, width, both lines, the NIFTY stop, the points at
-risk). `tests/test_orb30.py`.
+risk, and since 2026-12-05 `bestPoints` / `worstPoints` - how far NIFTY went for and against the trade
+before its exit - and `spotStopAtExit`). `tests/test_orb30.py`.
+
+**Six variants (2026-12-05)**, from the analysis of the ORB15-40 / ORB30 runs (shorts made all the
+money, longs lost in all three): ORB15-40 and ORB30 each as
+- `...S` shorts only - the day's first break still decides; an upward first break means no trade;
+- `...BE` shorts only + the stop to the entry level once NIFTY is 1R in favour (R = entry to stop);
+- `...TR` shorts only + that + the stop 1R behind NIFTY's best from then on.
+(`ORB15-40S/BE/TR`, `ORB30S/BE/TR`; `params.sides`, `risk.breakevenAtR`, `risk.trailBehindR`.)
 
 ## Backtest-only rule: ATR600 on the stock itself (`--setups A-EQ B-EQ C-EQ`)
 
