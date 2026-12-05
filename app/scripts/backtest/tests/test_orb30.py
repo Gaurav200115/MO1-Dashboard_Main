@@ -104,8 +104,8 @@ class Arch:
         raise AssertionError("unexpected query: " + q[:140])
 
 
-def run(spot, **kw):
-    return replay_session(Arch(spot, **kw), DAY, [RULE], {}, setups={RULE["id"]: {"ORB30"}})
+def run(spot, rule=RULE, **kw):
+    return replay_session(Arch(spot, **kw), DAY, [rule], {}, setups={rule["id"]: set(rule["setups"])})
 
 
 RANGE = [(9, 15, 26150)]
@@ -152,15 +152,47 @@ check("a missing minute in the range: the day is skipped", (gap, gn["skipped"].g
       ([], 1))
 check("expiry day trades the expiring weekly", run(UP, expiry=DAY)[0][0].expiry, DAY)
 
-# ---------------- the dashboard lists the same setup ----------------
+# ---------------- the 15- and 45-minute ranges ----------------
+R15, R45 = S.NIFTY_ORB_15M_40, S.NIFTY_ORB_45M_40
+check("three ranges: 15 / 30 / 45 minutes from 09:15, everything else identical",
+      ([(r["setups"][0], r["params"]["rangeEndIst"]) for r in (R15, RULE, R45)],
+       {str({k: v for k, v in r["params"].items() if k != "rangeEndIst"}) for r in (R15, RULE, R45)} ==
+       {str({k: v for k, v in RULE["params"].items() if k != "rangeEndIst"})},
+       R15["risk"] == RULE["risk"] == R45["risk"]),
+      ([("ORB15-40", "09:30"), ("ORB30", "09:45"), ("ORB45-40", "10:00")], True, True))
+# 09:15-09:29 at 26,150 with a 26,170 high and 26,130 low (range 40 -> lines 26,186 / 26,114); at 09:35
+# it closes at 26,190. Then 09:50 26,230 (wick to 26,260 - the 30/45-min ranges widen).
+SHORTR = bars([(9, 15, 26150), (9, 35, 26190), (9, 50, 26230)],
+              {(9, 20): (26150.0, 26170.0), (9, 25): (26130.0, 26150.0), (9, 52): (26230.0, 26260.0)})
+s15, _ = run(SHORTR, rule=R15)
+check("15-min: range 26,130-26,170, the 09:35 close at 26,190 is over 26,186 -> call; stop 26,130",
+      [(x.option_type, x.entry_at, x.context["openingRange"]["buyLine"], x.context["openingRange"]["spotStop"])
+       for x in s15], [("CE", at(9, 35), 26186.0, 26130.0)])
+check("15-min: the stop is 60 points away - a third of the 30-min example's 145",
+      s15[0].context["openingRange"]["riskPoints"], 60.0)
+check("30-min: 09:35 is inside its range, so no entry then", [x.entry_at for x in run(SHORTR)[0]][:1] != [at(9, 35)],
+      True)
+L45 = bars([(9, 15, 26150), (9, 50, 26250), (10, 5, 26300)], {(9, 20): (26100.0, 26150.0)})
+s45, _ = run(L45, rule=R45)
+check("45-min: 09:50's 26,250 is inside its range (26,100-26,250, buy line 26,310): no early entry, "
+      "and 26,300 never closes over 26,310", s45, [])
+L45b = bars([(9, 15, 26150), (9, 50, 26250), (10, 5, 26320)], {(9, 20): (26100.0, 26150.0)})
+b45, _ = run(L45b, rule=R45)
+check("45-min: 26,320 at 10:05 is over 26,310 -> call at 10:05, stop the 26,100 low",
+      [(x.option_type, x.entry_at, x.context["openingRange"]["spotStop"]) for x in b45],
+      [("CE", at(10, 5), 26100.0)])
+
+# ---------------- the dashboard lists the same setups ----------------
 text = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts").read_text(encoding="utf-8")
-body = text.split('setup: "ORB30"', 1)
-body = body[1].split("}", 1)[0] if len(body) == 2 else ""
-check("setups.ts lists ORB30", ('strategy: "nifty-orb-30m-40pct"' in body, "version: 1," in body,
-                                "standalone: true" in body, 'book: "nifty-orb30"' in body,
-                                'instrument: "NIFTY"' in body), (True, True, True, True, True))
+for r in (R15, RULE, R45):
+    setup = r["setups"][0]
+    body = text.split(f'setup: "{setup}"', 1)
+    body = body[1].split("}", 1)[0] if len(body) == 2 else ""
+    check(f"setups.ts lists {setup}", (f'strategy: "{r["id"]}"' in body, "version: 1," in body,
+                                       "standalone: true" in body, 'book: "nifty-orb-40pct"' in body,
+                                       'instrument: "NIFTY"' in body), (True, True, True, True, True))
 picker = (Path(__file__).resolve().parents[3] / "src" / "components" / "Backtest.tsx").read_text(encoding="utf-8")
-check("pinned in the picker", '"nifty-orb30"' in picker, True)
+check("pinned in the picker", '"nifty-orb-40pct"' in picker, True)
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:

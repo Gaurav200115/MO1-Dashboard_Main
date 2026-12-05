@@ -840,40 +840,50 @@ NIFTY_B_LEVELS_NLVL1 = _nifty_atr(
     "nifty-b-levels-atr1", _NL, NLVL1_TAG, "nifty-b-levels-atr1", ["B-NLVL1"], "LONG",
     NIFTY_LEVEL_PARAMS, 1)
 
-# NIFTY 30-minute opening range breakout with lines at 40% of the range (2026-12-05, as Gaurav
-# specified it). Backtest only; its own replay in orb30.py. Range = 09:15-09:44 high/low; buy line =
-# high + 40% of the range, sell line = low - 40%; the first 1-minute close beyond a line buys the ATM
-# weekly call / put, 1 lot; stop = the other side of the range on NIFTY's price; one trade a day.
-# Not in his rules (defaults): no target - stop or 15:15 square-off; no entry cutoff before 15:15.
-NIFTY_ORB_30M = {
-    "id": "nifty-orb-30m-40pct",
-    "version": 1,
-    "name": "NIFTY 30-min Opening Range Breakout, lines at 40% of the range",
-    "backtestOnly": True,
-    "standalone": True,
-    "replay": "orb30",
-    "book": "nifty-orb30",
-    "instrument": "NIFTY",
-    "setups": ["ORB30"],
-    "setupLabels": {"ORB30": "NIFTY 30-min range break at 40%"},
-    "sides": {"ORB30": "BOTH"},
-    "params": {
-        "symbol": "NIFTY",
+# NIFTY opening range breakout with lines at 40% of the range (2026-12-05, as Gaurav specified it),
+# in three range lengths - 15, 30 and 45 minutes from 09:15 - each run on its own. Backtest only; the
+# replay is orb30.py. Range = the high/low of the window; buy line = high + 40% of the range, sell line
+# = low - 40%; from the window's end, the first 1-minute close beyond a line buys the ATM weekly call /
+# put, 1 lot; stop = the other side of the range on NIFTY's price; one trade a day. Not in his rules
+# (defaults): no target - stop or 15:15 square-off; no entry cutoff before 15:15.
+#   ORB15-40  09:15-09:29, entries from 09:30
+#   ORB30     09:15-09:44, entries from 09:45   (the first one built; its id is kept)
+#   ORB45-40  09:15-09:59, entries from 10:00
+def _orb_40pct(minutes, setup, range_end):
+    return {
+        "id": f"nifty-orb-{minutes}m-40pct",
+        "version": 1,
+        "name": f"NIFTY {minutes}-min Opening Range Breakout, lines at 40% of the range",
+        "backtestOnly": True,
+        "standalone": True,
+        "replay": "orb30",
+        "book": "nifty-orb-40pct",
         "instrument": "NIFTY",
-        "rangeStartIst": "09:15",
-        "rangeEndIst": "09:45",          # exclusive: the range is the 09:15-09:44 minutes
-        "linePct": 40,
-        "breakOn": "1-minute close",
-        "flattenIst": "15:15",
-        "maxTradesPerDay": 1,
-    },
-    "risk": {
-        "lots": 1,
-        "moneyness": "ATM",
-        "stopBasis": "other side of the range (NIFTY)",
-        "assumedDelta": 0.5,             # riskPerUnit only (R figures on the analysis page)
-    },
-}
+        "setups": [setup],
+        "setupLabels": {setup: f"NIFTY {minutes}-min range break at 40%"},
+        "sides": {setup: "BOTH"},
+        "params": {
+            "symbol": "NIFTY",
+            "instrument": "NIFTY",
+            "rangeStartIst": "09:15",
+            "rangeEndIst": range_end,        # exclusive: the range ends the minute before
+            "linePct": 40,
+            "breakOn": "1-minute close",
+            "flattenIst": "15:15",
+            "maxTradesPerDay": 1,
+        },
+        "risk": {
+            "lots": 1,
+            "moneyness": "ATM",
+            "stopBasis": "other side of the range (NIFTY)",
+            "assumedDelta": 0.5,             # riskPerUnit only (R figures on the analysis page)
+        },
+    }
+
+
+NIFTY_ORB_15M_40 = _orb_40pct(15, "ORB15-40", "09:30")
+NIFTY_ORB_30M = _orb_40pct(30, "ORB30", "09:45")
+NIFTY_ORB_45M_40 = _orb_40pct(45, "ORB45-40", "10:00")
 
 # The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
 # -ATR600 enters them, but the trade buys the stock (long) or sells it short (short), intraday on
@@ -1036,7 +1046,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
                   NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES + PIVOT_CONT_RULES + (
-                      BREAKOUT_RETRACE_21EMA_EQ, BREAKDOWN_RETRACE_21EMA_EQ, NIFTY_ORB_30M)
+                      BREAKOUT_RETRACE_21EMA_EQ, BREAKDOWN_RETRACE_21EMA_EQ,
+                      NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 

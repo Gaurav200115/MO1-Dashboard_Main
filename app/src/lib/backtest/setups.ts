@@ -1303,14 +1303,32 @@ const BACKTEST_ONLY: SetupOption[] = [
   },
 
   /*
-   * NIFTY 30-minute opening range breakout at 40% (2026-12-05). Range = 09:15-09:44 high/low; buy
-   * line = high + 40% of the range, sell line = low - 40%; the first 1-minute close beyond a line
-   * buys the ATM weekly call / put, 1 lot; stop = the other side of the range on NIFTY's price; one
-   * trade a day; no target (stop or 15:15).
+   * NIFTY opening range breakout at 40% (2026-12-05), three range lengths from 09:15: 15, 30, 45
+   * minutes, entries from the range's end. Buy line = high + 40% of the range, sell line = low -
+   * 40%; the first 1-minute close beyond a line buys the ATM weekly call / put, 1 lot; stop = the
+   * other side of the range on NIFTY's price; one trade a day; no target (stop or 15:15).
    *
-   * Python: `NIFTY_ORB_30M` in backtest/strategies.py, replay in backtest/orb30.py;
-   * tests/test_orb30.py checks this entry matches.
+   * Python: `NIFTY_ORB_15M_40` / `NIFTY_ORB_30M` / `NIFTY_ORB_45M_40` in backtest/strategies.py,
+   * replay in backtest/orb30.py; tests/test_orb30.py checks these entries match.
    */
+  {
+    setup: "ORB15-40",
+    strategy: "nifty-orb-15m-40pct",
+    strategyName: "NIFTY 15-min Opening Range Breakout, lines at 40% of the range",
+    version: 1,
+    label: "NIFTY 15-min range break at 40%",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "NIFTY 09:15–09:29 high/low. Buy line = high + 40% of the range, sell line = low − 40%. From 09:30 the " +
+      "first 1-min close beyond a line buys the ATM call / put, 1 lot; stop = the other side of the range on NIFTY; " +
+      "one trade a day; no target — stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "15-min range · lines ±40% · SL other side",
+    instrument: "NIFTY",
+  },
   {
     setup: "ORB30",
     strategy: "nifty-orb-30m-40pct",
@@ -1320,13 +1338,31 @@ const BACKTEST_ONLY: SetupOption[] = [
     side: "BOTH",
     option: "CE/PE",
     description:
-      "NIFTY 09:15–09:44 high/low. Buy line = high + 40% of the range, sell line = low − 40%. First 1-min " +
-      "close beyond a line buys the ATM call / put, 1 lot; stop = the other side of the range on NIFTY; " +
+      "NIFTY 09:15–09:44 high/low. Buy line = high + 40% of the range, sell line = low − 40%. From 09:45 the " +
+      "first 1-min close beyond a line buys the ATM call / put, 1 lot; stop = the other side of the range on NIFTY; " +
       "one trade a day; no target — stop or 15:15.",
     backtestOnly: true,
     standalone: true,
-    book: "nifty-orb30",
+    book: "nifty-orb-40pct",
     tag: "30-min range · lines ±40% · SL other side",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "ORB45-40",
+    strategy: "nifty-orb-45m-40pct",
+    strategyName: "NIFTY 45-min Opening Range Breakout, lines at 40% of the range",
+    version: 1,
+    label: "NIFTY 45-min range break at 40%",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "NIFTY 09:15–09:59 high/low. Buy line = high + 40% of the range, sell line = low − 40%. From 10:00 the " +
+      "first 1-min close beyond a line buys the ATM call / put, 1 lot; stop = the other side of the range on NIFTY; " +
+      "one trade a day; no target — stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "45-min range · lines ±40% · SL other side",
     instrument: "NIFTY",
   },
 ];

@@ -1,10 +1,12 @@
-"""NIFTY 30-minute opening range breakout, lines at 40% of the range (2026-12-05). Backtest only.
+"""NIFTY opening range breakout, lines at 40% of the range (2026-12-05). Backtest only.
 
-As Gaurav specified it:
+As Gaurav specified it, in three range lengths, each its own rule (strategies._orb_40pct):
+ORB15-40 = 09:15-09:29, ORB30 = 09:15-09:44, ORB45-40 = 09:15-09:59 - entries from the minute the
+range ends. Everything below is the same for all three.
 
-  1. The opening range is the high and low of NIFTY's 1-minute bars 09:15-09:44 (30 minutes).
+  1. The opening range is the high and low of NIFTY's 1-minute bars over the window.
   2. Buy line = range high + 40% of the range. Sell line = range low - 40% of the range.
-  3. From 09:45, the first 1-minute candle that CLOSES above the buy line buys the ATM call; the
+  3. From the window's end, the first 1-minute candle that CLOSES above the buy line buys the ATM call; the
      first that closes below the sell line buys the ATM put. A wick through that closes back inside
      is not a break.
   4. Stop = the other side of the range, on NIFTY's price: the range low for a call, the range high
