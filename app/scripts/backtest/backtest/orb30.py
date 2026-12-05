@@ -18,9 +18,19 @@ Not in his rules, so the defaults here: no target - the trade runs to its stop o
 at 15:15; no entry cutoff other than the square-off. A day with a missing minute in the range is
 skipped (the missing minute could be the high or the low).
 
+Variants (2026-12-05, from the analysis of the ORB15-40 / ORB30 runs - shorts made all the money):
+  - `params.sides = "short"`: shorts only. The day is still decided by its FIRST break; a day whose
+    first break is above the buy line has no trade (it does not wait for a later break below).
+  - `risk.breakevenAtR = 1`: once NIFTY has gone 1R in the trade's favour (R = the points from the
+    entry to the stop), the stop moves to the entry level.
+  - `risk.trailBehindR = 1`: from then on the stop follows NIFTY's best level 1R behind, never back.
+Every trade records how far NIFTY went for it (bestPoints) and against it (worstPoints) before the
+exit, so any other exit can be measured on the stored trades.
+
 The minute is read as everywhere in this backtest: NIFTY's bar is tested for the stop on its
-adverse extreme; the option is sold at its close that minute, or its last print if it did not trade;
-a contract that leaves the downloaded band closes at its last price.
+adverse extreme before the stop is moved on its favourable one; the option is sold at its close that
+minute, or its last print if it did not trade; a contract that leaves the downloaded band closes at
+its last price.
 """
 from collections import defaultdict
 
@@ -61,8 +71,39 @@ def find_break(bars, buy_line, sell_line, after, cutoff):
     return None
 
 
-def run_trade(position, spot_bars, by_strike, band, stop_spot, direction, flatten):
-    """Runs the position minute by minute to its stop (on NIFTY) or the square-off."""
+def moved_stop(entry_spot, stop_spot, direction, r, best, risk):
+    """The NIFTY stop after NIFTY has gone `best` points our way: unchanged, or at the entry once
+    best >= breakevenAtR x R, or trailBehindR x R behind the best once that has started. Never back."""
+    be, trail = risk.get("breakevenAtR"), risk.get("trailBehindR")
+    new = stop_spot
+    if be is not None and best + 1e-9 >= be * r:
+        new = entry_spot
+        if trail is not None:
+            new = entry_spot + direction * max(0.0, best - trail * r)
+    return new if (new - stop_spot) * direction > 0 else stop_spot
+
+
+def run_trade(position, spot_bars, by_strike, band, stop_spot, direction, flatten, risk=None, entry_spot=None):
+    """Runs the position minute by minute to its stop (on NIFTY, moved per `risk`) or the square-off,
+    recording NIFTY's best and worst points for the trade on the way."""
+    risk = risk or {}
+    entry_spot = position.context["spotAtEntry"] if entry_spot is None else entry_spot
+    r = abs(entry_spot - stop_spot)
+    best = worst = 0.0
+    rng = position.context["openingRange"]
+
+    def done(price, at, reason):
+        rng["bestPoints"], rng["worstPoints"] = round(best, 2), round(worst, 2)
+        rng["spotStopAtExit"] = round(stop_spot, 2)
+        return close_position(position, price, at, reason)
+
+    def reason():
+        if (stop_spot - entry_spot) * direction > 1e-9:
+            return "trail-stop"
+        if abs(stop_spot - entry_spot) <= 1e-9:
+            return "breakeven"
+        return "stop"
+
     for bar in spot_bars:
         minute = bar["at"]
         if minute <= position.entry_at:
@@ -71,13 +112,22 @@ def run_trade(position, spot_bars, by_strike, band, stop_spot, direction, flatte
         if obar is not None:
             position.last_price, position.last_at = obar["close"], minute
         if minute.time() >= flatten:
-            return close_position(position, position.last_price, position.last_at, "eod-flatten")
+            return done(position.last_price, position.last_at, "eod-flatten")
         if obar is None and minute_band_state(band, minute, position.strike) == "outside":
-            return close_position(position, position.last_price, position.last_at, "out-of-band")
+            return done(position.last_price, position.last_at, "out-of-band")
         adverse = bar["low"] if direction > 0 else bar["high"]
+        favourable = bar["high"] if direction > 0 else bar["low"]
+        worst = max(worst, (entry_spot - adverse) * direction)
         if (adverse - stop_spot) * direction <= 0:
-            return close_position(position, position.last_price, minute, "stop")
-    return close_position(position, position.last_price, position.last_at, "eod-flatten")
+            return done(position.last_price, minute, reason())
+        best = max(best, (favourable - entry_spot) * direction)
+        new = moved_stop(entry_spot, stop_spot, direction, r, best, risk)
+        if new != stop_spot:
+            stop_spot = new
+            position.step += 1
+            position.ladder.append({"at": minute, "step": position.step, "stop": round(new, 2), "target": None,
+                                    "locked": round((new - entry_spot) * direction, 2)})
+    return done(position.last_price, position.last_at, "eod-flatten")
 
 
 def replay_session(conn, day, strategy, log=None, ledger=None):
@@ -110,6 +160,10 @@ def replay_session(conn, day, strategy, log=None, ledger=None):
     signal_bar, side = hit
     notes["signals"] += 1
     notes["bySetup"][setup] += 1
+    # Shorts-only versions: the day is decided by its first break; above the buy line, no trade.
+    if params.get("sides") == "short" and side == CALL:
+        notes["skipped"]["first break was up - shorts only"] += 1
+        return [], notes
 
     # One trade a day: the day is spent on the first break, priced or not.
     expiry = db.index_entry_expiry(conn, day, symbol)
@@ -162,7 +216,7 @@ def replay_session(conn, day, strategy, log=None, ledger=None):
         ledger.skip()
         return [], notes
 
-    closed = run_trade(position, bars, by_strike, band, stop_spot, direction, flatten)
+    closed = run_trade(position, bars, by_strike, band, stop_spot, direction, flatten, risk, spot)
     if ledger is not None:
         ledger.close(closed)
     if log:

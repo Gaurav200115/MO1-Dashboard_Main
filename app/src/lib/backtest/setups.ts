@@ -1365,6 +1365,120 @@ const BACKTEST_ONLY: SetupOption[] = [
     tag: "45-min range · lines ±40% · SL other side",
     instrument: "NIFTY",
   },
+  /*
+   * The ORB at 40%, from the analysis of 2026-12-05 (shorts made all the money): ORB15-40 and ORB30
+   * as shorts only (S - the day's first break decides; an upward first break means no trade),
+   * + stop to the entry once NIFTY is 1R in favour (BE), + then a stop 1R behind NIFTY's best (TR).
+   * Python: `ORB_40PCT_VARIANTS` in backtest/strategies.py; tests/test_orb30.py checks these match.
+   */
+  {
+    setup: "ORB15-40S",
+    strategy: "nifty-orb-15m-40pct-short",
+    strategyName: "NIFTY 15-min Opening Range Breakout, lines at 40% of the range [shorts only]",
+    version: 1,
+    label: "NIFTY 15-min range break at 40% [shorts only]",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "NIFTY 09:15–09:29 range, sell line = low − 40% of the range. If the day's first 1-min close beyond a line " +
+      "(from 09:30) is under the sell line, buy the ATM put, 1 lot; an upward first break means no trade. " +
+      "stop = the range high on NIFTY; no target — stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "15-min · shorts only",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "ORB15-40BE",
+    strategy: "nifty-orb-15m-40pct-short-be",
+    strategyName: "NIFTY 15-min Opening Range Breakout, lines at 40% of the range [shorts only, SL to cost at +1R]",
+    version: 1,
+    label: "NIFTY 15-min range break at 40% [shorts only, SL to cost at +1R]",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "NIFTY 09:15–09:29 range, sell line = low − 40% of the range. If the day's first 1-min close beyond a line " +
+      "(from 09:30) is under the sell line, buy the ATM put, 1 lot; an upward first break means no trade. " +
+      "stop = the range high on NIFTY, moved to the entry once NIFTY is 1R in favour; stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "15-min · shorts · SL to cost at +1R",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "ORB15-40TR",
+    strategy: "nifty-orb-15m-40pct-short-trail",
+    strategyName: "NIFTY 15-min Opening Range Breakout, lines at 40% of the range [shorts only, SL to cost at +1R, then trail 1R behind]",
+    version: 1,
+    label: "NIFTY 15-min range break at 40% [shorts only, SL to cost at +1R, then trail 1R behind]",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "NIFTY 09:15–09:29 range, sell line = low − 40% of the range. If the day's first 1-min close beyond a line " +
+      "(from 09:30) is under the sell line, buy the ATM put, 1 lot; an upward first break means no trade. " +
+      "stop = the range high, to the entry at +1R, then 1R behind NIFTY's best; stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "15-min · shorts · cost at +1R · trail 1R",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "ORB30S",
+    strategy: "nifty-orb-30m-40pct-short",
+    strategyName: "NIFTY 30-min Opening Range Breakout, lines at 40% of the range [shorts only]",
+    version: 1,
+    label: "NIFTY 30-min range break at 40% [shorts only]",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "NIFTY 09:15–09:44 range, sell line = low − 40% of the range. If the day's first 1-min close beyond a line " +
+      "(from 09:45) is under the sell line, buy the ATM put, 1 lot; an upward first break means no trade. " +
+      "stop = the range high on NIFTY; no target — stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "30-min · shorts only",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "ORB30BE",
+    strategy: "nifty-orb-30m-40pct-short-be",
+    strategyName: "NIFTY 30-min Opening Range Breakout, lines at 40% of the range [shorts only, SL to cost at +1R]",
+    version: 1,
+    label: "NIFTY 30-min range break at 40% [shorts only, SL to cost at +1R]",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "NIFTY 09:15–09:44 range, sell line = low − 40% of the range. If the day's first 1-min close beyond a line " +
+      "(from 09:45) is under the sell line, buy the ATM put, 1 lot; an upward first break means no trade. " +
+      "stop = the range high on NIFTY, moved to the entry once NIFTY is 1R in favour; stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "30-min · shorts · SL to cost at +1R",
+    instrument: "NIFTY",
+  },
+  {
+    setup: "ORB30TR",
+    strategy: "nifty-orb-30m-40pct-short-trail",
+    strategyName: "NIFTY 30-min Opening Range Breakout, lines at 40% of the range [shorts only, SL to cost at +1R, then trail 1R behind]",
+    version: 1,
+    label: "NIFTY 30-min range break at 40% [shorts only, SL to cost at +1R, then trail 1R behind]",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "NIFTY 09:15–09:44 range, sell line = low − 40% of the range. If the day's first 1-min close beyond a line " +
+      "(from 09:45) is under the sell line, buy the ATM put, 1 lot; an upward first break means no trade. " +
+      "stop = the range high, to the entry at +1R, then 1R behind NIFTY's best; stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb-40pct",
+    tag: "30-min · shorts · cost at +1R · trail 1R",
+    instrument: "NIFTY",
+  },
 ];
 
 export function listSetups(): SetupOption[] {

@@ -849,11 +849,18 @@ NIFTY_B_LEVELS_NLVL1 = _nifty_atr(
 #   ORB15-40  09:15-09:29, entries from 09:30
 #   ORB30     09:15-09:44, entries from 09:45   (the first one built; its id is kept)
 #   ORB45-40  09:15-09:59, entries from 10:00
-def _orb_40pct(minutes, setup, range_end):
-    return {
-        "id": f"nifty-orb-{minutes}m-40pct",
+def _orb_40pct(minutes, setup, range_end, variant=None):
+    """variant None = the rule as built; "S" shorts only; "BE" shorts + stop to the entry at +1R;
+    "TR" shorts + that + a stop 1R behind NIFTY's best."""
+    suffix = {None: "", "S": "-short", "BE": "-short-be", "TR": "-short-trail"}[variant]
+    what = {None: "", "S": " [shorts only]", "BE": " [shorts only, SL to cost at +1R]",
+            "TR": " [shorts only, SL to cost at +1R, then trail 1R behind]"}[variant]
+    risk_extra = {None: {}, "S": {}, "BE": {"breakevenAtR": 1},
+                  "TR": {"breakevenAtR": 1, "trailBehindR": 1}}[variant]
+    rule = {
+        "id": f"nifty-orb-{minutes}m-40pct{suffix}",
         "version": 1,
-        "name": f"NIFTY {minutes}-min Opening Range Breakout, lines at 40% of the range",
+        "name": f"NIFTY {minutes}-min Opening Range Breakout, lines at 40% of the range{what}",
         "backtestOnly": True,
         "standalone": True,
         "replay": "orb30",
@@ -877,13 +884,22 @@ def _orb_40pct(minutes, setup, range_end):
             "moneyness": "ATM",
             "stopBasis": "other side of the range (NIFTY)",
             "assumedDelta": 0.5,             # riskPerUnit only (R figures on the analysis page)
+            **risk_extra,
         },
     }
+    if variant is not None:
+        rule["params"]["sides"] = "short"
+    return rule
 
 
 NIFTY_ORB_15M_40 = _orb_40pct(15, "ORB15-40", "09:30")
 NIFTY_ORB_30M = _orb_40pct(30, "ORB30", "09:45")
 NIFTY_ORB_45M_40 = _orb_40pct(45, "ORB45-40", "10:00")
+# The analysis of 2026-12-05 (shorts made all the money; longs lost in all three): six versions,
+# ORB15-40 and ORB30 each as shorts only (S), + stop to cost at +1R (BE), + a 1R trail behind (TR).
+ORB_40PCT_VARIANTS = tuple(_orb_40pct(m, f"{base}{v}", end, v)
+                           for m, base, end in ((15, "ORB15-40", "09:30"), (30, "ORB30", "09:45"))
+                           for v in ("S", "BE", "TR"))
 
 # The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
 # -ATR600 enters them, but the trade buys the stock (long) or sells it short (short), intraday on
@@ -1047,7 +1063,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
                   NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES + PIVOT_CONT_RULES + (
                       BREAKOUT_RETRACE_21EMA_EQ, BREAKDOWN_RETRACE_21EMA_EQ,
-                      NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40)
+                      NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40) + ORB_40PCT_VARIANTS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 

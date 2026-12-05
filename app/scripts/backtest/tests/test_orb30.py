@@ -117,7 +117,8 @@ check("a 1-min close at 26,245 over the 26,240 line: the ATM call (26,250) at 09
       [(x.option_type, x.entry_at, x.strike, x.qty) for x in up], [("CE", at(9, 50), 26250.0, 65)])
 check("the range, its lines and the stop are recorded", t.context["openingRange"],
       {"high": 26200.0, "low": 26100.0, "width": 100.0, "buyLine": 26240.0, "sellLine": 26060.0,
-       "spotStop": 26100.0, "riskPoints": 145.0})
+       "spotStop": 26100.0, "riskPoints": 145.0, "bestPoints": 0.0, "worstPoints": 0.0,
+       "spotStopAtExit": 26100.0})
 check("no target: held to the 15:15 square-off", (t.exit_reason, t.exit_at), ("eod-flatten", at(15, 15)))
 check("entry filled at the call's close that minute (the 26,250 call, 5 out of the money: 80)", t.entry, 80.0)
 
@@ -182,9 +183,62 @@ check("45-min: 26,320 at 10:05 is over 26,310 -> call at 10:05, stop the 26,100 
       [(x.option_type, x.entry_at, x.context["openingRange"]["spotStop"]) for x in b45],
       [("CE", at(10, 5), 26100.0)])
 
+# ---------------- the six variants (2026-12-05) ----------------
+V = {r["setups"][0]: r for r in S.ORB_40PCT_VARIANTS}
+check("six: ORB15-40 / ORB30 x shorts only, + cost at +1R, + 1R trail",
+      sorted(V), sorted(["ORB15-40S", "ORB15-40BE", "ORB15-40TR", "ORB30S", "ORB30BE", "ORB30TR"]))
+check("all shorts only; BE / TR add only their stop moves",
+      [(k, V[k]["params"]["sides"], V[k]["risk"].get("breakevenAtR"), V[k]["risk"].get("trailBehindR"),
+        {x: y for x, y in V[k]["params"].items() if x != "sides"} ==
+        (R15 if k.startswith("ORB15") else RULE)["params"]) for k in sorted(V)],
+      [("ORB15-40BE", "short", 1, None, True), ("ORB15-40S", "short", None, None, True),
+       ("ORB15-40TR", "short", 1, 1, True), ("ORB30BE", "short", 1, None, True),
+       ("ORB30S", "short", None, None, True), ("ORB30TR", "short", 1, 1, True)])
+check("the original rules are untouched (no sides, no stop moves)",
+      [("sides" in r["params"], "breakevenAtR" in r["risk"]) for r in (R15, RULE, R45)], [(False, False)] * 3)
+
+check("shorts only: a day whose first break is UP has no trade", run(UP, rule=V["ORB30S"])[0], [])
+upfirst = bars(RANGE + [(9, 50, 26245), (11, 0, 26050)], WICKS)
+check("... even when a close under the sell line comes later (the first break decides)",
+      run(upfirst, rule=V["ORB30S"])[0], [])
+ds, _ = run(DOWN, rule=V["ORB30S"])
+dd, _ = run(DOWN)
+check("shorts only takes the same put as the original on a down day",
+      [(x.option_type, x.entry_at, x.strike, x.exit_reason) for x in ds],
+      [(x.option_type, x.entry_at, x.strike, x.exit_reason) for x in dd])
+
+# put at 26,055, stop 26,200: R = 145. NIFTY to 25,910 (+1R) at 10:30, back to 26,055 at 11:00.
+be_path = bars(RANGE + [(9, 50, 26055), (10, 30, 25910), (11, 0, 26055)], WICKS)
+check("original: no move, still open at 15:15", [x.exit_reason for x in run(be_path, rule=V["ORB30S"])[0]],
+      ["eod-flatten"])
+be, _ = run(be_path, rule=V["ORB30BE"])
+check("BE: +1R moves the stop to the entry; back there -> out at cost ('breakeven')",
+      [(x.exit_reason, x.exit_at, x.context["openingRange"]["spotStopAtExit"]) for x in be],
+      [("breakeven", at(11, 0), 26055.0)])
+under = bars(RANGE + [(9, 50, 26055), (10, 30, 25920), (11, 0, 26055), (12, 0, 26200)], WICKS)
+check("BE: only 135 in favour (< 1R): the stop stays at the range high",
+      [x.exit_reason for x in run(under, rule=V["ORB30BE"])[0]], ["stop"])
+tr_path = bars(RANGE + [(9, 50, 26055), (10, 30, 25850), (11, 0, 25995)], WICKS)
+tr, _ = run(tr_path, rule=V["ORB30TR"])
+check("TR: 205 in favour -> stop 1R behind the best, 25,995; back there -> trail-stop",
+      [(x.exit_reason, x.exit_at, x.context["openingRange"]["spotStopAtExit"]) for x in tr],
+      [("trail-stop", at(11, 0), 25995.0)])
+check("BE on the same path: out at cost, not at 25,995",
+      [(x.exit_reason, x.context["openingRange"]["spotStopAtExit"]) for x in run(tr_path, rule=V["ORB30BE"])[0]],
+      [("eod-flatten", 26055.0)])
+check("every trade records NIFTY's best and worst points (TR trade: best 205, worst 0)",
+      (tr[0].context["openingRange"]["bestPoints"], tr[0].context["openingRange"]["worstPoints"]), (205.0, 0.0))
+orig, _ = run(stopped)
+check("... the original rule's trades too (the stopped call never rose: best 0, worst 145)",
+      (orig[0].context["openingRange"]["bestPoints"], orig[0].context["openingRange"]["worstPoints"]), (0.0, 145.0))
+s15s, _ = run(bars([(9, 15, 26150), (9, 35, 26110)], {(9, 20): (26150.0, 26170.0), (9, 25): (26130.0, 26150.0)}),
+              rule=V["ORB15-40S"])
+check("ORB15-40S: the 15-min window's sell line (26,114), put from 09:35",
+      [(x.option_type, x.entry_at, x.context["openingRange"]["sellLine"]) for x in s15s], [("PE", at(9, 35), 26114.0)])
+
 # ---------------- the dashboard lists the same setups ----------------
 text = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts").read_text(encoding="utf-8")
-for r in (R15, RULE, R45):
+for r in (R15, RULE, R45) + S.ORB_40PCT_VARIANTS:
     setup = r["setups"][0]
     body = text.split(f'setup: "{setup}"', 1)
     body = body[1].split("}", 1)[0] if len(body) == 2 else ""
