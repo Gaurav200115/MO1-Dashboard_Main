@@ -1,0 +1,168 @@
+"""NIFTY 30-minute opening range breakout at 40% (orb30.py) - ORB30. Backtest only.
+
+What this file pins down:
+
+  - the range is 09:15-09:44; buy line = high + 40% of the range, sell line = low - 40%
+  - only a 1-minute CLOSE beyond a line trades: ATM call above, ATM put below, 1 lot
+  - the stop is the other side of the range, on NIFTY's price; no target - stop or 15:15
+  - one trade a day: after the first, nothing; a range with a missing minute skips the day
+  - the dashboard lists the same setup
+
+    py -3.12 tests/test_orb30.py
+"""
+import datetime as dt
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fake_archive import IST, Result
+from backtest import orb30
+from backtest import strategies as S
+from backtest.runner import replay_session
+from backtest.strategies import selection
+
+passed, failed = 0, []
+
+
+def check(name, got, want):
+    global passed
+    if got == want:
+        passed += 1
+    else:
+        failed.append(f"{name}\n      got  {got}\n      want {want}")
+
+
+DAY = dt.date(2026, 10, 15)
+RULE = S.NIFTY_ORB_30M
+
+
+def at(h, m):
+    return dt.datetime.combine(DAY, dt.time(h, m), tzinfo=IST)
+
+
+def p(v):
+    return int(round(v * 100))
+
+
+# ---------------- the definition ----------------
+check("ORB30: 09:15-09:44, 40%, 1-min close, flat 15:15, 1 a day, ATM, 1 lot",
+      ({k: RULE["params"][k] for k in ("rangeStartIst", "rangeEndIst", "linePct", "flattenIst", "maxTradesPerDay")},
+       RULE["risk"]["moneyness"], RULE["risk"]["lots"], RULE["setups"]),
+      ({"rangeStartIst": "09:15", "rangeEndIst": "09:45", "linePct": 40, "flattenIst": "15:15",
+        "maxTradesPerDay": 1}, "ATM", 1, ["ORB30"]))
+check("runs alone", (selection(["ORB30"])[0], ), (["nifty-orb-30m-40pct"],))
+try:
+    selection(["ORB30", "ORB"])
+    mixed = False
+except SystemExit:
+    mixed = True
+check("not with the 15-minute ORB", mixed, True)
+check("lines: range 26,100-26,200 -> buy 26,240, sell 26,060", orb30.lines(26200.0, 26100.0, 40),
+      (26240.0, 26060.0))
+
+
+# ---------------- whole sessions ----------------
+def bars(points, wicks=None, drop=()):
+    """[(hh, mm, close)] held minute to minute; wicks {(hh, mm): (low, high)}; drop = minutes missing."""
+    out, pts = {}, sorted(points)
+    for i in range(375):
+        m = at(9, 15) + dt.timedelta(minutes=i)
+        if (m.hour, m.minute) in drop:
+            continue
+        c = None
+        for h, mm, v in pts:
+            if m >= at(h, mm):
+                c = float(v)
+        lo, hi = (wicks or {}).get((m.hour, m.minute), (c, c))
+        out[m] = (c, max(hi, c), min(lo, c), c)
+    return out
+
+
+class Arch:
+    def __init__(self, spot, expiry=DAY + dt.timedelta(days=5)):
+        self.spot, self.expiry = spot, expiry
+
+    def execute(self, sql, params=()):
+        q = " ".join(sql.split())
+        if "FROM done" in q:
+            return Result([(22,)])
+        if "min(expiry_date) FROM option_1min" in q:
+            return Result([(self.expiry,)])
+        if "SELECT lot_size FROM fo_bhavcopy" in q:
+            return Result([(65,)])
+        if "FROM option_1min" in q and "option_type = %s" in q:
+            side = params[2]
+            rows = []
+            for m, (o, h, l, c) in sorted(self.spot.items()):
+                for k in range(25800, 26601, 50):
+                    v = round(80 + max(0.0, (c - k) if side == "CE" else (k - c)), 2)
+                    rows.append((m, p(k), (k - round(c / 50) * 50) // 50, p(v), p(v), p(v), p(v), 50_000, p(c)))
+            return Result(rows)
+        if "FROM spot_1min" in q and "symbol = ANY" in q:
+            return Result([("NIFTY", m, p(o), p(h), p(l), p(c), 0) for m, (o, h, l, c) in sorted(self.spot.items())])
+        raise AssertionError("unexpected query: " + q[:140])
+
+
+def run(spot, **kw):
+    return replay_session(Arch(spot, **kw), DAY, [RULE], {}, setups={RULE["id"]: {"ORB30"}})
+
+
+RANGE = [(9, 15, 26150)]
+WICKS = {(9, 20): (26150.0, 26200.0), (9, 30): (26100.0, 26150.0)}       # range 26,100 - 26,200
+UP = bars(RANGE + [(9, 50, 26245)], WICKS)
+up, _ = run(UP)
+t = up[0]
+check("a 1-min close at 26,245 over the 26,240 line: the ATM call (26,250) at 09:50",
+      [(x.option_type, x.entry_at, x.strike, x.qty) for x in up], [("CE", at(9, 50), 26250.0, 65)])
+check("the range, its lines and the stop are recorded", t.context["openingRange"],
+      {"high": 26200.0, "low": 26100.0, "width": 100.0, "buyLine": 26240.0, "sellLine": 26060.0,
+       "spotStop": 26100.0, "riskPoints": 145.0})
+check("no target: held to the 15:15 square-off", (t.exit_reason, t.exit_at), ("eod-flatten", at(15, 15)))
+check("entry filled at the call's close that minute (the 26,250 call, 5 out of the money: 80)", t.entry, 80.0)
+
+wick_only = bars(RANGE + [(9, 50, 26230)], {**WICKS, (9, 50): (26230.0, 26260.0)})
+check("a wick to 26,260 that closes at 26,230: no break, no trade", run(wick_only)[0], [])
+check("a close exactly on the line is no break", run(bars(RANGE + [(9, 50, 26240)], WICKS))[0], [])
+early = bars([(9, 15, 26150), (9, 40, 26300)], {(9, 20): (26100.0, 26150.0)})
+eu, en = run(early)
+check("a move to 26,300 at 09:40 is inside the range window: the range widens to 26,100-26,300, "
+      "the buy line goes to 26,380, and NIFTY holding 26,300 never closes over it",
+      (eu, en["skipped"].get("no close beyond either line before 15:15")), ([], 1))
+
+stopped = bars(RANGE + [(9, 50, 26245), (11, 0, 26100)], WICKS)
+st, _ = run(stopped)
+check("NIFTY back to the range low (26,100): stopped", [(x.exit_reason, x.exit_at) for x in st],
+      [("stop", at(11, 0))])
+check("loss = (exit premium - entry premium) x 65", st[0].profit == (st[0].exit_price - st[0].entry) * 65, True)
+
+DOWN = bars(RANGE + [(9, 50, 26055)], WICKS)
+dn, _ = run(DOWN)
+check("a close at 26,055 under the 26,060 line: the ATM put (26,050)",
+      [(x.option_type, x.strike, x.context["openingRange"]["spotStop"]) for x in dn], [("PE", 26050.0, 26200.0)])
+dstop = bars(RANGE + [(9, 50, 26055), (10, 30, 26200)], WICKS)
+check("the put's stop: NIFTY back to the range high", [x.exit_reason for x in run(dstop)[0]], ["stop"])
+
+both = bars(RANGE + [(9, 50, 26245), (11, 0, 26100), (12, 0, 26000)], WICKS)
+bt, _ = run(both)
+check("one trade a day: stopped on the call, the later close under the sell line is not taken",
+      [(x.option_type, x.exit_reason) for x in bt], [("CE", "stop")])
+gap, gn = run(bars(RANGE + [(9, 50, 26245)], WICKS, drop={(9, 33)}))
+check("a missing minute in the range: the day is skipped", (gap, gn["skipped"].get("opening range incomplete")),
+      ([], 1))
+check("expiry day trades the expiring weekly", run(UP, expiry=DAY)[0][0].expiry, DAY)
+
+# ---------------- the dashboard lists the same setup ----------------
+text = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts").read_text(encoding="utf-8")
+body = text.split('setup: "ORB30"', 1)
+body = body[1].split("}", 1)[0] if len(body) == 2 else ""
+check("setups.ts lists ORB30", ('strategy: "nifty-orb-30m-40pct"' in body, "version: 1," in body,
+                                "standalone: true" in body, 'book: "nifty-orb30"' in body,
+                                'instrument: "NIFTY"' in body), (True, True, True, True, True))
+picker = (Path(__file__).resolve().parents[3] / "src" / "components" / "Backtest.tsx").read_text(encoding="utf-8")
+check("pinned in the picker", '"nifty-orb30"' in picker, True)
+
+print(f"{passed} passed, {len(failed)} failed")
+for f in failed:
+    print("  FAIL  " + f)
+sys.exit(1 if failed else 0)

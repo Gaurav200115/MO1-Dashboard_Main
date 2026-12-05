@@ -276,6 +276,20 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rule: NIFTY 30-minute opening range breakout at 40% (`--setups ORB30`, alone)
+
+As Gaurav specified it on 2026-12-05. Its own replay, `backtest/orb30.py`:
+
+- Range = the high and low of NIFTY's 1-minute bars 09:15-09:44 (a missing minute skips the day).
+- Buy line = range high + 40% of the range; sell line = range low - 40% of the range.
+- From 09:45 the first 1-minute **close** beyond a line buys the ATM weekly call (above) or put
+  (below), 1 lot, at that minute's close. One trade a day - the first break only.
+- Stop = the other side of the range, on NIFTY's price (range low for a call, range high for a put).
+- Not in his rules, so defaults: no target (stop or the 15:15 square-off), no entry cutoff before 15:15.
+
+Each trade stores `trigger.openingRange` (high, low, width, both lines, the NIFTY stop, the points at
+risk). `tests/test_orb30.py`.
+
 ## Backtest-only rule: ATR600 on the stock itself (`--setups A-EQ B-EQ C-EQ`)
 
 As Gaurav specified it on 2026-12-04: -ATR600's entries exactly, but the trade buys the stock (long)
@@ -550,6 +564,7 @@ python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, 
 python tests/test_oi_levels.py   NIFTY OI reversal: levels, zone OI, NIFTY-price stop, re-pick, caps
 python tests/test_pivot_continuation.py  NIFTY pivot continuation: break, OI, EMA pullback, trail, caps
 python tests/test_cash.py         A/B/C-EQ: stock sizing on margin, 0.3% floor, mirrored shorts, equity charges
+python tests/test_orb30.py        ORB30: 30-min range, lines +-40%, close beyond, stop other side, 1 a day
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

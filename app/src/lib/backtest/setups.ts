@@ -1301,6 +1301,34 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "atr600-cash",
     tag: "Stock 5x · risk ₹650 · SL ATR",
   },
+
+  /*
+   * NIFTY 30-minute opening range breakout at 40% (2026-12-05). Range = 09:15-09:44 high/low; buy
+   * line = high + 40% of the range, sell line = low - 40%; the first 1-minute close beyond a line
+   * buys the ATM weekly call / put, 1 lot; stop = the other side of the range on NIFTY's price; one
+   * trade a day; no target (stop or 15:15).
+   *
+   * Python: `NIFTY_ORB_30M` in backtest/strategies.py, replay in backtest/orb30.py;
+   * tests/test_orb30.py checks this entry matches.
+   */
+  {
+    setup: "ORB30",
+    strategy: "nifty-orb-30m-40pct",
+    strategyName: "NIFTY 30-min Opening Range Breakout, lines at 40% of the range",
+    version: 1,
+    label: "NIFTY 30-min range break at 40%",
+    side: "BOTH",
+    option: "CE/PE",
+    description:
+      "NIFTY 09:15–09:44 high/low. Buy line = high + 40% of the range, sell line = low − 40%. First 1-min " +
+      "close beyond a line buys the ATM call / put, 1 lot; stop = the other side of the range on NIFTY; " +
+      "one trade a day; no target — stop or 15:15.",
+    backtestOnly: true,
+    standalone: true,
+    book: "nifty-orb30",
+    tag: "30-min range · lines ±40% · SL other side",
+    instrument: "NIFTY",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
