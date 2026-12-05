@@ -64,6 +64,10 @@ Every command that replays takes --setups, defaulting to all of them:
                       NIFTY pivot continuation with OI: break of a pivot with
                       call OI since the open, pullback to the 5-min 21 EMA, SL
                       NIFTY ATR/1 or /2, trail +15 -> +10 - backtest only
+    --setups ORB30 (alone)
+                      NIFTY 30-min opening range (09:15-09:44), lines at range
+                      high/low +- 40%, 1-min close beyond -> ATM call/put, stop
+                      the other side of the range, 1 a day - backtest only
     --setups A-EQ B-EQ C-EQ
                       ATR600 on the stock itself, intraday 5x: risk Rs 650, SL
                       5-min ATR (>= 0.3%), sized within free margin (use

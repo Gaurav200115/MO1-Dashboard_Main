@@ -120,6 +120,9 @@ def trade_document(position, run_id):
     # at the entry, P, the ATR and the NIFTY-price stop.
     if context.get("pivotCont"):
         trigger["pivotCont"] = dict(context["pivotCont"])
+    # The opening-range rules: the range, its lines and the NIFTY stop.
+    if context.get("openingRange"):
+        trigger["openingRange"] = dict(context["openingRange"])
     # Cash trades only (A/B/C-EQ): the side, the stop per share and what set it, the limit that
     # bound the size, the margin, and the rupees a full stop costs.
     if cash:
