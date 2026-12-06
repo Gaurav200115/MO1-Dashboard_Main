@@ -146,5 +146,16 @@ def window_hours():
     return (end - start).total_seconds() / 3600
 
 
-def end_date():
-    return dt.date.fromisoformat(S.END_DATE) if S.END_DATE else today_ist() - dt.timedelta(days=1)
+def end_date(now=None):
+    """The run's last day: settings.END_DATE, else today once the market has closed (TODAY_AFTER IST),
+    else yesterday. A run that goes on past midnight ends at the day before - the same day."""
+    if S.END_DATE:
+        return dt.date.fromisoformat(S.END_DATE)
+    now = now or dt.datetime.now(IST)
+    return now.date() if now.time() >= _hm(S.TODAY_AFTER) else now.date() - dt.timedelta(days=1)
+
+
+def today_in_range(now=None):
+    """True when the run's last day is today (the evening after the close)."""
+    now = now or dt.datetime.now(IST)
+    return not S.END_DATE and end_date(now) == now.date()

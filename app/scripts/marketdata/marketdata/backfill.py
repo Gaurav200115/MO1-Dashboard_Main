@@ -12,8 +12,8 @@ import datetime as dt
 import sys
 import time
 
-from . import db, progress
-from .config import IGNORE_WINDOW, IST, PROFILE, S, in_window, window_bounds
+from . import db, nse, progress
+from .config import IGNORE_WINDOW, IST, PROFILE, S, _hm, in_window, today_in_range, window_bounds
 from .context import Context, say
 from .dhan import DailyLimit, TokenError
 from .jobs import checks, liquidity, minute, nse_daily, stock_list
@@ -60,6 +60,42 @@ def _wait_for_next_day(ctx):
     time.sleep((resume - now).total_seconds())
 
 
+def _today_missing(ctx, now=None):
+    """Today belongs in the range (after the close, a weekday) but NSE's F&O bhavcopy for it has not
+    been found yet, so it is not one of the run's trading days."""
+    now = now or dt.datetime.now(IST)
+    return today_in_range(now) and now.weekday() < 5 and now.date() not in ctx.sessions
+
+
+def _wait_for_today(ctx, get=None, sleep=time.sleep, clock=None):
+    """Check NSE for today's F&O bhavcopy every TODAY_POLL_MINUTES until TODAY_WAIT_UNTIL IST.
+    True once it is out (the caller goes round again and adds today); False if it is still missing
+    then, or the run window closes first - today is then downloaded the next evening."""
+    get = get or nse.get
+    clock = clock or (lambda: dt.datetime.now(IST))
+    s, today = nse.session(), clock().date()
+    until = dt.datetime.combine(today, _hm(S.TODAY_WAIT_UNTIL), tzinfo=IST)
+    while True:
+        try:
+            content, _ = get(s, nse.fo_url(today))
+        except Exception as e:               # NSE having a bad minute is not a reason to stop the run
+            say(f"NSE check for today failed ({type(e).__name__}) - trying again")
+            content = None
+        if content is not None:
+            say(f"NSE's F&O bhavcopy for {today} is out - adding today")
+            return True
+        now = clock()
+        nxt = now + dt.timedelta(minutes=S.TODAY_POLL_MINUTES)
+        if nxt > until or ctx.time_up() or (ctx.deadline and nxt >= ctx.deadline):
+            say(f"NSE's F&O bhavcopy for {today} is not out by {S.TODAY_WAIT_UNTIL} - today is downloaded "
+                f"tomorrow evening")
+            return False
+        say(f"NSE's F&O bhavcopy for {today} is not out yet - checking again at {nxt:%H:%M}")
+        ctx.progress.write("running", f"Everything up to {ctx.end} is in. Waiting for NSE's file for today "
+                                      f"(checked {now:%H:%M}, next {nxt:%H:%M}, until {S.TODAY_WAIT_UNTIL})")
+        sleep((nxt - now).total_seconds())
+
+
 def _compress(conn):
     """Compress every finished week. The last 8 days stay uncompressed, because each night adds
     the newest day there."""
@@ -92,28 +128,31 @@ def main():
     ctx.progress.write("starting", "Reading the stock list and the trading calendar")
     try:
         _timed("stock_list", stock_list.run, ctx)          # always: decides this run's stocks
-        _timed("fo_bhavcopy", nse_daily.fo_bhavcopy, ctx)  # always: decides this run's trading days
-        ctx.option_days = {}
-        if "options_1min" in S.DATASETS and ctx.fno:
-            _timed("liquidity", liquidity.run, ctx)        # which stocks get options, month by month
-        band = minute.strike_band(ctx) if ctx.option_days else None
-        contracts = len(minute.live_futures(ctx)) if "futures_1min" in S.DATASETS else 0
-        ctx.progress.set_plan(band, contracts)
-        ctx.progress.write("running", "")
-        while True:
-            try:
-                for name in S.DATASETS:
-                    if name in STEPS:
-                        _timed(name, STEPS[name], ctx)
-                        ctx.progress.write()
-                for name in DHAN_STEPS:                    # one retry pass for pieces Dhan failed on
-                    left = db.gaps(conn, name, retryable_only=True, max_attempts=S.MAX_ATTEMPTS)
-                    if name in S.DATASETS and left:
-                        say(f"retrying {len(left)} failed {name} piece(s)")
-                        _timed(f"{name}", STEPS[name], ctx)
+        while True:          # once; a second time when today's NSE file comes out after the first pass
+            _timed("fo_bhavcopy", nse_daily.fo_bhavcopy, ctx)  # always: decides this run's trading days
+            ctx.option_days = {}
+            if "options_1min" in S.DATASETS and ctx.fno:
+                _timed("liquidity", liquidity.run, ctx)    # which stocks get options, month by month
+            band = minute.strike_band(ctx) if ctx.option_days else None
+            contracts = len(minute.live_futures(ctx)) if "futures_1min" in S.DATASETS else 0
+            ctx.progress.set_plan(band, contracts)
+            ctx.progress.write("running", "")
+            while True:
+                try:
+                    for name in S.DATASETS:
+                        if name in STEPS:
+                            _timed(name, STEPS[name], ctx)
+                            ctx.progress.write()
+                    for name in DHAN_STEPS:                # one retry pass for pieces Dhan failed on
+                        left = db.gaps(conn, name, retryable_only=True, max_attempts=S.MAX_ATTEMPTS)
+                        if name in S.DATASETS and left:
+                            say(f"retrying {len(left)} failed {name} piece(s)")
+                            _timed(f"{name}", STEPS[name], ctx)
+                    break
+                except DailyLimit:
+                    _wait_for_next_day(ctx)
+            if not (_today_missing(ctx) and _wait_for_today(ctx)):
                 break
-            except DailyLimit:
-                _wait_for_next_day(ctx)
         ctx.current_job = "compressing"
         ctx.progress.write("running", "Compressing")
         _compress(conn)
