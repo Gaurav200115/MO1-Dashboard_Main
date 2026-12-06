@@ -1579,6 +1579,32 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "atr600-bb15",
     tag: "ATR600 · BB middle 15-min · wait 60",
   },
+
+  /*
+   * Setup A, the re-break version (2026-12-07), on the ATR600 exit. After the break of the major
+   * resistance (P / R1 / R2 / R3): a pullback back under the level needs the retrace to the EMA zone,
+   * then a 1-minute close above the level; a pullback that stayed above it needs price to touch the
+   * 21 EMA (no buffer), then a 5-minute close above the EMA. No kill; till 13:00. A only for now.
+   *
+   * Python: `BREAKOUT_RETRACE_21EMA_RB` in backtest/strategies.py, the entry in
+   * backtest/signals.py `_a_rebreak`; tests/test_a_rebreak.py checks this entry matches.
+   */
+  {
+    setup: "A-RB",
+    strategy: "breakout-retrace-21ema-atr600-rb",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600, A re-break: 1-min close back over the level / 5-min close over the EMA]",
+    version: 1,
+    label: "Break & retrace (re-break)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "After the break of the major resistance: if the pullback went back under the level, retrace to the EMA " +
+      "zone and enter on a 1-min close back above the level; if it stayed above, touch the 21 EMA and enter on a " +
+      "5-min close above it. No kill, till 13:00. ATR600 exit.",
+    backtestOnly: true,
+    book: "atr600-a-rebreak",
+    tag: "ATR600 · A re-break",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -1613,7 +1639,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }

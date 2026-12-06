@@ -276,6 +276,22 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rule: setup A, the re-break version (`--setups A-RB`)
+
+As Gaurav specified it on 2026-12-07, on the -ATR600 exit; A only (B and C get their own rules
+later). `signals._a_rebreak`, switched on by `params.aRebreak`. After the break of the major
+resistance L (P, R1, R2 or R3, picked as live):
+
+- **pullback back under L:** the retrace must reach the EMA zone (the usual 0.15 ADR buffer), then the
+  entry is the **first 1-minute close above L** - no entry on the bounce below L, where A enters;
+- **pullback stayed above L:** no buffer - price must **touch the 21 EMA** - then the entry is the
+  **first 5-minute candle to close above the 21 EMA** (taken at the next minute);
+- touching the EMA above L and then going under L switches to the first path;
+- **no kill**: a close through the EMA does not end the setup; only an entry or the 13:00 cutoff does.
+
+Each trade's `trigger.retracement.path` says which entry it took (`re-break` / `ema-close`).
+`tests/test_a_rebreak.py`.
+
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
 Added 2026-12-06 after the backtest-vs-live audit: the archive holds trades, not quotes, so every
@@ -614,6 +630,7 @@ python tests/test_cash.py         A/B/C-EQ: stock sizing on margin, 0.3% floor, 
 python tests/test_orb30.py        ORB15-40/ORB30/ORB45-40: range, lines +-40%, close beyond, stop other side
 python tests/test_bollinger.py    A/B/C-BB5/-BB15: middle band check, 60-min wait, 1-min cross
 python tests/test_costs.py        realistic costs: spread at close, step-cost gate, fixed capital, run id
+python tests/test_a_rebreak.py    A-RB: re-break after the retrace / 5-min close over the EMA, no kill
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 
