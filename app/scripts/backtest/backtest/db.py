@@ -509,4 +509,11 @@ def archive_coverage(conn):
             "GROUP BY 1 ORDER BY 1", (OPTION_SERIES_PER_DAY,)):
         out["months"].append({"month": str(month), "stockDays": days, "stocks": symbols})
 
+    # The latest month's liquid top-100 - the stocks the backtest's options cover. The live desk
+    # trades only these from long v12 / short v8 (engine.ts liquidUniverse).
+    row = conn.execute(
+        "SELECT month, array_agg(symbol ORDER BY rank) FROM liquidity_rank "
+        "WHERE selected AND month <= current_date GROUP BY month ORDER BY month DESC LIMIT 1").fetchone()
+    out["liquidUniverse"] = {"month": str(row[0]), "symbols": list(row[1])} if row and row[1] else None
+
     return out

@@ -27,6 +27,10 @@ check("a different capital is a different run",
 check("lots growing (Rs 35,000 a lot): the id the Python side pins (test_lot_growth.py)",
   runKey(legs, "2025-10-23", "2026-11-12", 35000, 35000), "01713965bad6fbc4");
 check("no lot step: the capital-only id", runKey(legs, "2025-10-23", "2026-11-12", 35000, null), "b86d9a756ff9f5d5");
+check("realistic costs + fixed capital: the id the Python side pins (test_costs.py)",
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true), "72bfb16fbd16f649");
+check("spread 0 / fixed without capital: unchanged ids",
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 0, false), "b86d9a756ff9f5d5");
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
 process.exit(failed.length ? 1 : 0);

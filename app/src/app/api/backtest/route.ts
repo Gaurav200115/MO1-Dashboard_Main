@@ -65,7 +65,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { setups?: unknown; from?: unknown; to?: unknown; capital?: unknown; growLots?: unknown };
+  let body: {
+    setups?: unknown;
+    from?: unknown;
+    to?: unknown;
+    capital?: unknown;
+    growLots?: unknown;
+    spreadTicks?: unknown;
+    fixedCapital?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -105,7 +113,10 @@ export async function POST(request: NextRequest) {
     await ensureIndexes();
     // Lots growing with the balance (1 per ₹35,000) only means something on a ledger.
     const lotStep = capital !== null && body.growLots === true ? LOT_STEP_RUPEES : null;
-    const id = runKey(ids, from, to, capital, lotStep);
+    // Realistic costs: 0, 1 or 2 ticks each way; fixed capital only means something with a capital.
+    const spreadTicks = [1, 2].includes(Number(body.spreadTicks)) ? Number(body.spreadTicks) : 0;
+    const fixedCapital = capital !== null && body.fixedCapital === true;
+    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital);
     const setups = [...new Set(ids)].sort();
     const strategyIds = strategiesFor(setups);
     const catalogue = listSetups();
@@ -126,6 +137,8 @@ export async function POST(request: NextRequest) {
       requestedBy: null,
       capitalRupees: capital === null ? null : Math.round(capital),
       lotStepRupees: lotStep,
+      spreadTicks: spreadTicks || null,
+      fixedCapital: fixedCapital || null,
     });
 
     return ok({ run, created, queued: created || run.status === "queued" });

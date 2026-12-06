@@ -7,6 +7,7 @@ import { dailyCandles, NoSessionError } from "@/lib/kite/history";
 import { readSession } from "@/lib/kite/session";
 import { liveDesk } from "@/lib/execution/desk";
 import { mongoMessage } from "@/lib/mongo";
+import { readCoverage } from "@/lib/backtest/store";
 import { BarEngine } from "./bars";
 import { istClock, istDate, istMinutes, parseIstTime } from "./ist";
 import { buildWatchPlan, toTriggerLevel, type SymbolPlan, type WatchPlan } from "./levels";
@@ -18,6 +19,7 @@ import { assessBook, describeRejection } from "./tradeable";
 import { activeStrategies, MAX_OPEN_POSITIONS } from "./registry";
 import { usesAdr } from "./ruler";
 import { evaluateSymbol, initialState, type Signal, type SymbolState } from "./signals";
+import { MinuteCloser } from "./minuteClose";
 import {
   ensureIndexes,
   insertTrade,
@@ -142,6 +144,13 @@ export class StrategyEngine {
 
   private unsubscribe: (() => void) | null = null;
   private tracker: NodeJS.Timeout | null = null;
+  /**
+   * v12 / v8 (`signalOn: "minute-close"`): each stock's open 1-minute candle - its minute and last
+   * price. The signal is decided once the minute has ended, on that last price, as the backtest
+   * decides on 1-minute closes. A timer closes the candles of stocks that stopped ticking.
+   */
+  private readonly minute = new MinuteCloser((symbol, close, start) => this.decide(symbol, close, start));
+  private minuteTimer: NodeJS.Timeout | null = null;
   private rewarmer: NodeJS.Timeout | null = null;
   private starting: Promise<void> | null = null;
   private warming: Promise<void> | null = null;
@@ -302,11 +311,22 @@ export class StrategyEngine {
     this.plans.clear();
     this.states.clear();
     this.adrMissing.clear();
+    // v12 / v8: only the backtest archive's liquid top-100 for the month.
+    const liquid = this.strategy.params.liquidUniverseOnly ? await this.liquidUniverse() : null;
+    let outside = 0;
     for (const plan of this.plan.plans) {
       if (!this.tradeable(plan)) continue;
+      if (liquid && !liquid.has(plan.symbol)) {
+        outside += 1;
+        continue;
+      }
       this.plans.set(plan.symbol, plan);
       this.states.set(plan.symbol, initialState(plan));
       this.bars.track(plan.symbol);
+    }
+
+    if (liquid && outside > 0) {
+      this.note(`${outside} stocks with levels are outside the liquid top-${liquid.size} and are not traded`);
     }
 
     if (this.plans.size === 0) {
@@ -331,6 +351,10 @@ export class StrategyEngine {
       this.tracker = setInterval(() => void this.track(), TRACK_MS);
       this.tracker.unref();
     }
+    if (this.strategy.params.signalOn === "minute-close" && !this.minuteTimer) {
+      this.minuteTimer = setInterval(() => this.minute.sweep(Date.now()), 1_000);
+      this.minuteTimer.unref();
+    }
     if (!this.rewarmer) {
       this.rewarmer = setInterval(() => void this.rewarmIfSignedIn(), REWARM_MS);
       this.rewarmer.unref();
@@ -352,6 +376,30 @@ export class StrategyEngine {
    * resistance, and warming its EMA would spend a history call for a signal that
    * can never fire.
    */
+  /**
+   * v12 / v8: the backtest archive's liquid top-100, as the backtest worker last published it.
+   * Null - trade every stock, and say so - when no list has been published yet, so a missing list
+   * never silently stops the desk.
+   */
+  private async liquidUniverse(): Promise<Set<string> | null> {
+    try {
+      const published = await readCoverage();
+      const list = published?.coverage.liquidUniverse;
+      if (!list || list.symbols.length === 0) {
+        this.note("liquid top-100 not published yet (backtest worker) - trading every stock with levels");
+        return null;
+      }
+      const thisMonth = `${istDate().slice(0, 7)}-01`;
+      if (list.month < thisMonth) {
+        this.note(`liquid top-100 for ${list.month.slice(0, 7)} used - this month's is not published yet`);
+      }
+      return new Set(list.symbols);
+    } catch (err) {
+      this.note(`liquid top-100 unavailable (${message(err)}) - trading every stock with levels`);
+      return null;
+    }
+  }
+
   private tradeable(plan: SymbolPlan): boolean {
     return this.strategy.setups.some((setup) =>
       setup.requires === "majorResistance" ? plan.majorResistance != null : plan.majorSupport != null
@@ -520,6 +568,9 @@ export class StrategyEngine {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    if (this.minuteTimer) clearInterval(this.minuteTimer);
+    this.minuteTimer = null;
+    this.minute.clear();
     if (this.tracker) clearInterval(this.tracker);
     this.tracker = null;
     if (this.rewarmer) clearInterval(this.rewarmer);
@@ -548,7 +599,21 @@ export class StrategyEngine {
     );
   }
 
+  /**
+   * Every tick lands here. Up to v11 / v7 it was evaluated straight away; from v12 / v8
+   * (`signalOn: "minute-close"`) it only updates the stock's open 1-minute candle, and the signal is
+   * decided once that minute has ended - on the first tick of the next minute or by the sweep.
+   */
   private onTick(symbol: string, ltp: number): void {
+    if (this.strategy.params.signalOn !== "minute-close") {
+      this.decide(symbol, ltp, Date.now());
+      return;
+    }
+    this.minute.tick(symbol, ltp, Date.now());
+  }
+
+  /** Runs the setup state machine on one price: a tick (up to v11 / v7) or a 1-minute close. */
+  private decide(symbol: string, ltp: number, at: number): void {
     const plan = this.plans.get(symbol);
     const state = this.states.get(symbol);
     if (!plan || !state) return;
@@ -564,7 +629,7 @@ export class StrategyEngine {
       ltp,
       ema: ready ? (bars?.emaValue ?? null) : null,
       lastBarClose: lastBar?.c ?? null,
-      at: Date.now(),
+      at,
       entriesOpen: this.entriesOpen(),
       setups: this.setupIds,
     });

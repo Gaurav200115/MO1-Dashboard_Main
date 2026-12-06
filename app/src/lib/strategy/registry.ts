@@ -176,7 +176,7 @@ const PIVOT_MIN_SKEW: Partial<Record<PivotLabel, number>> = {
 /** Strategy 1 — level break, pull back to the 21 EMA, long the ATM call. */
 export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
   id: "breakout-retrace-21ema",
-  version: 11,
+  version: 12,
   name: "Level Break → 21 EMA Retrace",
   createdAt: "2026-09-16",
 
@@ -197,6 +197,7 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
     "v9: instead of fixed percentage change, we get the Daily Average Range of the stock and based on it we conclude the retracement %, and only if it is met do we take the entry. Both numbers use it — the zone near the 21 EMA (was 0.4%) is 0.15 × the 14-day ADR, the turn to enter (was 0.2%) is 0.075 × ADR — calibrated so the typical stock (ADR 2.72%) behaves as before. Backtested as A-ADR / B-ADR / C-ADR before going live.",
     "v10: for the R1, R3, S1, S3 we only take trades whose skew is 5x or more; less than that we won't take it. For R2, S2 and P any skew. The major level is still the closest-gap one, among the levels that qualify. Setup B's crossed levels are unchanged. Backtested as A-SK / B-SK / C-SK before going live.",
     "v11: skip the trade when one price step of the contract, across the lot, costs more than 110 (a fifth of the 550 risk) - one tick of slippage there is too large a share of the risk.",
+    "v12: the signal is decided on closed 1-minute candles - once a minute, on that minute's last price - the way the backtest reads its data, instead of on every tick. And only the stocks in the backtest archive's liquid top-100 for the month are traded. Both so the live desk trades what the backtest measured (audit of 6 Dec: with the same levels the two agreed on only one trade in three).",
   ],
 
   setups: [
@@ -230,6 +231,9 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
      * candidates. No `excludedPivots` means none.
      */
     pivotMinSkew: PIVOT_MIN_SKEW,
+    // v12: decide on closed 1-minute candles; trade the backtest's liquid top-100 only.
+    signalOn: "minute-close",
+    liquidUniverseOnly: true,
   },
 
   risk: SHARED_RISK,
@@ -238,7 +242,7 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
 /** Strategy 2 — the short. Break the major support, rally to the 21 EMA, roll over. */
 export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
   id: "breakdown-retrace-21ema",
-  version: 7,
+  version: 8,
   name: "Support Break → 21 EMA Retrace (Short)",
   createdAt: "2026-09-16",
 
@@ -255,6 +259,7 @@ export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
     "v5: instead of fixed percentage change, we get the Daily Average Range of the stock and based on it we conclude the retracement %, and only if it is met do we take the entry. The rally into the 21 EMA zone (was 0.4%) is 0.15 × the 14-day ADR, the roll-over to enter (was 0.2%) is 0.075 × ADR — same as the long rule.",
     "v6: the major support needs a put skew of 5x or more if it is S1 or S3; S2 and P qualify at any skew. The closest-gap qualifying level is the major — same per-pivot rule as the long. Backtested as C-SK before going live.",
     "v7: skip the trade when one price step of the contract, across the lot, costs more than 110 - same as the long rule.",
+    "v8: decided on closed 1-minute candles, and only the backtest archive's liquid top-100 traded - same as the long rule (v12).",
   ],
 
   setups: [
@@ -277,6 +282,9 @@ export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
      * so the two cannot drift).
      */
     pivotMinSkew: PIVOT_MIN_SKEW,
+    // v8: decide on closed 1-minute candles; trade the backtest's liquid top-100 only.
+    signalOn: "minute-close",
+    liquidUniverseOnly: true,
   },
 
   risk: SHARED_RISK,

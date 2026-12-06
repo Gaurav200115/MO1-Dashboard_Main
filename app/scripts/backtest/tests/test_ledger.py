@@ -145,7 +145,7 @@ strategy_ids, _ = selection(["A-ATR600"])
 _, report = run_range(FakeArchive(DAY, two), ["A-ATR600"], DAY, DAY, GATE_FLOORS, capital=10_000)
 check("run_range reports the ledger", sorted(report["ledger"]),
       sorted(["capital", "final", "peak", "low", "maxDrawdown", "maxDrawdownPct", "longestUnderwaterDays",
-              "skipped", "lotStepRupees", "lots", "days"]))
+              "skipped", "fixedCapital", "lotStepRupees", "lots", "days"]))
 check("no lot step asked: none reported, 1 lot", (report["ledger"]["lotStepRupees"], report["ledger"]["lots"]),
       (None, 1))
 check("one day row, one skipped trade", (len(report["ledger"]["days"]), report["ledger"]["skipped"]), (1, 1))

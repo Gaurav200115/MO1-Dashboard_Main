@@ -276,6 +276,27 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
+
+Added 2026-12-06 after the backtest-vs-live audit: the archive holds trades, not quotes, so every
+fill here was at the last traded price - one tick each way of the spread the desk really pays took
+Rs 4.46 lakh of BB5's Rs 6.0 lakh year. `backtest/costs.py`:
+
+- **Spread N ticks** (0 / 1 / 2): every position pays N ticks over the last price on entry and gets
+  N under it on exit, once, at close (`position.close_position`), in the contract's own price step
+  (`gate.contract_tick`: 0.01 for one-paisa contracts, else 0.05). Recorded as `context.spread`.
+- With N > 0 the desk's **step-cost gate** (one tick across the lot <= 20% of the risk) applies to
+  every option rule, on the trade's own risk (the ATR stop's rupees for the ATR rules).
+- **Fixed capital** (with a capital): trades may use the starting capital at most - profits are not
+  traded with (`Ledger.trading_capital`), so a run that has made money cannot take more trades than
+  the account it started with.
+- Both join the run id only when set (`|spread=N`, `|fixed`; key.ts the same). Off = the backtest as
+  it was. The dashboard defaults to 1 tick and fixed capital. `tests/test_costs.py`.
+
+The live desk (long v12 / short v8, same day) now decides on closed 1-minute candles and trades only
+the monthly liquid top-100 - what this backtest already does - which the worker publishes as
+`coverage.liquidUniverse` (db.archive_coverage).
+
 ## Backtest-only rules: ATR600 + a Bollinger middle-band check (`--setups A-BB5 B-BB5 C-BB5`, `A-BB15 B-BB15 C-BB15`)
 
 As Gaurav specified it on 2026-12-06: the -ATR600 legs exactly (entries, ATR/3 stop, Rs 600 ladder),
@@ -592,6 +613,7 @@ python tests/test_pivot_continuation.py  NIFTY pivot continuation: break, OI, EM
 python tests/test_cash.py         A/B/C-EQ: stock sizing on margin, 0.3% floor, mirrored shorts, equity charges
 python tests/test_orb30.py        ORB15-40/ORB30/ORB45-40: range, lines +-40%, close beyond, stop other side
 python tests/test_bollinger.py    A/B/C-BB5/-BB15: middle band check, 60-min wait, 1-min cross
+python tests/test_costs.py        realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 
