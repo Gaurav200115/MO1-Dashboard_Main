@@ -62,6 +62,19 @@ export interface LiquidityParams {
    * of the risk. Absent means no such check.
    */
   maxStepCostOfRiskPct?: number;
+  /**
+   * Long v12 / short v8: when a signal is decided. "minute-close" evaluates each stock once a
+   * minute, on that minute's last price - the backtest's 1-minute closes - instead of on every
+   * tick. The audit of 2026-12-06 found the two disagreeing on two trades in three with the same
+   * levels. Absent = "tick" (every version before).
+   */
+  signalOn?: "tick" | "minute-close";
+  /**
+   * Long v12 / short v8: trade only the stocks in the backtest archive's liquid top-100 for the
+   * month (the downloader's liquidity_rank, published by the backtest worker) - the universe the
+   * backtest can see.
+   */
+  liquidUniverseOnly?: boolean;
 }
 
 export interface StrategyParams extends LiquidityParams {

@@ -71,7 +71,7 @@ for live_rule, sk_rule in ((S.BREAKOUT_RETRACE_21EMA, SK_LONG), (S.BREAKDOWN_RET
     check(f"live {live_rule['id']} v{live_rule['version']} risk is {sk_rule['id']}'s, less the backtest-only break-even",
           live_rule["risk"], {k: v for k, v in sk_rule["risk"].items() if k != "breakevenAtR"})
 check("live is long v11 / short v7",
-      (S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["version"]), (11, 7))
+      (S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["version"]), (12, 8))
 
 
 # ---------------- the pick ----------------

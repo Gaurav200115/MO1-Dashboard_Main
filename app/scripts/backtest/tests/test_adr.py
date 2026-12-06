@@ -286,7 +286,7 @@ check("A-ADR waits for the closer pullback, 09:28", [(p.setup, p.entry_at) for p
 check("live A (v9) takes exactly the same 09:28 entry", [(p.setup, p.entry_at) for p in live],
       [("A", minute(9, 28))])
 check("under the live strategy at its current version", [(p.strategy_id, p.strategy_version) for p in live],
-      [("breakout-retrace-21ema", 11)])
+      [("breakout-retrace-21ema", 12)])
 if adr:
     p = adr[0]
     check("A-ADR runs under its own strategy", (p.strategy_id, p.strategy_version),
@@ -374,8 +374,8 @@ for live_rule, adr_rule in ((LIVE_LONG, ADR_LONG), (LIVE_SHORT, ADR_SHORT)):
           live_rule["risk"], adr_rule["risk"])
 check("A-ADR keeps the 4x / 5x per-side bars it was backtested with",
       (ADR_LONG["params"]["resistanceSkew"], ADR_LONG["params"]["supportSkew"]), (4, 5))
-check("live long is v11", LIVE_LONG["version"], 11)
-check("live short is v7", LIVE_SHORT["version"], 7)
+check("live long is v12", LIVE_LONG["version"], 12)
+check("live short is v8", LIVE_SHORT["version"], 8)
 
 
 # ---------------- the stored trade ----------------

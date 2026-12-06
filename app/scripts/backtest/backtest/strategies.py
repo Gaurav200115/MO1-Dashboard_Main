@@ -67,7 +67,10 @@ PIVOT_MIN_SKEW = {"R1": 5, "R3": 5, "S1": 5, "S3": 5, "R2": 0, "S2": 0, "P": 0}
 
 BREAKOUT_RETRACE_21EMA = {
     "id": "breakout-retrace-21ema",
-    "version": 11,
+    # v12 (2026-12-06): the desk decides on closed 1-minute candles and trades the liquid top-100 only
+    # - both what this backtest already does (1-minute closes; options for the monthly top-100), so
+    # nothing in the replay changes; the version follows the desk's.
+    "version": 12,
     "name": "Level Break -> 21 EMA Retrace",
     "setups": ["A", "B"],
     "setupLabels": {"A": "Break & retrace", "B": "Support hold & level cross"},
@@ -78,7 +81,7 @@ BREAKOUT_RETRACE_21EMA = {
 
 BREAKDOWN_RETRACE_21EMA = {
     "id": "breakdown-retrace-21ema",
-    "version": 7,
+    "version": 8,                       # v8: as the long's v12
     "name": "Support Break -> 21 EMA Retrace (Short)",
     "setups": ["C"],
     "setupLabels": {"C": "Breakdown & retrace"},

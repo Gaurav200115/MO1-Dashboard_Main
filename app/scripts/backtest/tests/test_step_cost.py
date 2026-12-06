@@ -44,10 +44,10 @@ def check(name, got, want):
 
 # ---------------- the definition ----------------
 
-check("live long v11 and short v7 carry the gate at 20%",
+check("live long v12 and short v8 carry the gate at 20%",
       [(S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKOUT_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"]),
        (S.BREAKDOWN_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"])],
-      [(11, 20), (7, 20)])
+      [(12, 20), (8, 20)])
 check("the frozen backtest variants do not", "maxStepCostOfRiskPct" in S.BREAKOUT_RETRACE_21EMA_SK["params"], False)
 
 
@@ -109,7 +109,7 @@ check("A-SK (v10, no gate) takes the same signal", [(p.setup, p.entry_at.strftim
       [("A-SK", "09:28")])
 
 trades, notes = run(alpha(2425, 3.91), ["A"])
-check("the same lot on a one-paisa contract: taken", [(p.setup, p.strategy_version) for p in trades], [("A", 11)])
+check("the same lot on a one-paisa contract: taken", [(p.setup, p.strategy_version) for p in trades], [("A", 12)])
 check("nothing counted against the gate", notes["rejected"].get("step-too-costly"), None)
 
 trades, _ = run(alpha(250, 30.0), ["A"])

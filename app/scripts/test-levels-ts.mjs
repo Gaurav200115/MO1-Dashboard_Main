@@ -40,7 +40,7 @@ const LONG = BREAKOUT_RETRACE_21EMA.params;
 const SHORT = BREAKDOWN_RETRACE_21EMA.params;
 const OLD = { ...LONG, pivotMinSkew: undefined, resistanceSkew: 4, supportSkew: 5 };
 
-check("live is long v11 / short v7", [BREAKOUT_RETRACE_21EMA.version, BREAKDOWN_RETRACE_21EMA.version], [11, 7]);
+check("live is long v12 / short v8", [BREAKOUT_RETRACE_21EMA.version, BREAKDOWN_RETRACE_21EMA.version], [12, 8]);
 check("both read the same table", LONG.pivotMinSkew, SHORT.pivotMinSkew);
 check("5x for R1/R3/S1/S3, any for R2/S2/P", LONG.pivotMinSkew, { R1: 5, R3: 5, S1: 5, S3: 5, R2: 0, S2: 0, P: 0 });
 check("the per-side bars are gone", [LONG.resistanceSkew, LONG.supportSkew], [undefined, undefined]);
