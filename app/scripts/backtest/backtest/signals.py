@@ -99,6 +99,13 @@ class SymbolState:
     zone_high_at: object = None
 
     last_ltp: float | None = None
+    # A-RB (aRebreak, 2026-12-07): has price been back under the level since the break; when it
+    # first touched the 21 EMA itself (no buffer); the 5-minute bucket last seen; the lowest price
+    # since the break.
+    rb_went_below: bool = False
+    rb_touch_at: object = None
+    rb_bucket: object = None
+    rb_low: float | None = None
     trades_today: int = 0
     # Setup A's own trades on this stock today - only read by -2X, where A may
     # trade a stock twice (maxATradesPerSymbolPerDay).
@@ -124,6 +131,84 @@ def initial_state(plan):
         phase_b="watching" if support else "idle",
         below=below,
     )
+
+
+def _bucket(at, minutes):
+    """The start of the `minutes`-long bar `at` falls in (the session's bars start at 09:15)."""
+    return at.replace(minute=at.minute - at.minute % minutes, second=0, microsecond=0)
+
+
+def _rb_reset(state, at, params):
+    state.rb_went_below = False
+    state.rb_touch_at = None
+    state.rb_bucket = _bucket(at, params["emaIntervalMinutes"])
+    state.rb_low = None
+    state.zone_low = None
+    state.zone_at = None
+
+
+def _a_rebreak(plan, state, params, ltp, ema, last_bar_close, at, entries_open, rule, resistance):
+    """Setup A, the re-break version (A-RB, aRebreak - Gaurav, 2026-12-07). After the break of the
+    major resistance L:
+
+      - the pullback has been back under L: the retrace must reach the EMA zone (the usual
+        0.15 ADR buffer), then the first 1-minute close above L is the entry;
+      - the pullback has stayed above L: no buffer - price must touch the 21 EMA itself - then the
+        first 5-minute candle to close above the 21 EMA is the entry (taken at the next minute).
+
+    Touching the EMA above L and later going under L switches to the first path. There is no kill:
+    a close through the EMA does not end the setup; only an entry or the entry cutoff does.
+    """
+    level = resistance.pivot_value
+    interval = params["emaIntervalMinutes"]
+    bucket = _bucket(at, interval)
+    new_bar = state.rb_bucket is not None and bucket != state.rb_bucket
+    state.rb_bucket = bucket
+    if ltp < level:
+        state.rb_went_below = True
+    state.rb_low = ltp if state.rb_low is None else min(state.rb_low, ltp)
+    if ema is None:
+        state.note = "EMA warming"
+        return None
+    if not rule.ready:
+        state.note = "no ADR history"
+        return None
+
+    pulled = _retraced(state, ltp, rule)
+    if state.phase_a == "crossed" and rule.near(ltp, ema) and pulled:
+        state.phase_a = "retraced"
+        state.zone_at = at
+    if state.rb_touch_at is None and ltp <= ema and pulled:
+        state.rb_touch_at = at
+
+    if state.rb_went_below:
+        if state.phase_a != "retraced":
+            state.note = "back under the level, waiting for the retrace to the EMA"
+            return None
+        if ltp <= level:
+            state.note = f"retraced, waiting for a 1-min close above {level:.2f}"
+            return None
+        path = "re-break"
+    else:
+        if state.rb_touch_at is None:
+            state.note = "above the level, waiting for a touch of the 21 EMA"
+            return None
+        closed_after_touch = _bucket(state.rb_touch_at, interval) < bucket
+        if not (new_bar and closed_after_touch and last_bar_close is not None and last_bar_close > ema):
+            state.note = "touched the 21 EMA, waiting for a 5-min close above it"
+            return None
+        path = "ema-close"
+
+    if not (entries_open and _a_open(params, at) and _can_trade_a(state, params)):
+        return None
+    state.phase_a = "spent"
+    low = state.rb_low
+    return Signal(
+        setup="A", symbol=plan.symbol, spot=ltp, ema=ema, level=resistance, basis=None,
+        retracement={"extreme": low, "emaGapPct": abs(low - ema) / ema * 100,
+                     "at": state.zone_at or state.rb_touch_at or at,
+                     "turnPct": (ltp - low) / low * 100, "path": path},
+        crossed_at=state.crossed_at, at=at, adr=rule.record())
 
 
 def _retraced(state, ltp, rule):
@@ -220,6 +305,15 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
             state.phase_a = "crossed"
             state.crossed_at = at
             state.high_since_cross = ltp
+            if params.get("aRebreak"):
+                _rb_reset(state, at, params)
+        elif state.phase_a in ("crossed", "retraced") and params.get("aRebreak"):
+            # A-RB: the re-break version - no kill, its own entry (_a_rebreak).
+            state.high_since_cross = max(state.high_since_cross, ltp)
+            signal = _a_rebreak(plan, state, params, ltp, ema, last_bar_close, at, entries_open, rule,
+                                resistance)
+            if signal is not None:
+                return signal
         elif state.phase_a in ("crossed", "retraced"):
             state.high_since_cross = max(state.high_since_cross, ltp)
 

@@ -94,7 +94,10 @@ def trade_document(position, run_id):
             "extreme": context["retracement"]["extreme"],
             "emaGapPct": context["retracement"]["emaGapPct"],
             "at": _ms(context["retracement"]["at"]),
-            "turnPct": context["retracement"]["turnPct"]}),
+            "turnPct": context["retracement"]["turnPct"],
+            # A-RB only: which entry it took - "re-break" (1-min close back above the level) or
+            # "ema-close" (stayed above the level; 5-min close above the EMA).
+            **({"path": context["retracement"]["path"]} if context["retracement"].get("path") else {})}),
         "spot": context["spotAtEntry"],
     }
     # Only the ADR variant's trades carry this, so every other trade keeps

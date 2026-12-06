@@ -934,6 +934,29 @@ BREAKDOWN_RETRACE_21EMA_BB15 = _atr600_variant(
     "breakdown-retrace-21ema-atr600-bb15", "Support Break -> 21 EMA Retrace (Short)", BB15_TAG, "atr600-bb15",
     "BB15", _bb_params(15), "SHORT")
 
+# Setup A, the re-break version (2026-12-07, as Gaurav specified it). Backtest only, A alone (B and
+# C get their own rules later). On the -ATR600 exit. After the break of the major resistance (P,
+# R1, R2 or R3, picked as live):
+#   - pullback back under the level: retrace to the EMA zone (0.15 ADR buffer), then enter on the
+#     first 1-minute close above the level;
+#   - pullback stayed above the level: price must touch the 21 EMA itself (no buffer), then enter
+#     when a 5-minute candle closes above the 21 EMA.
+# No kill - a close through the EMA does not end the setup; entries till 13:00; one A a stock a day.
+RB_TAG = "ATR600, A re-break: 1-min close back over the level / 5-min close over the EMA"
+BREAKOUT_RETRACE_21EMA_RB = {
+    "id": "breakout-retrace-21ema-atr600-rb",
+    "version": 1,
+    "name": f"Level Break -> 21 EMA Retrace [{RB_TAG}]",
+    "backtestOnly": True,
+    "book": "atr600-a-rebreak",
+    "setups": ["A-RB"],
+    "setupLabels": {"A-RB": f"Break & retrace [{RB_TAG}]"},
+    "sides": {"A-RB": "LONG"},
+    "legs": {"A-RB": "A"},
+    "params": dict(PIVOT_SKEW_PARAMS, aRebreak=True),
+    "risk": dict(ATR600_RISK),
+}
+
 # The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
 # -ATR600 enters them, but the trade buys the stock (long) or sells it short (short), intraday on
 # 5x margin. Backtest only; cash.py has the sizing. Stop = the stock's 5-min ATR(14) per share, never
@@ -1098,7 +1121,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       BREAKOUT_RETRACE_21EMA_EQ, BREAKDOWN_RETRACE_21EMA_EQ,
                       NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40) + ORB_40PCT_VARIANTS + (
                       BREAKOUT_RETRACE_21EMA_BB5, BREAKDOWN_RETRACE_21EMA_BB5,
-                      BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15)
+                      BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15,
+                      BREAKOUT_RETRACE_21EMA_RB)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1201,7 +1225,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 
