@@ -83,6 +83,10 @@ export interface BacktestRun {
   capitalRupees?: number | null;
   /** Lots growing with the balance: 1 lot per this many rupees (₹35,000), never down. */
   lotStepRupees?: number | null;
+  /** Realistic costs: ticks of spread paid each way (backtest/costs.py); 0 / absent = none. */
+  spreadTicks?: number | null;
+  /** Profits are not traded with: trades may use the starting capital at most. */
+  fixedCapital?: boolean | null;
   /** The capital ledger (backtest/ledger.py), on runs with a capital. */
   ledger?: LedgerReport | null;
 }
@@ -137,6 +141,12 @@ export interface ArchiveCoverage {
   months: { month: string; stockDays: number; stocks: number }[];
   /** NIFTY weekly options, for the backtest-only opening-range rule. Absent from older snapshots. */
   indexOptions?: { symbol: string; from: string; to: string; days: number } | null;
+  /**
+   * The latest month's liquid top-100 (the downloader's liquidity_rank, `selected`), as the backtest
+   * worker publishes it - the universe the backtest's stock options cover. The live desk trades only
+   * these from long v12 / short v8. Absent from older snapshots.
+   */
+  liquidUniverse?: { month: string; symbols: string[] } | null;
 }
 
 export async function readCoverage(): Promise<{ coverage: ArchiveCoverage; updatedAt: Date } | null> {

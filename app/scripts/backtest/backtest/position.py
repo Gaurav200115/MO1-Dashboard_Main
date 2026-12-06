@@ -13,6 +13,7 @@ option - the short rule buys a put - so the premium has to rise for the trade to
 make money either way.
 """
 from dataclasses import dataclass, field
+from . import costs
 
 # A premium cannot trade below five paise, so that is the floor a stop can sit at.
 PREMIUM_FLOOR = 0.05
@@ -289,6 +290,8 @@ def move_to_cost(position, high, risk, at):
 
 
 def close_position(position, price, at, reason):
+    # A run with a spread (costs.py): N ticks paid on the entry, N given up on the exit. No-op at 0.
+    price = costs.on_close(position, price)
     position.exit_price = price
     position.exit_at = at
     position.exit_reason = reason

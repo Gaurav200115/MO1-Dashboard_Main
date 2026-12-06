@@ -68,9 +68,12 @@ def premium_of(position):
 
 
 class Ledger:
-    def __init__(self, capital, lot_step=None):
+    def __init__(self, capital, lot_step=None, fixed=False):
         self.capital = float(capital)
         self.balance = self.capital
+        # Fixed capital (2026-12-06): profits are not traded with - what a trade may use is the
+        # starting capital at most, however high the balance has run (a loss still shrinks it).
+        self.fixed = bool(fixed)
         self.lot_step = float(lot_step) if lot_step else None
         self.lots = self._lots_for(self.capital)
         self.peak = self.capital
@@ -109,9 +112,13 @@ class Ledger:
         self._day = None
 
     # ---- trades ----
+    def trading_capital(self):
+        """The money trades may use: the balance, or with fixed capital no more than the start."""
+        return min(self.balance, self.capital) if self.fixed else self.balance
+
     def free(self, open_positions):
-        """What a new trade can use: the balance less the premium in open trades."""
-        return self.balance - sum(premium_of(p) for p in open_positions)
+        """What a new trade can use: the trading capital less the premium in open trades."""
+        return self.trading_capital() - sum(premium_of(p) for p in open_positions)
 
     def fits(self, open_positions, position):
         return self.balance > 0 and premium_of(position) <= self.free(open_positions) + 1e-9
@@ -156,6 +163,7 @@ class Ledger:
             "maxDrawdownPct": round(self.max_drawdown_pct, 2),
             "longestUnderwaterDays": longest,
             "skipped": self.skipped,
+            "fixedCapital": self.fixed,
             "lotStepRupees": self.lot_step,
             "lots": self.lots,
             "days": self.days,

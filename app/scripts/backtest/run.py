@@ -315,7 +315,8 @@ def _lot_step(args):
 def _prepare(conn, args):
     revision = data_revision(conn, args.start, args.end, args.setups)
     run_id, payload = fingerprint(args.setups, args.start, args.end,
-                                  S.GATE_FLOORS, revision, args.capital, _lot_step(args))
+                                  S.GATE_FLOORS, revision, args.capital, _lot_step(args),
+                                  args.spread_ticks, args.fixed_capital)
     return run_id, payload
 
 
@@ -368,7 +369,8 @@ def cmd_now(args):
 
         positions, report = run_range(conn, args.setups, args.start, args.end,
                                       S.GATE_FLOORS, on_progress=progress, capital=args.capital,
-                                      lot_step=_lot_step(args))
+                                      lot_step=_lot_step(args), spread_ticks=args.spread_ticks,
+                                      fixed_capital=args.fixed_capital)
         results.save_results(db, run_id, positions, report)
 
     print(" " * 40, end="\r")
@@ -450,6 +452,12 @@ def main():
         p.add_argument("--capital", type=float, default=None,
                        help="start a capital ledger with this many rupees (e.g. 35000): a trade is "
                             "taken only if its premium fits in what is left")
+        p.add_argument("--spread-ticks", type=int, default=0, choices=(0, 1, 2),
+                       help="realistic costs: pay this many ticks (0.05) over the last price on entry and "
+                            "get as many under it on exit, plus the desk's step-cost gate on every option rule")
+        p.add_argument("--fixed-capital", action="store_true",
+                       help="with --capital: profits are not traded with - trades may use the starting "
+                            "capital at most")
         p.add_argument("--grow-lots", action="store_true",
                        help="with --capital: 1 lot per Rs 35,000 of balance (70,000 = 2 lots ...), "
                             "never coming down")

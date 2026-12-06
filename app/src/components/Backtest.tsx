@@ -50,6 +50,10 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [capital, setCapital] = useState("35000");
   // Lots grow with the balance: 1 lot per ₹35,000 (₹70,000 = 2 ...), never down.
   const [growLots, setGrowLots] = useState(false);
+  // Realistic costs (backtest/costs.py): ticks of spread each way - 1 by default since the audit of
+  // 2026-12-06 - and profits not traded with.
+  const [spreadTicks, setSpreadTicks] = useState(1);
+  const [fixedCapital, setFixedCapital] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -128,6 +132,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
           to,
           capital: capital.trim() === "" ? null : Number(capital),
           growLots: capital.trim() !== "" && growLots,
+          spreadTicks,
+          fixedCapital: capital.trim() !== "" && fixedCapital,
         }),
       });
       const body = await res.json();
@@ -182,6 +188,10 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             onCapital={setCapital}
             growLots={growLots}
             onGrowLots={setGrowLots}
+            spreadTicks={spreadTicks}
+            onSpreadTicks={setSpreadTicks}
+            fixedCapital={fixedCapital}
+            onFixedCapital={setFixedCapital}
             coverage={coverage}
             outOfRange={!!outOfRange}
             busy={busy}
@@ -245,6 +255,10 @@ function Ask({
   onCapital,
   growLots,
   onGrowLots,
+  spreadTicks,
+  onSpreadTicks,
+  fixedCapital,
+  onFixedCapital,
   coverage,
   outOfRange,
   busy,
@@ -264,6 +278,10 @@ function Ask({
   onCapital: (v: string) => void;
   growLots: boolean;
   onGrowLots: (v: boolean) => void;
+  spreadTicks: number;
+  onSpreadTicks: (v: number) => void;
+  fixedCapital: boolean;
+  onFixedCapital: (v: boolean) => void;
   coverage: ArchiveCoverage | null;
   outOfRange: boolean;
   busy: boolean;
@@ -430,6 +448,35 @@ function Ask({
             onChange={(e) => onGrowLots(e.target.checked)}
           />
           Lots grow with balance (1 per ₹35k)
+        </label>
+
+        <label
+          className={`flex items-center gap-1.5 self-end pb-1 text-[11.5px] ${capital.trim() === "" ? "text-faint" : "text-ink2"}`}
+          title="Profits are not traded with: a trade may use the starting capital at most, however high the balance has run. A loss still shrinks what is available."
+        >
+          <input
+            type="checkbox"
+            checked={fixedCapital && capital.trim() !== ""}
+            disabled={capital.trim() === ""}
+            onChange={(e) => onFixedCapital(e.target.checked)}
+          />
+          Fixed capital
+        </label>
+
+        <label
+          className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] text-muted"
+          title="Realistic costs: every trade pays this many ticks (₹0.05) over the last price on entry and gets as many under it on exit - the bid/ask the archive cannot see - and the desk's step-cost check applies to every option rule. 0 = the old, cost-free fills."
+        >
+          Spread
+          <select
+            value={spreadTicks}
+            onChange={(e) => onSpreadTicks(Number(e.target.value))}
+            className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink"
+          >
+            <option value={0}>0 ticks</option>
+            <option value={1}>1 tick each way</option>
+            <option value={2}>2 ticks each way</option>
+          </select>
         </label>
 
         <button
@@ -624,12 +671,21 @@ function RunRow({
       </td>
       <td className="py-1.5 pr-3 font-mono text-[11.5px] text-ink2">
         {(run.setups ?? []).join(" ") || run.strategyIds.map(short).join(", ")}
+        {run.spreadTicks ? (
+          <span
+            className="ml-2 rounded-[3px] border border-line px-1 py-px text-[9.5px] text-ink2"
+            title={`Realistic costs: ${run.spreadTicks} tick(s) of spread each way and the step-cost check on every option rule`}
+          >
+            spread {run.spreadTicks}t
+          </span>
+        ) : null}
         {run.capitalRupees ? (
           <span
             className="ml-2 rounded-[3px] border border-accent px-1 py-px text-[9.5px] text-accent"
             title={run.ledger ? `Ledger: ₹${Math.round(run.ledger.capital).toLocaleString("en-IN")} → ₹${Math.round(run.ledger.final).toLocaleString("en-IN")}, ${run.ledger.skipped} trades skipped for capital` : "Capital ledger"}
           >
             ₹{Math.round(run.capitalRupees / 1000)}k ledger{run.lotStepRupees ? " · lots grow" : ""}
+            {run.fixedCapital ? " · fixed" : ""}
           </span>
         ) : null}
       </td>

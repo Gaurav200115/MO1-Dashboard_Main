@@ -28,14 +28,14 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, cash, charges, db, oi_levels, orb, orb30, pivot_continuation, pullback_stop, what_if
+from . import atr_stop, cash, charges, costs, db, oi_levels, orb, orb30, pivot_continuation, pullback_stop, what_if
 from .adr import adr_pct
 from .ledger import Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
 from .fills import step_position
 from .gate import CLEAR, assess, contract_tick, fill_price, step_too_costly
 from .levels import chain_window, plan_for_stock
-from .position import open_position
+from .position import close_position, open_position
 from .signals import Ema, evaluate_symbol, initial_state, rearm
 from .strategies import (NIFTY_ORB_15M, SETUPS, STRATEGIES, leg_of, option_type, risk_of, selection,
                          setup_for_leg)
@@ -461,7 +461,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
             lots = ledger.lots_now() if ledger is not None else 1
             if cash.applies(strategy):
                 # A/B/C-EQ: the stock itself, sized on the margin still free.
-                capital = ledger.balance if ledger is not None else strategy["risk"]["cashCapitalRupees"]
+                capital = (ledger.trading_capital() if ledger is not None
+                           else strategy["risk"]["cashCapitalRupees"])
                 position = cash.open_cash(
                     strategy, risk_of(strategy, signal.setup), signal,
                     strategy["sides"][signal.setup], bar_at[symbol][minute]["close"],
@@ -588,9 +589,7 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 
     # Anything still open at the end of the data is flattened on its last price.
     for position in open_positions:
-        position.exit_price = position.last_price
-        position.exit_at = position.last_at
-        position.exit_reason = "eod-flatten"
+        close_position(position, position.last_price, position.last_at, "eod-flatten")
         closed.append(position)
         if ledger is not None:
             ledger.close(position)
@@ -650,6 +649,10 @@ def _try_fill(conn, day, prev, strategy, signal, plan, minute, floors,
                      option_data, gate_cache, notes, spot_bars, atr)
     if position is not None and lots != 1:
         position.context["lots"] = lots
+    # Realistic costs: the spread is paid in the contract's own price step (costs.on_close).
+    if position is not None and costs.realistic():
+        by_strike = option_data(signal.symbol, position.option_type)[1] or {}
+        position.context["tick"] = contract_tick(by_strike.get(position.strike, {}).values())
     return position
 
 
@@ -735,11 +738,15 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
 
     # Long v11 / short v7: a contract where one price step across the lot costs
     # more than a fifth of the risk is skipped, as the live gate skips it.
+    # A run with a spread (costs.py) applies the same gate to every option rule, on the trade's
+    # own risk - its ATR stop's rupees for the ATR rules.
     step_cap = strategy["params"].get("maxStepCostOfRiskPct")
+    if step_cap is None and costs.realistic():
+        step_cap = costs.STEP_CAP_PCT
     if step_cap is not None:
         tick = contract_tick(by_strike.get(strike, {}).values())
-        if step_too_costly(tick, plan.lot_size * strategy["risk"]["lots"],
-                           strategy["risk"]["rupeesPerTrade"], step_cap):
+        rupees = atr_plan["rupees"] if atr_plan is not None else strategy["risk"]["rupeesPerTrade"]
+        if step_too_costly(tick, plan.lot_size * strategy["risk"]["lots"], rupees, step_cap):
             notes["rejected"]["step-too-costly"] += 1
             return None
 
@@ -766,7 +773,7 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
 
 # ---------------- the run ----------------
 
-def run_key(setup_ids, start, end, capital=None, lot_step=None):
+def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, fixed_capital=False):
     """A run's id, from the three things the person actually chose.
 
     Deliberately *not* a hash of everything that decides the result. The
@@ -790,10 +797,16 @@ def run_key(setup_ids, start, end, capital=None, lot_step=None):
     # Lots growing with the balance: its own run, the same way.
     if lot_step:
         base += f"|lotstep={int(round(lot_step))}"
+    # Realistic costs (costs.py) and fixed capital: their own runs, the same way.
+    if spread_ticks:
+        base += f"|spread={int(spread_ticks)}"
+    if fixed_capital and capital:
+        base += "|fixed"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
-def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_step=None):
+def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_step=None,
+                spread_ticks=0, fixed_capital=False):
     """(run id, everything that decided the result) - the latter stored for the record."""
     setup_ids = sorted(setup_ids)
     strategy_ids, _ = selection(setup_ids)
@@ -810,9 +823,13 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_
     }
     if lot_step:
         payload["lotStepRupees"] = lot_step
+    if spread_ticks:
+        payload["spreadTicks"] = int(spread_ticks)
+    if fixed_capital and capital:
+        payload["fixedCapital"] = True
     blob = json.dumps(payload, sort_keys=True, default=str)
     payload["conditions"] = hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
-    return run_key(setup_ids, start, end, capital, lot_step), payload
+    return run_key(setup_ids, start, end, capital, lot_step, spread_ticks, fixed_capital), payload
 
 
 def data_revision(conn, start, end, setup_ids=()):
@@ -883,7 +900,7 @@ def summarise(positions):
 
 
 def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None,
-              lot_step=None):
+              lot_step=None, spread_ticks=0, fixed_capital=False):
     """Replays every trading day in [start, end]. Returns (positions, report).
 
     `setup_ids` names the legs to replay - A, B, C or any mix. One leg at a time
@@ -903,7 +920,9 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     by_setup = defaultdict(int)
 
     # The capital ledger, when the run has a capital: carried across every day.
-    ledger = Ledger(capital, lot_step) if capital else None
+    ledger = Ledger(capital, lot_step, fixed_capital) if capital else None
+    # Realistic costs for this run (costs.py); always reset, so one run never leaks into the next.
+    costs.configure(spread_ticks)
 
     for i, day in enumerate(days, 1):
         if ledger is not None:
@@ -950,5 +969,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         "signals": totals["signals"],
         "incompleteStockDays": totals["incomplete"],
         "ledger": ledger.report() if ledger is not None else None,
+        "spreadTicks": int(spread_ticks or 0),
     }
+    costs.configure(0)
     return positions, report

@@ -57,8 +57,12 @@ def execute(run, conn, db):
     capital = run.get("capitalRupees") or None
     # Lots growing with the balance (1 lot per this many rupees), when asked for.
     lot_step = (run.get("lotStepRupees") or None) if capital else None
+    # Realistic costs (costs.py): N ticks of spread each way; profits not traded with.
+    spread_ticks = int(run.get("spreadTicks") or 0)
+    fixed_capital = bool(run.get("fixedCapital")) and bool(capital)
     _, payload = fingerprint(setup_ids, start, end, floors,
-                             data_revision(conn, start, end, setup_ids), capital, lot_step)
+                             data_revision(conn, start, end, setup_ids), capital, lot_step,
+                             spread_ticks, fixed_capital)
     results.record_conditions(db, run_id, payload)
 
     log(f"run {run_id}: setups {describe(setup_ids)} from {start} to {end}")
@@ -68,7 +72,7 @@ def execute(run, conn, db):
 
     positions, report = run_range(conn, setup_ids, start, end,
                                   floors, log=None, on_progress=on_progress, capital=capital,
-                                  lot_step=lot_step)
+                                  lot_step=lot_step, spread_ticks=spread_ticks, fixed_capital=fixed_capital)
     results.save_results(db, run_id, positions, report)
 
     summary = report["summary"]
