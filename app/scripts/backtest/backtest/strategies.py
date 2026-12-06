@@ -901,6 +901,36 @@ ORB_40PCT_VARIANTS = tuple(_orb_40pct(m, f"{base}{v}", end, v)
                            for m, base, end in ((15, "ORB15-40", "09:30"), (30, "ORB30", "09:45"))
                            for v in ("S", "BE", "TR"))
 
+# ATR600 with a Bollinger middle-band check (2026-12-06, as Gaurav specified it). Backtest only.
+# The -ATR600 legs exactly (entries, ATR/3 stop, Rs 600 ladder), and a third check at the signal: a
+# long only while the stock is above the Bollinger middle band, a short only below it. On the wrong
+# side the signal waits up to 60 minutes (and never past the 13:00 entry cutoff) for the stock to
+# trade through the band on a 1-minute bar, and is taken at that minute; otherwise dropped. The
+# middle band is a 21 EMA (his choice, not the usual SMA), on 5-minute bars (-BB5 - the same line the
+# A/C retrace already uses) or 15-minute bars (-BB15). Only the middle band is used, so the bands'
+# width setting does not enter.
+BB5_TAG = "ATR600 + Bollinger middle (21 EMA, 5-min), wait 60 min"
+BB15_TAG = "ATR600 + Bollinger middle (21 EMA, 15-min), wait 60 min"
+
+
+def _bb_params(interval):
+    return dict(PIVOT_SKEW_PARAMS, bollinger={"period": 21, "intervalMinutes": interval, "basis": "ema",
+                                              "waitMinutes": 60, "cross": "1-minute bar trades through"})
+
+
+BREAKOUT_RETRACE_21EMA_BB5 = _atr600_variant(
+    "breakout-retrace-21ema-atr600-bb5", "Level Break -> 21 EMA Retrace", BB5_TAG, "atr600-bb5", "BB5",
+    _bb_params(5), "LONG")
+BREAKDOWN_RETRACE_21EMA_BB5 = _atr600_variant(
+    "breakdown-retrace-21ema-atr600-bb5", "Support Break -> 21 EMA Retrace (Short)", BB5_TAG, "atr600-bb5", "BB5",
+    _bb_params(5), "SHORT")
+BREAKOUT_RETRACE_21EMA_BB15 = _atr600_variant(
+    "breakout-retrace-21ema-atr600-bb15", "Level Break -> 21 EMA Retrace", BB15_TAG, "atr600-bb15", "BB15",
+    _bb_params(15), "LONG")
+BREAKDOWN_RETRACE_21EMA_BB15 = _atr600_variant(
+    "breakdown-retrace-21ema-atr600-bb15", "Support Break -> 21 EMA Retrace (Short)", BB15_TAG, "atr600-bb15",
+    "BB15", _bb_params(15), "SHORT")
+
 # The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
 # -ATR600 enters them, but the trade buys the stock (long) or sells it short (short), intraday on
 # 5x margin. Backtest only; cash.py has the sizing. Stop = the stock's 5-min ATR(14) per share, never
@@ -1063,7 +1093,9 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR1, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR1,
                   NIFTY_B_LEVELS_NLVL2, NIFTY_B_LEVELS_NLVL1) + OI_LEVELS_RULES + PIVOT_CONT_RULES + (
                       BREAKOUT_RETRACE_21EMA_EQ, BREAKDOWN_RETRACE_21EMA_EQ,
-                      NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40) + ORB_40PCT_VARIANTS
+                      NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40) + ORB_40PCT_VARIANTS + (
+                      BREAKOUT_RETRACE_21EMA_BB5, BREAKDOWN_RETRACE_21EMA_BB5,
+                      BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1166,7 +1198,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

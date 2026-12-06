@@ -276,6 +276,22 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rules: ATR600 + a Bollinger middle-band check (`--setups A-BB5 B-BB5 C-BB5`, `A-BB15 B-BB15 C-BB15`)
+
+As Gaurav specified it on 2026-12-06: the -ATR600 legs exactly (entries, ATR/3 stop, Rs 600 ladder),
+with a third check at the signal - a long only while the stock is above the Bollinger middle band, a
+short only below it. On the wrong side the signal waits (`runner` `pending`) up to **60 minutes**, never
+past the 13:00 entry cutoff, for a **1-minute bar to trade through** the band (high above it for a long,
+low below it for a short), and is taken at that minute through the usual checks (book, caps, option,
+capital, one trade a stock); otherwise it is dropped (`no middle-band cross within 60 min`).
+
+- Middle band = a **21 EMA** (his choice, not the usual SMA), on **5-minute** (-BB5) or **15-minute**
+  (-BB15) bars of the stock, from closed bars, seeded like the EMA. Only the middle band is used.
+- -BB5's band is the same line the A/C retrace already uses, so -BB5 differs from -ATR600 little;
+  -BB15 is the one that filters.
+- Each trade stores `trigger.bollinger` (band at entry, signal time, minutes waited, at the signal / on
+  the cross). `tests/test_bollinger.py`.
+
 ## Backtest-only rules: NIFTY opening range breakout at 40% (`--setups ORB15-40` / `ORB30` / `ORB45-40`, each alone)
 
 As Gaurav specified it on 2026-12-05, in three range lengths from 09:15 - 15 minutes (ORB15-40,
@@ -575,6 +591,7 @@ python tests/test_oi_levels.py   NIFTY OI reversal: levels, zone OI, NIFTY-price
 python tests/test_pivot_continuation.py  NIFTY pivot continuation: break, OI, EMA pullback, trail, caps
 python tests/test_cash.py         A/B/C-EQ: stock sizing on margin, 0.3% floor, mirrored shorts, equity charges
 python tests/test_orb30.py        ORB15-40/ORB30/ORB45-40: range, lines +-40%, close beyond, stop other side
+python tests/test_bollinger.py    A/B/C-BB5/-BB15: middle band check, 60-min wait, 1-min cross
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

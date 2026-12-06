@@ -1479,6 +1479,106 @@ const BACKTEST_ONLY: SetupOption[] = [
     tag: "30-min · shorts · cost at +1R · trail 1R",
     instrument: "NIFTY",
   },
+
+  /*
+   * ATR600 + a Bollinger middle-band check (2026-12-06): -ATR600's legs exactly, and a long only
+   * above the middle band, a short only below it. On the wrong side the signal waits up to 60 min
+   * (never past 13:00) for a 1-minute bar to trade through the band, and is taken then. Middle band =
+   * 21 EMA on 5-min (-BB5) or 15-min (-BB15) bars.
+   *
+   * Python: `BREAKOUT_RETRACE_21EMA_BB5` / `_BB15` and the BREAKDOWN pair in backtest/strategies.py;
+   * tests/test_bollinger.py checks these six entries match.
+   */
+  {
+    setup: "A-BB5",
+    strategy: "breakout-retrace-21ema-atr600-bb5",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600 + Bollinger middle (21 EMA, 5-min), wait 60 min]",
+    version: 1,
+    label: "Break & retrace",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup A-ATR600, entered only while the stock is above its Bollinger middle band (21 EMA, 5-min). " +
+      "On the wrong side it waits up to 60 min for a 1-min bar to trade through the band, then enters.",
+    backtestOnly: true,
+    book: "atr600-bb5",
+    tag: "ATR600 · BB middle 5-min · wait 60",
+  },
+  {
+    setup: "B-BB5",
+    strategy: "breakout-retrace-21ema-atr600-bb5",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600 + Bollinger middle (21 EMA, 5-min), wait 60 min]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B-ATR600, entered only while the stock is above its Bollinger middle band (21 EMA, 5-min). " +
+      "On the wrong side it waits up to 60 min for a 1-min bar to trade through the band, then enters.",
+    backtestOnly: true,
+    book: "atr600-bb5",
+    tag: "ATR600 · BB middle 5-min · wait 60",
+  },
+  {
+    setup: "C-BB5",
+    strategy: "breakdown-retrace-21ema-atr600-bb5",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [ATR600 + Bollinger middle (21 EMA, 5-min), wait 60 min]",
+    version: 1,
+    label: "Breakdown & retrace",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "Setup C-ATR600, entered only while the stock is below its Bollinger middle band (21 EMA, 5-min). " +
+      "On the wrong side it waits up to 60 min for a 1-min bar to trade through the band, then enters.",
+    backtestOnly: true,
+    book: "atr600-bb5",
+    tag: "ATR600 · BB middle 5-min · wait 60",
+  },
+  {
+    setup: "A-BB15",
+    strategy: "breakout-retrace-21ema-atr600-bb15",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600 + Bollinger middle (21 EMA, 15-min), wait 60 min]",
+    version: 1,
+    label: "Break & retrace",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup A-ATR600, entered only while the stock is above its Bollinger middle band (21 EMA, 15-min). " +
+      "On the wrong side it waits up to 60 min for a 1-min bar to trade through the band, then enters.",
+    backtestOnly: true,
+    book: "atr600-bb15",
+    tag: "ATR600 · BB middle 15-min · wait 60",
+  },
+  {
+    setup: "B-BB15",
+    strategy: "breakout-retrace-21ema-atr600-bb15",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600 + Bollinger middle (21 EMA, 15-min), wait 60 min]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B-ATR600, entered only while the stock is above its Bollinger middle band (21 EMA, 15-min). " +
+      "On the wrong side it waits up to 60 min for a 1-min bar to trade through the band, then enters.",
+    backtestOnly: true,
+    book: "atr600-bb15",
+    tag: "ATR600 · BB middle 15-min · wait 60",
+  },
+  {
+    setup: "C-BB15",
+    strategy: "breakdown-retrace-21ema-atr600-bb15",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [ATR600 + Bollinger middle (21 EMA, 15-min), wait 60 min]",
+    version: 1,
+    label: "Breakdown & retrace",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "Setup C-ATR600, entered only while the stock is below its Bollinger middle band (21 EMA, 15-min). " +
+      "On the wrong side it waits up to 60 min for a 1-min bar to trade through the band, then enters.",
+    backtestOnly: true,
+    book: "atr600-bb15",
+    tag: "ATR600 · BB middle 15-min · wait 60",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -1513,7 +1613,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }

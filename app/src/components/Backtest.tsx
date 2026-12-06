@@ -222,6 +222,8 @@ const PINNED_BOOKS = [
   "nifty-pivot-continuation",
   "atr600-cash",
   "nifty-orb-40pct",
+  "atr600-bb5",
+  "atr600-bb15",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
