@@ -15,7 +15,15 @@ PROFILES = {
     "year": {"trading_days": 250, "stocks": "NIFTY200"},
 }
 
-END_DATE = None             # None = yesterday (IST); or "YYYY-MM-DD"
+END_DATE = None             # None = the latest finished trading day: today from TODAY_AFTER on, else
+                            # yesterday; or a fixed "YYYY-MM-DD"
+TODAY_AFTER = "15:45"       # IST: from this time today's market is closed and today joins the range,
+                            # so the 16:00 run downloads today's minutes the same evening
+TODAY_WAIT_UNTIL = "23:00"  # IST: if NSE's F&O bhavcopy for today (it decides the trading days and the
+                            # option expiries) is not out when the run reaches the end, it checks every
+                            # TODAY_POLL_MINUTES until this time, then goes round again to add today.
+                            # Not out by then: today is downloaded the next evening as yesterday
+TODAY_POLL_MINUTES = 15
 
 # ---------------- when it may run ----------------
 # The download only runs between these IST times (after market hours, overnight). A systemd timer

@@ -21,6 +21,19 @@ Downloads NIFTY 200 market data into PostgreSQL (TimescaleDB) on the VPS, every 
 
 Run by hand (any hour): `MARKETDATA_DATA_DIR=/opt/marketdata MARKETDATA_IGNORE_WINDOW=1 /opt/marketdata/venv/bin/python -m marketdata.backfill`
 
+## Today's data the same evening (2026-12-06)
+
+The 16:00 run now includes **today** (before, it ended at yesterday, so a day arrived one evening late):
+
+- the run's last day is today from `TODAY_AFTER` (15:45 IST), else yesterday (`config.end_date`)
+- NSE's F&O bhavcopy decides the trading days and the option expiries, and NSE often publishes it
+  after 16:00. When everything else is done and today is still missing, the run checks for it every
+  `TODAY_POLL_MINUTES` (15) until `TODAY_WAIT_UNTIL` (23:00), then goes round again: today's stock
+  options, NIFTY options, spot and VIX. Not out by 23:00: today comes the next evening, as before
+- an empty Dhan answer for today is a **gap** ("Dhan had no bars for today yet"), never "done with
+  0 bars", so it is fetched again in the retry pass and the next evening
+- tests: `py -3.12 tests/test_today.py`
+
 ## NIFTY options with open interest, weekly + monthly, 5 years (2026-11-30)
 
 `index_options_1min` now keeps Dhan's **open interest** on every minute (`option_1min.oi`, shares;

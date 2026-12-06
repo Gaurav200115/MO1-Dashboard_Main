@@ -5,7 +5,7 @@ from collections import Counter
 from functools import partial
 
 from .. import db, pool
-from ..config import S
+from ..config import S, today_ist
 from ..context import say
 from ..nse import paise
 
@@ -14,6 +14,7 @@ ROLLING = "/charts/rollingoption"
 SPOT_WINDOW = 85           # Dhan allows 90 days per intraday call
 OPTION_FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]   # iv not stored
 SIDE = {"CALL": ("ce", "CE"), "PUT": ("pe", "PE")}
+NOT_YET = "Dhan had no bars for today yet - fetched again later"
 SPOT_COLUMNS = ["ts", "symbol", "open_paise", "high_paise", "low_paise", "close_paise", "volume"]
 
 
@@ -33,6 +34,9 @@ def _handle(ctx, dataset, symbol, series, job_days, results, rows_for_day, table
                 rows = rows_for_day(body, d)
                 if rows is None:                      # cannot be stored (e.g. no expiry) - a gap
                     db.add_gap(conn, dataset, symbol, series, d, "no expiry for this day in the F&O bhavcopy")
+                    continue
+                if not rows and d == today_ist():     # today's minutes may not be on Dhan yet: never
+                    db.add_gap(conn, dataset, symbol, series, d, NOT_YET)   # mark today done empty
                     continue
                 if fill:
                     db.insert_rows(conn, table, columns, rows, fill=fill, key=OPTION_KEY)
