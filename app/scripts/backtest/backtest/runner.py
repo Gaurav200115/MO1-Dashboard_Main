@@ -21,6 +21,8 @@ Two deliberate departures from DATA/BACKTEST-PLAN.md, both to avoid look-ahead:
     reports a rule that had more room than it really had. Running both together
     is what the desk did.
 """
+import copy
+import datetime as dt
 import hashlib
 import json
 import math
@@ -314,6 +316,17 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # ATR-stop variant only: each stock's 5-minute ATR, read at the entry minute.
     atr_spec = atr_stop.in_run(strategies)
     atrs = _seed_atr(conn, day, prev, symbols, *atr_spec) if atr_spec else {}
+    # -BB5 / -BB15: the Bollinger middle band (a 21 EMA here, as Gaurav set it) on its own
+    # timeframe, one clock per stock, seeded like the EMA. {interval: {symbol: SymbolClock}}.
+    bands = {}
+    for st in strategies:
+        bb = st["params"].get("bollinger")
+        if bb and bb["intervalMinutes"] not in bands:
+            band_seeds = _seed_closes(conn, day, prev, symbols, bb["period"], bb["intervalMinutes"])
+            bands[bb["intervalMinutes"]] = {s: SymbolClock(bb["period"], bb["intervalMinutes"],
+                                                           band_seeds.get(s, [])) for s in symbols}
+    # Signals waiting for the middle band to be crossed: [(strategy, symbol, state, signal, expires)].
+    pending = []
     states = {(st["id"], s): initial_state(plans[st["id"]][s])
               for st in strategies for s in symbols if s in plans[st["id"]]}
 
@@ -422,6 +435,98 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 clocks[symbol].push_minute(bar)
                 if symbol in atrs:
                     atrs[symbol].push_minute(bar)
+                for band_clocks in bands.values():
+                    band_clocks[symbol].push_minute(bar)
+
+        def take(strategy, symbol, state, signal):
+            """The checks every signal meets before it becomes a trade, and the trade itself."""
+            sid = strategy["id"]
+            # Checked first, so a signal turned away by it is counted against
+            # the limit rather than against whatever else was also true.
+            if loss_limit is not None and day_net(closed) <= -loss_limit:
+                notes["rejected"][f"daily loss limit Rs {loss_limit:g}"] += 1
+                return None
+            if len(open_positions) >= max_open:
+                notes["rejected"]["book full"] += 1
+                return None
+            day_cap = strategy["params"]["maxTradesPerDay"]
+            if day_cap is not None and taken[sid] >= day_cap:
+                notes["rejected"]["daily cap"] += 1
+                return None
+            if book_cap is not None and sum(taken.values()) >= book_cap:
+                notes["rejected"][f"{book_cap} a day reached (all setups)"] += 1
+                return None
+
+            # The ledger's growing lots: read now, off the balance of closed trades.
+            lots = ledger.lots_now() if ledger is not None else 1
+            if cash.applies(strategy):
+                # A/B/C-EQ: the stock itself, sized on the margin still free.
+                capital = ledger.balance if ledger is not None else strategy["risk"]["cashCapitalRupees"]
+                position = cash.open_cash(
+                    strategy, risk_of(strategy, signal.setup), signal,
+                    strategy["sides"][signal.setup], bar_at[symbol][minute]["close"],
+                    atrs[symbol].value if symbol in atrs else None,
+                    cash.free_margin(capital, open_positions), notes, day.isoformat())
+                if position is not None:
+                    cash_series[id(position)] = cash.series(position, bar_at[symbol])
+            else:
+                position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
+                                     minute, floors, option_data, gate_cache, notes,
+                                     bar_at[symbol],
+                                     atrs[symbol].value if symbol in atrs else None, lots)
+            if position is None:
+                return None
+            # Over budget: skipped, never made room for by closing an open trade.
+            # Not counted as taken, so it does not use up one of the day's 3.
+            if budget is not None and over_budget(open_positions, position, budget):
+                notes["rejected"][f"over the Rs {budget:g} budget"] += 1
+                return None
+            # The run's capital ledger: skipped when its premium does not fit in
+            # the balance left after the premium already in open trades.
+            if ledger is not None and not ledger.fits(open_positions, position):
+                notes["rejected"]["not enough capital (ledger)"] += 1
+                ledger.skip()
+                return None
+
+            state.trades_today += 1
+            if leg_of(strategy, signal.setup) == "A":
+                state.a_trades += 1
+            taken[sid] += 1
+            open_positions.append(position)
+            # The what-if exits replay option premiums; a cash trade has none to replay.
+            if not cash.applies(strategy):
+                shadows.extend(what_if.open_shadows(position))
+            return position
+
+        # -BB5 / -BB15: a signal waiting for the middle band. The first minute the stock trades
+        # through it (above for a long, below for a short) within the wait, the signal is taken at
+        # that minute; past the wait or the entry cutoff it is dropped.
+        still_pending = []
+        for strategy, symbol, state, signal, expires in pending:
+            bb = strategy["params"]["bollinger"]
+            if minute > expires or not entries_open:
+                notes["rejected"][f"no middle-band cross within {bb['waitMinutes']} min"] += 1
+                continue
+            bar = bar_at[symbol].get(minute)
+            band = bands[bb["intervalMinutes"]][symbol].value
+            long = strategy["sides"][signal.setup] == "LONG"
+            if bar is None or band is None or not (bar["high"] > band if long else bar["low"] < band):
+                still_pending.append((strategy, symbol, state, signal, expires))
+                continue
+            limit = strategy["params"].get("maxTradesPerSymbolPerDay")
+            if limit is not None and state.trades_today >= limit:
+                notes["rejected"]["stock already traded today (while waiting for the band)"] += 1
+                continue
+            waited = copy.copy(signal)
+            first_at = signal.at
+            waited.at, waited.spot = minute, bar["close"]
+            position = take(strategy, symbol, state, waited)
+            if position is not None:
+                position.context["bollinger"] = {
+                    "intervalMinutes": bb["intervalMinutes"], "period": bb["period"], "basis": bb["basis"],
+                    "band": round(band, 4), "signalAtMs": int(first_at.timestamp() * 1000),
+                    "waitedMinutes": int((minute - first_at).total_seconds() // 60), "entered": "on the cross"}
+        pending = still_pending
 
         for strategy in strategies:
             sid = strategy["id"]
@@ -459,61 +564,27 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                     notes["rejected"][f"level {signal.level.pivot} not in {'/'.join(pivots)}"] += 1
                     continue
 
-                # Checked first, so a signal turned away by it is counted against
-                # the limit rather than against whatever else was also true.
-                if loss_limit is not None and day_net(closed) <= -loss_limit:
-                    notes["rejected"][f"daily loss limit Rs {loss_limit:g}"] += 1
-                    continue
-                if len(open_positions) >= max_open:
-                    notes["rejected"]["book full"] += 1
-                    continue
-                day_cap = strategy["params"]["maxTradesPerDay"]
-                if day_cap is not None and taken[sid] >= day_cap:
-                    notes["rejected"]["daily cap"] += 1
-                    continue
-                if book_cap is not None and sum(taken.values()) >= book_cap:
-                    notes["rejected"][f"{book_cap} a day reached (all setups)"] += 1
-                    continue
-
-                # The ledger's growing lots: read now, off the balance of closed trades.
-                lots = ledger.lots_now() if ledger is not None else 1
-                if cash.applies(strategy):
-                    # A/B/C-EQ: the stock itself, sized on the margin still free.
-                    capital = ledger.balance if ledger is not None else strategy["risk"]["cashCapitalRupees"]
-                    position = cash.open_cash(
-                        strategy, risk_of(strategy, signal.setup), signal,
-                        strategy["sides"][signal.setup], bar_at[symbol][minute]["close"],
-                        atrs[symbol].value if symbol in atrs else None,
-                        cash.free_margin(capital, open_positions), notes, day.isoformat())
-                    if position is not None:
-                        cash_series[id(position)] = cash.series(position, bar_at[symbol])
-                else:
-                    position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
-                                         minute, floors, option_data, gate_cache, notes,
-                                         bar_at[symbol],
-                                         atrs[symbol].value if symbol in atrs else None, lots)
-                if position is None:
-                    continue
-                # Over budget: skipped, never made room for by closing an open trade.
-                # Not counted as taken, so it does not use up one of the day's 3.
-                if budget is not None and over_budget(open_positions, position, budget):
-                    notes["rejected"][f"over the Rs {budget:g} budget"] += 1
-                    continue
-                # The run's capital ledger: skipped when its premium does not fit in
-                # the balance left after the premium already in open trades.
-                if ledger is not None and not ledger.fits(open_positions, position):
-                    notes["rejected"]["not enough capital (ledger)"] += 1
-                    ledger.skip()
-                    continue
-
-                state.trades_today += 1
-                if leg_of(strategy, signal.setup) == "A":
-                    state.a_trades += 1
-                taken[sid] += 1
-                open_positions.append(position)
-                # The what-if exits replay option premiums; a cash trade has none to replay.
-                if not cash.applies(strategy):
-                    shadows.extend(what_if.open_shadows(position))
+                # -BB5 / -BB15: the third check. On the right side of the Bollinger middle band
+                # (a long above it, a short below it) the signal goes on as usual; on the wrong
+                # side it waits up to waitMinutes for the stock to trade through the band.
+                bb = strategy["params"].get("bollinger")
+                if bb:
+                    band = bands[bb["intervalMinutes"]][symbol].value
+                    if band is None:
+                        notes["rejected"]["no Bollinger middle band yet"] += 1
+                        continue
+                    long = strategy["sides"][signal.setup] == "LONG"
+                    if not (bar["close"] > band if long else bar["close"] < band):
+                        notes["skipped"]["signals that waited for the middle band (not a skip)"] += 1
+                        pending.append((strategy, symbol, state, signal,
+                                        minute + dt.timedelta(minutes=bb["waitMinutes"])))
+                        continue
+                position = take(strategy, symbol, state, signal)
+                if position is not None and bb:
+                    position.context["bollinger"] = {
+                        "intervalMinutes": bb["intervalMinutes"], "period": bb["period"], "basis": bb["basis"],
+                        "band": round(band, 4), "signalAtMs": int(signal.at.timestamp() * 1000),
+                        "waitedMinutes": 0, "entered": "at the signal"}
 
     # Anything still open at the end of the data is flattened on its last price.
     for position in open_positions:

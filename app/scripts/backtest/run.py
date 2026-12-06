@@ -71,6 +71,10 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups ORB15-40S / -40BE / -40TR, ORB30S / ORB30BE / ORB30TR (each alone)
                       the same, shorts only (the first break decides); BE = stop
                       to the entry at +1R; TR = then 1R behind NIFTY's best
+    --setups A-BB5 B-BB5 C-BB5  /  A-BB15 B-BB15 C-BB15
+                      -ATR600 + Bollinger middle band (21 EMA on 5 / 15-min):
+                      long above it, short below it; on the wrong side wait up to
+                      60 min for a 1-min cross - backtest only
     --setups A-EQ B-EQ C-EQ
                       ATR600 on the stock itself, intraday 5x: risk Rs 650, SL
                       5-min ATR (>= 0.3%), sized within free margin (use

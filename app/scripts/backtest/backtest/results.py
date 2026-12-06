@@ -123,6 +123,9 @@ def trade_document(position, run_id):
     # The opening-range rules: the range, its lines and the NIFTY stop.
     if context.get("openingRange"):
         trigger["openingRange"] = dict(context["openingRange"])
+    # -BB5 / -BB15: the middle band at entry, when the signal came, and how long it waited for the cross.
+    if context.get("bollinger"):
+        trigger["bollinger"] = dict(context["bollinger"])
     # Cash trades only (A/B/C-EQ): the side, the stop per share and what set it, the limit that
     # bound the size, the margin, and the rupees a full stop costs.
     if cash:
