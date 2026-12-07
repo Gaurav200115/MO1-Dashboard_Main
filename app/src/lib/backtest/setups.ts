@@ -1584,7 +1584,8 @@ const BACKTEST_ONLY: SetupOption[] = [
    * Setup A, the re-break version (2026-12-07), on the ATR600 exit. After the break of the major
    * resistance (P / R1 / R2 / R3): a pullback back under the level needs the retrace to the EMA zone,
    * then a 1-minute close above the level; a pullback that stayed above it needs price to touch the
-   * 21 EMA (no buffer), then a 5-minute close above the EMA. No kill; till 13:00. A only for now.
+   * 21 EMA (no buffer), then a 5-minute close above the EMA. No kill; till 13:00. C-RB (below) is its
+   * mirror, in the same book, so the two run together or either alone.
    *
    * Python: `BREAKOUT_RETRACE_21EMA_RB` in backtest/strategies.py, the entry in
    * backtest/signals.py `_a_rebreak`; tests/test_a_rebreak.py checks this entry matches.
@@ -1607,9 +1608,36 @@ const BACKTEST_ONLY: SetupOption[] = [
   },
 
   /*
+   * Setup C, the re-break version (2026-12-07): A-RB's mirror, same book. After the break of the major
+   * support (P / S1 / S2 / S3): a rally back above the level needs the rally to the EMA zone, then a
+   * 1-minute close below the level; a rally that stayed below needs price to touch the 21 EMA (no
+   * buffer), then a 5-minute close below the EMA. No kill; till 13:00. ATR600 exit.
+   *
+   * Python: `BREAKDOWN_RETRACE_21EMA_RB` in backtest/strategies.py, the entry in
+   * backtest/signals.py `_c_rebreak`; tests/test_c_rebreak.py checks this entry matches.
+   */
+  {
+    setup: "C-RB",
+    strategy: "breakdown-retrace-21ema-atr600-rb",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [ATR600, C re-break: 1-min close back under the level / 5-min close under the EMA]",
+    version: 1,
+    label: "Breakdown & retrace (re-break)",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "After the break of the major support: if the rally went back above the level, rally to the EMA zone " +
+      "and enter on a 1-min close back below the level; if it stayed below, touch the 21 EMA and enter on a " +
+      "5-min close below it. No kill, till 13:00. ATR600 exit.",
+    backtestOnly: true,
+    book: "atr600-a-rebreak",
+    tag: "ATR600 · C re-break",
+  },
+
+  /*
    * ATR600 with the full ATR as the stop (2026-12-07): -ATR600 exactly - entries, cost at +₹900, the
    * ₹600 ladder, 13:00, 3 open - but the SL is the stock's whole 5-min ATR(14), straight off the
-   * premium, for A, B and C (not ATR/3).
+   * premium, for A, B and C (not ATR/3). On a run with a capital ledger, ₹35,000 more is paid in on the
+   * first trading day of each later month (ledger.py, ATRF only).
    *
    * Python: `BREAKOUT_RETRACE_21EMA_ATRF` / `BREAKDOWN_RETRACE_21EMA_ATRF` in backtest/strategies.py;
    * tests/test_atr_full.py checks these three entries match.
@@ -1624,7 +1652,7 @@ const BACKTEST_ONLY: SetupOption[] = [
     option: "CE",
     description:
       "Setup A-ATR600 exactly, but the SL is the stock's full 5-min ATR(14) in premium points (not ATR/3). " +
-      "Cost at +₹900, ₹600 ladder, entries till 13:00.",
+      "Cost at +₹900, ₹600 ladder, entries till 13:00. With a capital: starts ₹35,000, +₹35,000 every month.",
     backtestOnly: true,
     book: "atr600-full",
     tag: "ATR600 · SL full ATR",
@@ -1639,7 +1667,7 @@ const BACKTEST_ONLY: SetupOption[] = [
     option: "CE",
     description:
       "Setup B-ATR600 exactly, but the SL is the stock's full 5-min ATR(14) in premium points (not ATR/3). " +
-      "Cost at +₹900, ₹600 ladder, entries till 13:00.",
+      "Cost at +₹900, ₹600 ladder, entries till 13:00. With a capital: starts ₹35,000, +₹35,000 every month.",
     backtestOnly: true,
     book: "atr600-full",
     tag: "ATR600 · SL full ATR",
@@ -1654,10 +1682,49 @@ const BACKTEST_ONLY: SetupOption[] = [
     option: "PE",
     description:
       "Setup C-ATR600 exactly, but the SL is the stock's full 5-min ATR(14) in premium points (not ATR/3). " +
-      "Cost at +₹900, ₹600 ladder, entries till 13:00.",
+      "Cost at +₹900, ₹600 ladder, entries till 13:00. With a capital: starts ₹35,000, +₹35,000 every month.",
     backtestOnly: true,
     book: "atr600-full",
     tag: "ATR600 · SL full ATR",
+  },
+
+  /*
+   * The re-break pair on the full-ATR stop (2026-12-07): A-RB / C-RB entries exactly, with ATRF's risk
+   * (SL = the whole 5-min ATR(14) off the premium, cost at +₹900, ₹600 ladder) and its monthly top-up
+   * (₹35,000 more each month on a run with a capital). A book of its own.
+   *
+   * Python: `BREAKOUT_RETRACE_21EMA_RBF` / `BREAKDOWN_RETRACE_21EMA_RBF` in backtest/strategies.py;
+   * tests/test_c_rebreak.py checks these entries match.
+   */
+  {
+    setup: "A-RBF",
+    strategy: "breakout-retrace-21ema-atr600-rb-full",
+    strategyName: "Level Break → 21 EMA Retrace [re-break (A / C) with SL = full 5-min ATR, +Rs 35k a month]",
+    version: 1,
+    label: "Break & retrace (re-break)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "A-RB's entry (1-min close back over the level / 5-min close over the EMA), SL = the full 5-min ATR. " +
+      "Cost at +₹900, ₹600 ladder, till 13:00. With a capital: starts ₹35,000, +₹35,000 every month.",
+    backtestOnly: true,
+    book: "atr600-rebreak-full",
+    tag: "Re-break · SL full ATR",
+  },
+  {
+    setup: "C-RBF",
+    strategy: "breakdown-retrace-21ema-atr600-rb-full",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [re-break (A / C) with SL = full 5-min ATR, +Rs 35k a month]",
+    version: 1,
+    label: "Breakdown & retrace (re-break)",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "C-RB's entry (1-min close back under the level / 5-min close under the EMA), SL = the full 5-min ATR. " +
+      "Cost at +₹900, ₹600 ladder, till 13:00. With a capital: starts ₹35,000, +₹35,000 every month.",
+    backtestOnly: true,
+    book: "atr600-rebreak-full",
+    tag: "Re-break · SL full ATR",
   },
 ];
 
@@ -1693,7 +1760,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }

@@ -920,7 +920,10 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     by_setup = defaultdict(int)
 
     # The capital ledger, when the run has a capital: carried across every day.
-    ledger = Ledger(capital, lot_step, fixed_capital) if capital else None
+    # A/B/C-ATRF add Rs 35,000 to it every month (ledger.py); no other rule does.
+    top_up = next((st["risk"]["monthlyTopUpRupees"] for st in strategies
+                   if st["risk"].get("monthlyTopUpRupees")), None)
+    ledger = Ledger(capital, lot_step, fixed_capital, top_up) if capital else None
     # Realistic costs for this run (costs.py); always reset, so one run never leaks into the next.
     costs.configure(spread_ticks)
 

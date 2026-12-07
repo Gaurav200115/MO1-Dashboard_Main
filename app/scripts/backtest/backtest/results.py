@@ -95,8 +95,8 @@ def trade_document(position, run_id):
             "emaGapPct": context["retracement"]["emaGapPct"],
             "at": _ms(context["retracement"]["at"]),
             "turnPct": context["retracement"]["turnPct"],
-            # A-RB only: which entry it took - "re-break" (1-min close back above the level) or
-            # "ema-close" (stayed above the level; 5-min close above the EMA).
+            # A-RB / C-RB (and -RBF) only: which entry it took - "re-break" (1-min close back over /
+            # under the level) or "ema-close" (stayed past the level; 5-min close past the EMA).
             **({"path": context["retracement"]["path"]} if context["retracement"].get("path") else {})}),
         "spot": context["spotAtEntry"],
     }

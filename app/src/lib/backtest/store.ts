@@ -103,6 +103,8 @@ export interface LedgerDay {
   skipped: number;
   /** Lots the next trade would be sized at, at the day's close (growing-lots runs). */
   lots?: number;
+  /** Money paid in at the day's open (monthly top-up runs, A/B/C-ATRF); 0 on other days. */
+  deposit?: number;
 }
 
 export interface LedgerReport {
@@ -119,6 +121,12 @@ export interface LedgerReport {
   lotStepRupees?: number | null;
   /** Lots reached by the end of the run (never comes down). */
   lots?: number;
+  /** Monthly top-up runs (A/B/C-ATRF): rupees paid in each month after the first, total paid
+   *  in after the start, everything paid in, and the profit on it (final - paid in). */
+  monthlyTopUpRupees?: number | null;
+  deposited?: number;
+  paidIn?: number;
+  profit?: number;
   days: LedgerDay[];
 }
 

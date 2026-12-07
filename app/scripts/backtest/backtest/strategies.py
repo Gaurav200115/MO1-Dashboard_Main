@@ -939,7 +939,9 @@ BREAKDOWN_RETRACE_21EMA_BB15 = _atr600_variant(
 # the stock's whole 5-minute ATR(14), straight off the premium, instead of ATR / 3. (-ATR1 changed
 # only A, and A's cost move and cutoff with it.)
 ATRF_TAG = "ATR600 with SL = full 5-min ATR (A, B, C)"
-ATRF_RISK = dict(ATR600_RISK, atrStopDivisor=1)
+# Monthly top-up (2026-12-07): on a run with a capital ledger, Rs 35,000 more is paid in on the
+# first trading day of each later month (ledger.py). ATRF only.
+ATRF_RISK = dict(ATR600_RISK, atrStopDivisor=1, monthlyTopUpRupees=35000)
 BREAKOUT_RETRACE_21EMA_ATRF = dict(
     _atr600_variant("breakout-retrace-21ema-atr600-full", "Level Break -> 21 EMA Retrace", ATRF_TAG, "atr600-full",
                     "ATRF", PIVOT_SKEW_PARAMS, "LONG"), risk=dict(ATRF_RISK))
@@ -968,6 +970,57 @@ BREAKOUT_RETRACE_21EMA_RB = {
     "legs": {"A-RB": "A"},
     "params": dict(PIVOT_SKEW_PARAMS, aRebreak=True),
     "risk": dict(ATR600_RISK),
+}
+
+# Setup C, the re-break version (2026-12-07, as Gaurav asked: A-RB's rule for C). The mirror, on the
+# -ATR600 exit, in A-RB's book so the two run together (or either alone). After the break of the
+# major support (P, S1, S2 or S3): a rally back above it needs the rally to reach the EMA zone, then
+# the first 1-minute close below the level; a rally that stayed below needs price to touch the
+# 21 EMA (no buffer), then the first 5-minute close below the EMA. No kill; till 13:00.
+C_RB_TAG = "ATR600, C re-break: 1-min close back under the level / 5-min close under the EMA"
+BREAKDOWN_RETRACE_21EMA_RB = {
+    "id": "breakdown-retrace-21ema-atr600-rb",
+    "version": 1,
+    "name": f"Support Break -> 21 EMA Retrace (Short) [{C_RB_TAG}]",
+    "backtestOnly": True,
+    "book": "atr600-a-rebreak",
+    "setups": ["C-RB"],
+    "setupLabels": {"C-RB": f"Breakdown & retrace [{C_RB_TAG}]"},
+    "sides": {"C-RB": "SHORT"},
+    "legs": {"C-RB": "C"},
+    "params": dict(PIVOT_SKEW_PARAMS, cRebreak=True),
+    "risk": dict(ATR600_RISK),
+}
+
+# The re-break pair on the full-ATR stop (2026-12-07): A-RB and C-RB's entries exactly, with
+# A/B/C-ATRF's risk - SL = the whole 5-min ATR off the premium, cost at +900, Rs 600 ladder - and its
+# monthly top-up (Rs 35,000 more each month on a run with a capital). A book of its own.
+RBF_TAG = "re-break (A / C) with SL = full 5-min ATR, +Rs 35k a month"
+BREAKOUT_RETRACE_21EMA_RBF = {
+    "id": "breakout-retrace-21ema-atr600-rb-full",
+    "version": 1,
+    "name": f"Level Break -> 21 EMA Retrace [{RBF_TAG}]",
+    "backtestOnly": True,
+    "book": "atr600-rebreak-full",
+    "setups": ["A-RBF"],
+    "setupLabels": {"A-RBF": f"Break & retrace [{RBF_TAG}]"},
+    "sides": {"A-RBF": "LONG"},
+    "legs": {"A-RBF": "A"},
+    "params": dict(PIVOT_SKEW_PARAMS, aRebreak=True),
+    "risk": dict(ATRF_RISK),
+}
+BREAKDOWN_RETRACE_21EMA_RBF = {
+    "id": "breakdown-retrace-21ema-atr600-rb-full",
+    "version": 1,
+    "name": f"Support Break -> 21 EMA Retrace (Short) [{RBF_TAG}]",
+    "backtestOnly": True,
+    "book": "atr600-rebreak-full",
+    "setups": ["C-RBF"],
+    "setupLabels": {"C-RBF": f"Breakdown & retrace [{RBF_TAG}]"},
+    "sides": {"C-RBF": "SHORT"},
+    "legs": {"C-RBF": "C"},
+    "params": dict(PIVOT_SKEW_PARAMS, cRebreak=True),
+    "risk": dict(ATRF_RISK),
 }
 
 # The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
@@ -1135,7 +1188,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40) + ORB_40PCT_VARIANTS + (
                       BREAKOUT_RETRACE_21EMA_BB5, BREAKDOWN_RETRACE_21EMA_BB5,
                       BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15,
-                      BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF)
+                      BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF,
+                      BREAKDOWN_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_RBF, BREAKDOWN_RETRACE_21EMA_RBF)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1238,7 +1292,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

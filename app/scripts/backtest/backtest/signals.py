@@ -106,6 +106,12 @@ class SymbolState:
     rb_touch_at: object = None
     rb_bucket: object = None
     rb_low: float | None = None
+    # C-RB (cRebreak, 2026-12-07): the mirror for the short - back above the support since the
+    # break; first touch of the 21 EMA; the 5-minute bucket last seen; the highest price since.
+    rc_went_above: bool = False
+    rc_touch_at: object = None
+    rc_bucket: object = None
+    rc_high: float | None = None
     trades_today: int = 0
     # Setup A's own trades on this stock today - only read by -2X, where A may
     # trade a stock twice (maxATradesPerSymbolPerDay).
@@ -209,6 +215,79 @@ def _a_rebreak(plan, state, params, ltp, ema, last_bar_close, at, entries_open, 
                      "at": state.zone_at or state.rb_touch_at or at,
                      "turnPct": (ltp - low) / low * 100, "path": path},
         crossed_at=state.crossed_at, at=at, adr=rule.record())
+
+
+def _rc_reset(state, at, params):
+    state.rc_went_above = False
+    state.rc_touch_at = None
+    state.rc_bucket = _bucket(at, params["emaIntervalMinutes"])
+    state.rc_high = None
+    state.zone_high = None
+    state.zone_high_at = None
+
+
+def _c_rebreak(plan, state, params, ltp, ema, last_bar_close, at, entries_open, rule, support):
+    """Setup C, the re-break version (C-RB, cRebreak - Gaurav, 2026-12-07): A-RB's mirror. After the
+    break of the major support L:
+
+      - the rally has been back above L: the rally must reach the EMA zone (the usual 0.15 ADR
+        buffer), then the first 1-minute close below L is the entry;
+      - the rally has stayed below L: no buffer - price must touch the 21 EMA itself - then the
+        first 5-minute candle to close below the 21 EMA is the entry (taken at the next minute).
+
+    Touching the EMA below L and later going above L switches to the first path. No kill: a close
+    back above the EMA does not end the setup; only an entry or the entry cutoff does.
+    """
+    level = support.pivot_value
+    interval = params["emaIntervalMinutes"]
+    bucket = _bucket(at, interval)
+    new_bar = state.rc_bucket is not None and bucket != state.rc_bucket
+    state.rc_bucket = bucket
+    if ltp > level:
+        state.rc_went_above = True
+    state.rc_high = ltp if state.rc_high is None else max(state.rc_high, ltp)
+    if ema is None:
+        state.note = "EMA warming"
+        return None
+    if not rule.ready:
+        state.note = "no ADR history"
+        return None
+
+    rallied = _rallied(state, ltp, rule)
+    if state.phase_c == "broken" and rule.near(ltp, ema) and rallied:
+        state.phase_c = "retraced"
+        state.zone_high_at = at
+    if state.rc_touch_at is None and ltp >= ema and rallied:
+        state.rc_touch_at = at
+
+    if state.rc_went_above:
+        if state.phase_c != "retraced":
+            state.note = "back above the level, waiting for the rally to the EMA"
+            return None
+        if ltp >= level:
+            state.note = f"rallied, waiting for a 1-min close below {level:.2f}"
+            return None
+        path = "re-break"
+    else:
+        if state.rc_touch_at is None:
+            state.note = "below the level, waiting for a touch of the 21 EMA"
+            return None
+        closed_after_touch = _bucket(state.rc_touch_at, interval) < bucket
+        if not (new_bar and closed_after_touch and last_bar_close is not None and last_bar_close < ema):
+            state.note = "touched the 21 EMA, waiting for a 5-min close below it"
+            return None
+        path = "ema-close"
+
+    if not (entries_open and _can_trade(state, params)):
+        return None
+    state.phase_c = "spent"
+    high = state.rc_high
+    return Signal(
+        setup="C", symbol=plan.symbol, spot=ltp, ema=ema, level=support, basis=None,
+        retracement={"extreme": high, "emaGapPct": abs(high - ema) / ema * 100,
+                     "at": state.zone_high_at or state.rc_touch_at or at,
+                     "turnPct": (high - ltp) / high * 100, "path": path},
+        crossed_at=state.broke_at, at=at, adr=rule.record())
 
 
 def _retraced(state, ltp, rule):
@@ -430,6 +509,15 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
             state.phase_c = "broken"
             state.broke_at = at
             state.low_since_break = ltp
+            if params.get("cRebreak"):
+                _rc_reset(state, at, params)
+        elif state.phase_c in ("broken", "retraced") and params.get("cRebreak"):
+            # C-RB: the re-break version - no kill, its own entry (_c_rebreak).
+            state.low_since_break = min(state.low_since_break, ltp)
+            signal = _c_rebreak(plan, state, params, ltp, ema, last_bar_close, at, entries_open, rule,
+                                short_basis)
+            if signal is not None:
+                return signal
         elif state.phase_c in ("broken", "retraced"):
             state.low_since_break = min(state.low_since_break, ltp)
 
