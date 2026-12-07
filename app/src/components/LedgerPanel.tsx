@@ -36,10 +36,14 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
       skipped: days.reduce((s, d) => s + d.skipped, 0),
       charges: days.reduce((s, d) => s + d.charges, 0),
       lots: days[days.length - 1].lots ?? 1,
+      deposit: days.reduce((s, d) => s + (d.deposit ?? 0), 0),
     }));
   }, [ledger.days]);
 
-  const change = ledger.final - ledger.capital;
+  // Monthly top-up runs: money paid in is not profit, so every change is read net of it.
+  const topUp = ledger.monthlyTopUpRupees ?? 0;
+  const paidIn = ledger.paidIn ?? ledger.capital;
+  const change = ledger.final - paidIn;
 
   return (
     <section className="rounded-[7px] border border-line bg-surface">
@@ -51,15 +55,19 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
           {grows
             ? `lots grew with the balance, 1 per ${rupees(ledger.lotStepRupees ?? 0)}, never coming down.`
             : "1 lot always."}{" "}
+          {topUp ? `${rupees(topUp)} paid in on the first trading day of every month after the first. ` : ""}
           The filters above do not apply here.
         </span>
       </div>
 
-      <div className={`grid gap-2 px-4 py-3 sm:grid-cols-3 ${grows ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}>
+      <div className={`grid gap-2 px-4 py-3 sm:grid-cols-3 ${(grows ? 1 : 0) + (topUp ? 1 : 0) === 2 ? "xl:grid-cols-9" : grows || topUp ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}>
         <Stat label="Started with" value={rupees(ledger.capital)} />
-        <Stat label="Ended with" value={rupees(ledger.final)} hint={signed(change)} tone={change} />
+        {topUp ? (
+          <Stat label="Paid in, total" value={rupees(paidIn)} hint={`+${rupees(topUp)} a month`} />
+        ) : null}
+        <Stat label="Ended with" value={rupees(ledger.final)} hint={topUp ? `profit ${signed(change)}` : signed(change)} tone={change} />
         <Stat label="Highest" value={rupees(ledger.peak)} />
-        <Stat label="Lowest" value={rupees(ledger.low)} tone={ledger.low - ledger.capital} />
+        <Stat label="Lowest" value={rupees(ledger.low)} tone={topUp ? undefined : ledger.low - ledger.capital} />
         <Stat
           label="Deepest fall"
           value={signed(ledger.maxDrawdown)}
@@ -84,7 +92,8 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
               <th className="px-3 py-1 text-right font-bold">Lowest</th>
               <th className="px-3 py-1 text-right font-bold">Highest</th>
               <th className="px-3 py-1 text-right font-bold">End</th>
-              <th className="px-3 py-1 text-right font-bold">Change</th>
+              {topUp ? <th className="px-3 py-1 text-right font-bold">Paid in</th> : null}
+              <th className="px-3 py-1 text-right font-bold">{topUp ? "P&L" : "Change"}</th>
               <th className="px-3 py-1 text-right font-bold">Trades</th>
               <th className="px-3 py-1 text-right font-bold">Skipped</th>
               {grows ? <th className="px-3 py-1 text-right font-bold">Lots</th> : null}
@@ -103,6 +112,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
                   <td className="px-3 py-1.5 text-right font-mono text-muted">{rupees(m.low)}</td>
                   <td className="px-3 py-1.5 text-right font-mono text-muted">{rupees(m.high)}</td>
                   <td className="px-3 py-1.5 text-right font-mono font-semibold">{rupees(m.close)}</td>
+                  {topUp ? <td className="px-3 py-1.5 text-right font-mono text-muted">{m.deposit ? rupees(m.deposit) : "—"}</td> : null}
                   <td className={`px-3 py-1.5 text-right font-mono ${tone(m.close - m.open)}`}>{signed(m.close - m.open)}</td>
                   <td className="px-3 py-1.5 text-right font-mono">{m.trades}</td>
                   <td className="px-3 py-1.5 text-right font-mono text-muted">{m.skipped || "—"}</td>
@@ -118,6 +128,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
                           P&amp;L {signed(d.pnl)} · charges {rupees(d.charges)}
                         </td>
                         <td className="px-3 py-1 text-right font-mono">{rupees(d.close)}</td>
+                        {topUp ? <td className="px-3 py-1 text-right font-mono text-muted">{d.deposit ? rupees(d.deposit) : "—"}</td> : null}
                         <td className={`px-3 py-1 text-right font-mono ${tone(d.close - d.open)}`}>{signed(d.close - d.open)}</td>
                         <td className="px-3 py-1 text-right font-mono">{d.trades}</td>
                         <td className="px-3 py-1 text-right font-mono text-muted">{d.skipped || "—"}</td>

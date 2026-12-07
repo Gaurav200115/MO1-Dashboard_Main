@@ -82,6 +82,11 @@ Every command that replays takes --setups, defaulting to all of them:
                       setup A re-break on the ATR600 exit: under the level after
                       the retrace -> 1-min close back over it; stayed over it ->
                       touch the 21 EMA, then a 5-min close over it - backtest only
+    --setups C-RB     the mirror for C (1-min close back under the support / 5-min
+                      close under the EMA); runs with A-RB or alone - backtest only
+    --setups A-RBF C-RBF
+                      A-RB / C-RB entries with ATRF's risk (SL = full 5-min ATR)
+                      and +Rs 35,000 a month on a capital run - backtest only
     --setups A-EQ B-EQ C-EQ
                       ATR600 on the stock itself, intraday 5x: risk Rs 650, SL
                       5-min ATR (>= 0.3%), sized within free margin (use
@@ -406,6 +411,9 @@ def cmd_now(args):
         print(f"  ledger: Rs {lg['capital']:,.0f} -> Rs {lg['final']:,.0f}  (low Rs {lg['low']:,.0f}, "
               f"peak Rs {lg['peak']:,.0f}, deepest fall {_money(lg['maxDrawdown'])} / {lg['maxDrawdownPct']:.1f}%, "
               f"{lg['skipped']} trades skipped for capital)")
+        if lg.get("monthlyTopUpRupees"):
+            print(f"  top-up: Rs {lg['monthlyTopUpRupees']:,.0f} a month, paid in Rs {lg['paidIn']:,.0f} in all, "
+                  f"profit on it {_money(lg['profit'])}")
         if lg.get("lotStepRupees"):
             print(f"  lots: 1 per Rs {lg['lotStepRupees']:,.0f} of balance, ended at {lg['lots']}")
     if report["incompleteStockDays"]:

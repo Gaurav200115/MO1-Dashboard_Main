@@ -283,6 +283,12 @@ till 13:00, 3 open - but the stop is the stock's **whole** 5-minute ATR(14), str
 for A, B and C (`atrStopDivisor` 1 instead of 3). Three times ATR600's stop distance and rupee risk.
 (-ATR1 changed only A, plus A's cost move and cutoff.) `tests/test_atr_full.py`.
 
+**Monthly top-up (ATRF only, 2026-12-07):** on a run with a capital ledger (`--capital 35000`), the
+run starts with Rs 35,000 and Rs 35,000 more is paid in on the first trading day of each later month
+(`risk.monthlyTopUpRupees`, `ledger.py`). Growing lots count it (70,000 = 2 lots); fixed capital lets
+trades use everything paid in so far. A top-up is not profit: the ledger reports `paidIn` and
+`profit` = final - paid in, and the deepest fall / days below a high measure trading only.
+
 ## Backtest-only rule: setup A, the re-break version (`--setups A-RB`)
 
 As Gaurav specified it on 2026-12-07, on the -ATR600 exit; A only (B and C get their own rules
@@ -298,6 +304,16 @@ resistance L (P, R1, R2 or R3, picked as live):
 
 Each trade's `trigger.retracement.path` says which entry it took (`re-break` / `ema-close`).
 `tests/test_a_rebreak.py`.
+
+**C-RB (2026-12-07):** the mirror for C, in the same book (`--setups A-RB C-RB`, or either alone).
+After the break of the major support (P, S1, S2 or S3): a rally back **above** it needs the rally to
+reach the EMA zone, then the first **1-minute close below** the level; a rally that stayed below needs
+price to **touch the 21 EMA**, then the first **5-minute close below** the EMA. No kill; till 13:00;
+ATR600 exit. `signals._c_rebreak`, `params.cRebreak`.
+
+**A-RBF / C-RBF (2026-12-07):** the same two entries with A/B/C-ATRF's risk - SL = the full 5-min ATR,
+cost at +900, Rs 600 ladder - and its monthly top-up (Rs 35,000 more each month on a capital run).
+Book `atr600-rebreak-full`. `tests/test_c_rebreak.py`.
 
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
@@ -638,6 +654,7 @@ python tests/test_orb30.py        ORB15-40/ORB30/ORB45-40: range, lines +-40%, c
 python tests/test_bollinger.py    A/B/C-BB5/-BB15: middle band check, 60-min wait, 1-min cross
 python tests/test_costs.py        realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_a_rebreak.py    A-RB: re-break after the retrace / 5-min close over the EMA, no kill
+python tests/test_c_rebreak.py    C-RB mirror + A-RBF / C-RBF (full-ATR stop, monthly top-up)
 python tests/test_atr_full.py     A/B/C-ATRF: ATR600 with SL = the full 5-min ATR
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```

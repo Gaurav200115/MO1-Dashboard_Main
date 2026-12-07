@@ -39,9 +39,11 @@ BL, BS = S.BREAKOUT_RETRACE_21EMA_ATR600, S.BREAKDOWN_RETRACE_21EMA_ATR600
 check("setups and book", (FL["setups"], FS["setups"], FL["book"], FS["book"]),
       (["A-ATRF", "B-ATRF"], ["C-ATRF"], "atr600-full", "atr600-full"))
 check("entries exactly -ATR600's", (FL["params"] == BL["params"], FS["params"] == BS["params"]), (True, True))
-check("risk = -ATR600's with the full ATR (divisor 1), nothing else",
-      ({k: v for k, v in FL["risk"].items() if k != "atrStopDivisor"} ==
-       {k: v for k, v in BL["risk"].items() if k != "atrStopDivisor"},
+# Besides the stop: the monthly top-up (tests/test_monthly_topup.py), a ledger setting, not a trade one.
+OWN = ("atrStopDivisor", "monthlyTopUpRupees")
+check("risk = -ATR600's with the full ATR (divisor 1) and the monthly top-up, nothing else",
+      ({k: v for k, v in FL["risk"].items() if k not in OWN} ==
+       {k: v for k, v in BL["risk"].items() if k not in OWN},
        FL["risk"]["atrStopDivisor"], BL["risk"]["atrStopDivisor"], FS["risk"] == FL["risk"]),
       (True, 1, 3, True))
 check("every leg trades it (no per-leg overrides)",

@@ -30,6 +30,13 @@ The ledger keeps one row a day (open, closed P&L, charges, trades, skipped,
 close) and the headline a capital curve is read by: the lowest balance, the
 peak, the deepest fall from a peak in rupees and percent, and the longest run of
 days spent below a previous peak. A balance at or under zero takes nothing more.
+
+A monthly top-up (2026-12-07, as Gaurav asked for it, on A/B/C-ATRF only): the run starts
+with its capital (Rs 35,000) and Rs 35,000 more is paid in on the first trading day of every
+later month, before that day's first trade. Lots grown off the balance (above) count it; with
+fixed capital, what trades may use is everything paid in so far. A top-up is not profit: the
+peak moves up with it, so the deepest fall and the days below a high measure trading only, and
+the report shows the money paid in and the profit on it (final - paid in).
 """
 from . import charges
 
@@ -68,9 +75,13 @@ def premium_of(position):
 
 
 class Ledger:
-    def __init__(self, capital, lot_step=None, fixed=False):
+    def __init__(self, capital, lot_step=None, fixed=False, top_up=None):
         self.capital = float(capital)
         self.balance = self.capital
+        # The monthly top-up (A/B/C-ATRF): paid in on each new month's first trading day.
+        self.top_up = float(top_up) if top_up else None
+        self.deposited = 0.0
+        self._month = None
         # Fixed capital (2026-12-06): profits are not traded with - what a trade may use is the
         # starting capital at most, however high the balance has run (a loss still shrinks it).
         self.fixed = bool(fixed)
@@ -98,8 +109,19 @@ class Ledger:
 
     # ---- the day ----
     def start_day(self, day):
+        deposit = 0.0
+        month = str(day)[:7]
+        if self.top_up and self._month is not None and month != self._month:
+            deposit = self.top_up
+            self.balance += deposit
+            self.deposited += deposit
+            self.peak += deposit
+            self.low = min(self.low, self.balance)
+        self._month = month
         self._day = {"date": str(day), "open": round(self.balance, 2), "pnl": 0.0, "charges": 0.0,
                      "trades": 0, "skipped": 0}
+        if self.top_up:
+            self._day["deposit"] = round(deposit, 2)
 
     def end_day(self):
         if self._day is None:
@@ -113,8 +135,8 @@ class Ledger:
 
     # ---- trades ----
     def trading_capital(self):
-        """The money trades may use: the balance, or with fixed capital no more than the start."""
-        return min(self.balance, self.capital) if self.fixed else self.balance
+        """The money trades may use: the balance, or with fixed capital no more than was paid in."""
+        return min(self.balance, self.capital + self.deposited) if self.fixed else self.balance
 
     def free(self, open_positions):
         """What a new trade can use: the trading capital less the premium in open trades."""
@@ -149,12 +171,15 @@ class Ledger:
 
     # ---- the record ----
     def report(self):
-        longest, run, peak = 0, 0, self.capital
+        # Read on the balance less the top-ups paid in so far, so a deposit never ends a fall.
+        longest, run, peak, paid = 0, 0, self.capital, 0.0
         for day in self.days:
-            peak = max(peak, day["close"])
-            run = run + 1 if day["close"] < peak - 1e-9 else 0
+            paid += day.get("deposit", 0.0)
+            close = day["close"] - paid
+            peak = max(peak, close)
+            run = run + 1 if close < peak - 1e-9 else 0
             longest = max(longest, run)
-        return {
+        out = {
             "capital": round(self.capital, 2),
             "final": round(self.balance, 2),
             "peak": round(self.peak, 2),
@@ -168,3 +193,9 @@ class Ledger:
             "lots": self.lots,
             "days": self.days,
         }
+        if self.top_up:
+            out["monthlyTopUpRupees"] = self.top_up
+            out["deposited"] = round(self.deposited, 2)
+            out["paidIn"] = round(self.capital + self.deposited, 2)
+            out["profit"] = round(self.balance - self.capital - self.deposited, 2)
+        return out
