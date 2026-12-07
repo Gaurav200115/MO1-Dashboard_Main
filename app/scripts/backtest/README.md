@@ -276,6 +276,13 @@ so the same legs at ₹35,000 and ₹50,000 are two runs. Leave the box empty to
 `run.py recharge` re-prices a run's summaries, not its ledger: re-run a ledger run after a rate
 change. `tests/test_ledger.py`, `scripts/test-ledger-ts.mjs`.
 
+## Backtest-only rules: ATR600 with the full ATR as the stop (`--setups A-ATRF B-ATRF C-ATRF`)
+
+As Gaurav asked on 2026-12-07: -ATR600 exactly - same entries, cost at +900, the Rs 600 ladder, entries
+till 13:00, 3 open - but the stop is the stock's **whole** 5-minute ATR(14), straight off the premium,
+for A, B and C (`atrStopDivisor` 1 instead of 3). Three times ATR600's stop distance and rupee risk.
+(-ATR1 changed only A, plus A's cost move and cutoff.) `tests/test_atr_full.py`.
+
 ## Backtest-only rule: setup A, the re-break version (`--setups A-RB`)
 
 As Gaurav specified it on 2026-12-07, on the -ATR600 exit; A only (B and C get their own rules
@@ -631,6 +638,7 @@ python tests/test_orb30.py        ORB15-40/ORB30/ORB45-40: range, lines +-40%, c
 python tests/test_bollinger.py    A/B/C-BB5/-BB15: middle band check, 60-min wait, 1-min cross
 python tests/test_costs.py        realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_a_rebreak.py    A-RB: re-break after the retrace / 5-min close over the EMA, no kill
+python tests/test_atr_full.py     A/B/C-ATRF: ATR600 with SL = the full 5-min ATR
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
 

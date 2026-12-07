@@ -235,6 +235,7 @@ const PINNED_BOOKS = [
   "atr600-bb5",
   "atr600-bb15",
   "atr600-a-rebreak",
+  "atr600-full",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

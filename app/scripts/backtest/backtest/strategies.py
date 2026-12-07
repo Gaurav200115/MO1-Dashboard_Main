@@ -934,6 +934,19 @@ BREAKDOWN_RETRACE_21EMA_BB15 = _atr600_variant(
     "breakdown-retrace-21ema-atr600-bb15", "Support Break -> 21 EMA Retrace (Short)", BB15_TAG, "atr600-bb15",
     "BB15", _bb_params(15), "SHORT")
 
+# ATR600 with the full ATR as the stop, for A, B and C (2026-12-07, as Gaurav asked). Backtest only.
+# Exactly -ATR600 - same entries, cost at +900, the Rs 600 ladder, 13:00, 3 open - but the stop is
+# the stock's whole 5-minute ATR(14), straight off the premium, instead of ATR / 3. (-ATR1 changed
+# only A, and A's cost move and cutoff with it.)
+ATRF_TAG = "ATR600 with SL = full 5-min ATR (A, B, C)"
+ATRF_RISK = dict(ATR600_RISK, atrStopDivisor=1)
+BREAKOUT_RETRACE_21EMA_ATRF = dict(
+    _atr600_variant("breakout-retrace-21ema-atr600-full", "Level Break -> 21 EMA Retrace", ATRF_TAG, "atr600-full",
+                    "ATRF", PIVOT_SKEW_PARAMS, "LONG"), risk=dict(ATRF_RISK))
+BREAKDOWN_RETRACE_21EMA_ATRF = dict(
+    _atr600_variant("breakdown-retrace-21ema-atr600-full", "Support Break -> 21 EMA Retrace (Short)", ATRF_TAG,
+                    "atr600-full", "ATRF", PIVOT_SKEW_PARAMS, "SHORT"), risk=dict(ATRF_RISK))
+
 # Setup A, the re-break version (2026-12-07, as Gaurav specified it). Backtest only, A alone (B and
 # C get their own rules later). On the -ATR600 exit. After the break of the major resistance (P,
 # R1, R2 or R3, picked as live):
@@ -1122,7 +1135,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       NIFTY_ORB_15M_40, NIFTY_ORB_30M, NIFTY_ORB_45M_40) + ORB_40PCT_VARIANTS + (
                       BREAKOUT_RETRACE_21EMA_BB5, BREAKDOWN_RETRACE_21EMA_BB5,
                       BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15,
-                      BREAKOUT_RETRACE_21EMA_RB)
+                      BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1225,7 +1238,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 
