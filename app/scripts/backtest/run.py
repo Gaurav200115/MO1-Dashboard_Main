@@ -75,6 +75,9 @@ Every command that replays takes --setups, defaulting to all of them:
                       -ATR600 + Bollinger middle band (21 EMA on 5 / 15-min):
                       long above it, short below it; on the wrong side wait up to
                       60 min for a 1-min cross - backtest only
+    --setups A-ATRF B-ATRF C-ATRF
+                      -ATR600 exactly, but the SL is the stock's full 5-min ATR
+                      (not ATR/3) for A, B and C - backtest only
     --setups A-RB
                       setup A re-break on the ATR600 exit: under the level after
                       the retrace -> 1-min close back over it; stayed over it ->

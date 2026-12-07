@@ -1605,6 +1605,60 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "atr600-a-rebreak",
     tag: "ATR600 · A re-break",
   },
+
+  /*
+   * ATR600 with the full ATR as the stop (2026-12-07): -ATR600 exactly - entries, cost at +₹900, the
+   * ₹600 ladder, 13:00, 3 open - but the SL is the stock's whole 5-min ATR(14), straight off the
+   * premium, for A, B and C (not ATR/3).
+   *
+   * Python: `BREAKOUT_RETRACE_21EMA_ATRF` / `BREAKDOWN_RETRACE_21EMA_ATRF` in backtest/strategies.py;
+   * tests/test_atr_full.py checks these three entries match.
+   */
+  {
+    setup: "A-ATRF",
+    strategy: "breakout-retrace-21ema-atr600-full",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600 with SL = full 5-min ATR (A, B, C)]",
+    version: 1,
+    label: "Break & retrace",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup A-ATR600 exactly, but the SL is the stock's full 5-min ATR(14) in premium points (not ATR/3). " +
+      "Cost at +₹900, ₹600 ladder, entries till 13:00.",
+    backtestOnly: true,
+    book: "atr600-full",
+    tag: "ATR600 · SL full ATR",
+  },
+  {
+    setup: "B-ATRF",
+    strategy: "breakout-retrace-21ema-atr600-full",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600 with SL = full 5-min ATR (A, B, C)]",
+    version: 1,
+    label: "Support hold & level cross",
+    side: "LONG",
+    option: "CE",
+    description:
+      "Setup B-ATR600 exactly, but the SL is the stock's full 5-min ATR(14) in premium points (not ATR/3). " +
+      "Cost at +₹900, ₹600 ladder, entries till 13:00.",
+    backtestOnly: true,
+    book: "atr600-full",
+    tag: "ATR600 · SL full ATR",
+  },
+  {
+    setup: "C-ATRF",
+    strategy: "breakdown-retrace-21ema-atr600-full",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [ATR600 with SL = full 5-min ATR (A, B, C)]",
+    version: 1,
+    label: "Breakdown & retrace",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "Setup C-ATR600 exactly, but the SL is the stock's full 5-min ATR(14) in premium points (not ATR/3). " +
+      "Cost at +₹900, ₹600 ladder, entries till 13:00.",
+    backtestOnly: true,
+    book: "atr600-full",
+    tag: "ATR600 · SL full ATR",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -1639,7 +1693,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }
