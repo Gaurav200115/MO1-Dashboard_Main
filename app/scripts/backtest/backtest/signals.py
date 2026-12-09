@@ -112,6 +112,12 @@ class SymbolState:
     rc_touch_at: object = None
     rc_bucket: object = None
     rc_high: float | None = None
+    # ATR600U live (uPullbackFirst - long v13 / short v9, 2026-12-10): has a 1-minute close been
+    # above the 21 EMA (A) / below it (C) since the break. Way 2 needs one before its close at the
+    # EMA counts, so a stock that opens over the level but under yesterday's EMA is not bought at
+    # 09:16 (BEL 1 Dec, ONGC 2 Dec).
+    ua_above_ema: bool = False
+    uc_below_ema: bool = False
     trades_today: int = 0
     # Setup A's own trades on this stock today - only read by -2X, where A may
     # trade a stock twice (maxATradesPerSymbolPerDay).
@@ -308,7 +314,8 @@ def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
       way 1  price has closed back under L: the pullback must also have reached the 21 EMA - a close
              within 0.15% of it (or through it) - then the first 1-minute close above L is the entry;
       way 2  price never closed under L: the entry is the first 1-minute close at or below the
-             21 EMA.
+             21 EMA. Live from long v13 (`uPullbackFirst`, 2026-12-10): only once a 1-minute close
+             since the break (the break minute's included) has been above the EMA - a real pullback.
 
     No kill, no pullback-size check, no ADR: only an entry or the entry cutoff ends it.
     """
@@ -319,6 +326,8 @@ def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
     if ema is None:
         state.note = "EMA warming"
         return None
+    if ltp > ema:
+        state.ua_above_ema = True
     pct = params["uZonePct"]
     if state.phase_a == "crossed" and _u_zone_long(ltp, ema, pct):
         state.phase_a = "retraced"
@@ -335,6 +344,10 @@ def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
     else:
         if ltp > ema:
             state.note = "above the level, waiting for a 1-min close at or below the 21 EMA"
+            return None
+        if params.get("uPullbackFirst") and not state.ua_above_ema:
+            # Live v13: a real pullback - price must have closed above the EMA since the break.
+            state.note = "at or under the 21 EMA but no close above it since the break yet"
             return None
         path = "ema-close"
 
@@ -361,6 +374,8 @@ def _c_u(plan, state, params, ltp, ema, at, entries_open, rule, support):
     if ema is None:
         state.note = "EMA warming"
         return None
+    if ltp < ema:
+        state.uc_below_ema = True
     pct = params["uZonePct"]
     if state.phase_c == "broken" and _u_zone_short(ltp, ema, pct):
         state.phase_c = "retraced"
@@ -377,6 +392,10 @@ def _c_u(plan, state, params, ltp, ema, at, entries_open, rule, support):
     else:
         if ltp < ema:
             state.note = "below the level, waiting for a 1-min close at or above the 21 EMA"
+            return None
+        if params.get("uPullbackFirst") and not state.uc_below_ema:
+            # Live v9: a real rally - price must have closed below the EMA since the break.
+            state.note = "at or over the 21 EMA but no close below it since the break yet"
             return None
         path = "ema-close"
 
@@ -487,6 +506,8 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
             state.high_since_cross = ltp
             if params.get("aRebreak") or params.get("uEntry"):
                 _rb_reset(state, at, params)
+            # The break minute's own close counts towards way 2's "closed above the EMA first".
+            state.ua_above_ema = ema is not None and ltp > ema
         elif state.phase_a in ("crossed", "retraced") and params.get("uEntry"):
             # ATR600U: re-break after the retrace, or a 1-min close at the EMA (_a_u). No kill.
             state.high_since_cross = max(state.high_since_cross, ltp)
@@ -618,6 +639,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
             state.low_since_break = ltp
             if params.get("cRebreak") or params.get("uEntry"):
                 _rc_reset(state, at, params)
+            state.uc_below_ema = ema is not None and ltp < ema
         elif state.phase_c in ("broken", "retraced") and params.get("uEntry"):
             # ATR600U: the mirror (_c_u). No kill.
             state.low_since_break = min(state.low_since_break, ltp)

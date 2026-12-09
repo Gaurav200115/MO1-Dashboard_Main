@@ -223,7 +223,10 @@ check("it moves when the bucket closes", round(clock.value, 2), round(1100 * (2 
 
 # ---------------- the session ----------------
 
-long_rule = S.BREAKOUT_RETRACE_21EMA
+# The desk's rule up to long v12 / short v8 (frozen in strategies.DESK_V12_*): from v13 / v9 the
+# desk's A and C enter the ATR600U way (tests/test_desk_v13.py), so this file's controls - built
+# on the v12 entry - replay the frozen copy.
+long_rule = S.DESK_V12_LONG
 conn = FakeArchive()
 positions, notes = replay_session(conn, DAY, [long_rule], GATE_FLOORS)
 

@@ -367,6 +367,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 
     # A/B/C-EQ: each cash position runs on its stock's own minutes (cash.series), not an option's.
     cash_series = {}
+    # A position is managed under the strategy that opened it - the one in this run, which is the
+    # registry's except in a test handing in a frozen version (strategies.DESK_V12_LONG).
+    run_rules = {st["id"]: st for st in strategies}
 
     def step_one(position, minute, extra=None):
         if position.context.get("cash"):
@@ -379,7 +382,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         # A trade sized above its rule's lots (the ledger's growing lots) reads its
         # rule's risk at that size, as it was opened.
         risk, apply = pullback_stop.exit_rule(
-            position, scale_risk(risk_of(STRATEGIES[position.strategy_id], position.setup),
+            position, scale_risk(risk_of(run_rules.get(position.strategy_id)
+                                         or STRATEGIES[position.strategy_id], position.setup),
                                  position.context.get("lots", 1)))
         risk = atr_stop.ladder_risk(position, risk)
         if extra is not None:
@@ -670,7 +674,7 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
     # contract is looked at. A stock without 14 closed bars yet has no ATR, and
     # the signal is turned away rather than given a made-up stop.
     atr_plan = None
-    if atr_stop.applies(strategy):
+    if atr_stop.applies(strategy, signal.setup):
         atr_plan = atr_stop.plan(atr, plan.lot_size * leg_risk["lots"], leg_risk)
         if atr_plan is None:
             notes["rejected"]["no 5-min ATR yet"] += 1

@@ -36,6 +36,27 @@ function tradeCost(trade: StrategyTrade): number {
   return trade.qty * trade.buy.price;
 }
 
+/** The setups that trade the strategy's own risk - none of their own `legRisk` (long v13: B). */
+function plainSetups(definition: StrategyDefinition): string[] {
+  return definition.setups.map((s) => s.id).filter((id) => !definition.legRisk?.[id]);
+}
+
+/** One line for the setups on the ATR600U entry and stop (long v13: A; short v9: C). */
+function legSummary(definition: StrategyDefinition): string {
+  const legs = Object.keys(definition.legRisk ?? {});
+  const risk = Object.values(definition.legRisk ?? {})[0] ?? {};
+  const p = definition.params;
+  const ladder = risk.rupeesPerTrade ?? 0;
+  return (
+    `${legs.join(", ")}: ATR600U · ${p.emaPeriod} EMA on ${p.emaIntervalMinutes}m · way 1: back past ` +
+    `the level and within ${p.uZonePct}% of the EMA, then a 1-min close past the level · way 2: never ` +
+    `back past it, a close beyond the EMA, then a 1-min close at it · SL = the stock's ` +
+    `${risk.atrIntervalMinutes}-min ATR(${risk.atrPeriod}) in premium points, max ₹${risk.atrMaxRiskRupees} · ` +
+    `₹${ladder} ladder: cost at +₹${(risk.breakevenAtR ?? 0) * ladder}, +₹${ladder} locked at ` +
+    `+₹${2 * ladder}, then every +₹${ladder} · no kill`
+  );
+}
+
 /**
  * The most capital the day ever had committed at one moment.
  *
@@ -499,29 +520,48 @@ function EngineStrip({
                     <li key={index}>{line}</li>
                   ))}
                 </ol>
+                {definition.params.uEntry && definition.legRisk ? (
+                  <p className="mt-2 text-[10.5px] text-faint">
+                    {legSummary(definition)}
+                  </p>
+                ) : null}
                 <p className="mt-2 text-[10.5px] text-faint">
-                  ₹{definition.risk.rupeesPerTrade} risk · {definition.risk.lots} lot ·{" "}
-                  {definition.risk.moneyness} · 1:{definition.risk.rewardMultiple} then{" "}
-                  {definition.risk.trail === "ladder" ? "laddered trail" : "one trail step"} ·{" "}
-                  {definition.params.emaPeriod} EMA on {definition.params.emaIntervalMinutes}m ·
-                  {definition.params.entryBasis === "adr" ? (
-                    <>
-                      {" "}retrace within {definition.params.adrZoneMultiple} ADR of it, enter on
-                      a {definition.params.adrTurnMultiple} ADR turn (ADR ={" "}
-                      {definition.params.adrPeriod}-session average daily range)
-                    </>
+                  {definition.legRisk ? (
+                    plainSetups(definition).length > 0 ? (
+                      <>
+                        {plainSetups(definition).join(", ")}: ₹{definition.risk.rupeesPerTrade} risk ·{" "}
+                        {definition.risk.lots} lot · {definition.risk.moneyness} · 1:
+                        {definition.risk.rewardMultiple} then laddered trail, first trail at 1:
+                        {definition.risk.trailStartMultiple} to +₹
+                        {definition.risk.trailLockMultiple * definition.risk.rupeesPerTrade} ·{" "}
+                      </>
+                    ) : null
                   ) : (
                     <>
-                      {" "}retrace within {definition.params.emaZonePct}% of it, enter on a{" "}
-                      {definition.params.entryReboundPct}% turn
+                      ₹{definition.risk.rupeesPerTrade} risk · {definition.risk.lots} lot ·{" "}
+                      {definition.risk.moneyness} · 1:{definition.risk.rewardMultiple} then{" "}
+                      {definition.risk.trail === "ladder" ? "laddered trail" : "one trail step"} ·{" "}
+                      {definition.params.emaPeriod} EMA on {definition.params.emaIntervalMinutes}m ·
+                      {definition.params.entryBasis === "adr" ? (
+                        <>
+                          {" "}retrace within {definition.params.adrZoneMultiple} ADR of it, enter on
+                          a {definition.params.adrTurnMultiple} ADR turn (ADR ={" "}
+                          {definition.params.adrPeriod}-session average daily range)
+                        </>
+                      ) : (
+                        <>
+                          {" "}retrace within {definition.params.emaZonePct}% of it, enter on a{" "}
+                          {definition.params.entryReboundPct}% turn
+                        </>
+                      )}{" "}
+                      · first trail at 1:
+                      {definition.risk.trailStartMultiple} to +₹
+                      {definition.risk.trailLockMultiple * definition.risk.rupeesPerTrade}, then one
+                      step behind ·{" "}
                     </>
-                  )}{" "}
-                  · first trail at 1:
-                  {definition.risk.trailStartMultiple} to +₹
-                  {definition.risk.trailLockMultiple * definition.risk.rupeesPerTrade}, then one
-                  step behind · runs to {definition.params.entryCutoffIst}, flat at{" "}
-                  {definition.params.flattenIst} · max {definition.params.maxOpenTrades} open
-                  across all strategies
+                  )}
+                  runs to {definition.params.entryCutoffIst}, flat at {definition.params.flattenIst} · max{" "}
+                  {definition.params.maxOpenTrades} open across all strategies
                 </p>
               </div>
             ) : null}

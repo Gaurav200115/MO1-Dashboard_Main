@@ -63,15 +63,21 @@ check("its own book", (SK_LONG["book"], SK_SHORT["book"]), ("adr-pivot-skew", "a
 # Long v10 / short v6 went live as this rule, unchanged; v11 / v7 added only the
 # step-cost gate. If anything else moves, these fail: the live rule would no
 # longer be the rule this backtest justified.
-for live_rule, sk_rule in ((S.BREAKOUT_RETRACE_21EMA, SK_LONG), (S.BREAKDOWN_RETRACE_21EMA, SK_SHORT)):
+# The desk's rule up to long v12 / short v8 (frozen in strategies.DESK_V12_*): from v13 / v9 the
+# desk's A and C enter the ATR600U way (tests/test_desk_v13.py), so this file's controls - built
+# on the v12 entry - replay the frozen copy.
+for live_rule, sk_rule in ((S.DESK_V12_LONG, SK_LONG), (S.DESK_V12_SHORT, SK_SHORT)):
     check(f"live {live_rule['id']} v{live_rule['version']} params are {sk_rule['id']}'s plus the step-cost gate",
           {k: v for k, v in live_rule["params"].items() if k != "maxStepCostOfRiskPct"}, sk_rule["params"])
     check(f"live {live_rule['id']} v{live_rule['version']}: step-cost gate at 20% of the risk",
           live_rule["params"]["maxStepCostOfRiskPct"], 20)
     check(f"live {live_rule['id']} v{live_rule['version']} risk is {sk_rule['id']}'s, less the backtest-only break-even",
           live_rule["risk"], {k: v for k, v in sk_rule["risk"].items() if k != "breakevenAtR"})
-check("live is long v11 / short v7",
-      (S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["version"]), (12, 8))
+check("the frozen desk rule is long v12 / short v8, the live one v13 / v9",
+      (S.DESK_V12_LONG["version"], S.DESK_V12_SHORT["version"], S.BREAKOUT_RETRACE_21EMA["version"],
+       S.BREAKDOWN_RETRACE_21EMA["version"]), (12, 8, 13, 9))
+check("v13 / v9 keep the per-pivot skew", (S.BREAKOUT_RETRACE_21EMA["params"]["pivotMinSkew"],
+      S.BREAKDOWN_RETRACE_21EMA["params"]["pivotMinSkew"]), (SK_LONG["params"]["pivotMinSkew"],) * 2)
 
 
 # ---------------- the pick ----------------

@@ -65,30 +65,65 @@ SHARED_RISK = {
 # unchanged. registry.ts holds it as PIVOT_MIN_SKEW, shared by both rules.
 PIVOT_MIN_SKEW = {"R1": 5, "R3": 5, "S1": 5, "S3": 5, "R2": 0, "S2": 0, "P": 0}
 
+# Long v13 / short v9 (2026-12-10): ATR600U goes live for setups A and C; B is unchanged. registry.ts
+# holds the same as U_ENTRY_PARAMS (params) and U_STOP_RISK (A's and C's legRisk):
+#   entry  way 1 - back past the level, a close within 0.15% of the 21 EMA (or through it), then the
+#          first 1-minute close past the level; way 2 - never back past it: the first 1-minute close
+#          at the EMA, once a close since the break has been on the far side of it (uPullbackFirst).
+#          No kill; 13:00 cutoff as before. B never reads these.
+#   stop   the 5-min ATR(14) in premium points, capped at Rs 1,000 a lot (points floored to the tick),
+#          then ATR600's ladder: cost at +900, +600 locked at +1,200, every +600.
+U_ENTRY_PARAMS = {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True}
+U_STOP_RISK = {
+    "rupeesPerTrade": 600,
+    "breakevenAtR": 1.5,
+    "stopBasis": "atr",
+    "atrPeriod": 14,
+    "atrIntervalMinutes": 5,
+    "atrStopDivisor": 1,
+    "atrMaxRiskRupees": 1000,
+    "ladderBasis": "fixed",
+}
+
 BREAKOUT_RETRACE_21EMA = {
     "id": "breakout-retrace-21ema",
     # v12 (2026-12-06): the desk decides on closed 1-minute candles and trades the liquid top-100 only
     # - both what this backtest already does (1-minute closes; options for the monthly top-100), so
     # nothing in the replay changes; the version follows the desk's.
-    "version": 12,
+    # v13 (2026-12-10): A is ATR600U (above); B unchanged.
+    "version": 13,
     "name": "Level Break -> 21 EMA Retrace",
     "setups": ["A", "B"],
     "setupLabels": {"A": "Break & retrace", "B": "Support hold & level cross"},
     "sides": {"A": "LONG", "B": "LONG"},
-    "params": dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)),
+    "params": dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS),
     "risk": dict(SHARED_RISK),
+    "legRisk": {"A": dict(U_STOP_RISK)},
 }
 
 BREAKDOWN_RETRACE_21EMA = {
     "id": "breakdown-retrace-21ema",
-    "version": 8,                       # v8: as the long's v12
+    "version": 9,                       # v8: as the long's v12; v9: C is ATR600U, as the long's v13
     "name": "Support Break -> 21 EMA Retrace (Short)",
     "setups": ["C"],
     "setupLabels": {"C": "Breakdown & retrace"},
     "sides": {"C": "SHORT"},
-    "params": dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)),
+    "params": dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS),
     "risk": dict(SHARED_RISK),
+    "legRisk": {"C": dict(U_STOP_RISK)},
 }
+
+# The desk's rule as it stood at long v12 / short v8 (2026-12-06 to 2026-12-10): the ADR retrace and
+# turn for A and C, the 550 for every setup. Frozen here for the tests built on that entry - the
+# variants derived from it (-ADR, -SK, -CAP, -35K, NIFTY) and the runner's own session tests keep
+# it as their control. Not in ALL_STRATEGIES: never selectable in a run, never stored.
+DESK_V12_LONG = dict(BREAKOUT_RETRACE_21EMA, version=12,
+                     params=dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)), risk=dict(SHARED_RISK))
+DESK_V12_LONG.pop("legRisk")
+DESK_V12_SHORT = dict(BREAKDOWN_RETRACE_21EMA, version=8,
+                      params=dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)), risk=dict(SHARED_RISK))
+DESK_V12_SHORT.pop("legRisk")
+DESK_V12 = {rule["id"]: rule for rule in (DESK_V12_LONG, DESK_V12_SHORT)}
 
 # ---------------- backtest-only rules ----------------
 #
@@ -447,7 +482,8 @@ BREAKDOWN_RETRACE_21EMA_SK = {
 NIFTY_ABC_TAG = "NIFTY weekly, R 650, 1 per setup/day"
 
 NIFTY_ABC_PARAMS = {
-    **BREAKOUT_RETRACE_21EMA["params"],
+    # The desk's v12 entry (as when this was built) - not v13's ATR600U entry for A and C.
+    **dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)),
     "instrument": "NIFTY",
     "maxTradesPerDay": None,
     "maxTradesPerSymbolPerDay": None,
@@ -1392,9 +1428,15 @@ def _ts_pivot_table(text, const_name):
     return {k: float(v) for k, v in re.findall(r"\b([RSP]\d?)\s*:\s*(-?[\d.]+)", m.group(1))}
 
 
-def _ts_block(text, const_name):
-    """The source of one exported definition, from its name to the line that closes it."""
-    m = re.search(r"export const %s[^=]*=\s*\{" % re.escape(const_name), text)
+def _ts_bool(text, key):
+    m = re.search(r"\b%s\s*:\s*(true|false)\b" % re.escape(key), text)
+    return (m.group(1) == "true") if m else None
+
+
+def _ts_block(text, const_name, exported=True):
+    """The source of one definition, from its name to the line that closes it."""
+    prefix = "export const" if exported else r"(?<!export )const"
+    m = re.search(r"%s %s\b[^=]*=\s*\{" % (prefix, re.escape(const_name)), text)
     if not m:
         return None
     depth, i = 0, m.end() - 1
@@ -1483,6 +1525,42 @@ def check_against_registry():
         # in registry.ts, this mirror is silently trading a pivot the desk does not.
         if "excludedPivots" in block:
             bad.append(f"{const}: registry.ts sets excludedPivots, which this mirror does not model")
+
+        # Long v13 / short v9: the ATR600U entry for A and C (U_ENTRY_PARAMS spread into the params)
+        # and its ATR stop as that leg's risk (legRisk: { A: U_STOP_RISK }).
+        mine_u = all(mine["params"].get(k) == v for k, v in U_ENTRY_PARAMS.items())
+        theirs_u = bool(re.search(r"\.\.\.U_ENTRY_PARAMS\b", block))
+        if mine_u != theirs_u:
+            bad.append(f"{const}.params: registry.ts {'spreads' if theirs_u else 'does not spread'} "
+                       f"U_ENTRY_PARAMS, the mirror {'does' if mine_u else 'does not'} apply it")
+        legs = re.search(r"\blegRisk\s*:\s*\{([^}]*)\}", block)
+        theirs_legs = dict(re.findall(r"\b([ABC])\s*:\s*(U_STOP_RISK)\b", legs.group(1))) if legs else {}
+        mine_legs = {leg: "U_STOP_RISK" for leg, over in mine.get("legRisk", {}).items() if over == U_STOP_RISK}
+        if theirs_legs != mine_legs or len(mine_legs) != len(mine.get("legRisk", {})):
+            bad.append(f"{const}.legRisk: registry.ts has {theirs_legs}, mirror has "
+                       f"{ {k: ('U_STOP_RISK' if v == U_STOP_RISK else v) for k, v in mine.get('legRisk', {}).items()} }")
+
+    # The two shared tables themselves, key by key.
+    for name, table in (("U_ENTRY_PARAMS", U_ENTRY_PARAMS), ("U_STOP_RISK", U_STOP_RISK)):
+        block = _ts_block(text, name, exported=False)
+        if block is None:
+            bad.append(f"{name}: not found in registry.ts")
+            continue
+        found = set(re.findall(r"\b(\w+)\s*:", block[block.find("{"):]))
+        for key, mine in table.items():
+            if isinstance(mine, bool):
+                theirs = _ts_bool(block, key)
+            elif isinstance(mine, str):
+                theirs = _ts_string(block, key)
+            else:
+                theirs = _ts_number(block, key)
+            if theirs is None:
+                bad.append(f"{name}.{key}: not found in registry.ts")
+            elif (theirs != mine) if isinstance(mine, (bool, str)) else (float(theirs) != float(mine)):
+                bad.append(f"{name}.{key}: registry.ts has {theirs!r}, mirror has {mine!r}")
+        extra = found - set(table)
+        if extra:
+            bad.append(f"{name}: registry.ts sets {sorted(extra)}, which the mirror does not")
 
     return bad
 

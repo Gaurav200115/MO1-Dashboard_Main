@@ -48,7 +48,10 @@ def at(day, h, m):
 
 # ---------------- the definition ----------------
 
-live = S.BREAKOUT_RETRACE_21EMA
+# The desk's rule up to long v12 / short v8 (frozen in strategies.DESK_V12_*): from v13 / v9 the
+# desk's A and C enter the ATR600U way (tests/test_desk_v13.py), so this file's controls - built
+# on the v12 entry - replay the frozen copy.
+live = S.DESK_V12_LONG
 changed = {"instrument": "NIFTY", "maxTradesPerDay": None, "maxTradesPerSymbolPerDay": None,
            "skipStockLiquidity": True}
 check("v2: no re-arm - each setup once a day", ("rearmAfterSignal" in LONG["params"],

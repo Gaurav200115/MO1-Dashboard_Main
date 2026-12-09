@@ -46,7 +46,10 @@ def check(name, got, want):
 
 # ---------------- the definitions ----------------
 
-LIVE = S.BREAKOUT_RETRACE_21EMA
+# The desk's rule up to long v12 / short v8 (frozen in strategies.DESK_V12_*): from v13 / v9 the
+# desk's A and C enter the ATR600U way (tests/test_desk_v13.py), so this file's controls - built
+# on the v12 entry - replay the frozen copy.
+LIVE = S.DESK_V12_LONG
 live_params = LIVE["params"]
 ADDED = ("entryCutoffIst", "maxTradesPerDayBook")
 check("-CAP: the live params, with only the 10:30 cut-off and the 3 a day added",
@@ -133,7 +136,7 @@ def stock(symbol, prices, premium):
 def run(stocks, setups):
     strategy_ids, chosen = selection(setups)
     return replay_session(FakeArchive(DAY, stocks), DAY,
-                          [S.STRATEGIES[s] for s in strategy_ids], GATE_FLOORS, setups=chosen)
+                          [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids], GATE_FLOORS, setups=chosen)
 
 
 def entries(trades):

@@ -13,8 +13,16 @@ import { istClock, istDate, istMinutes, parseIstTime } from "./ist";
 import { buildWatchPlan, toTriggerLevel, type SymbolPlan, type WatchPlan } from "./levels";
 import { fetchPremiums, fillPrice, quoteKey, resolveAtm, type PremiumQuote } from "./options";
 import { recordSignal } from "./signalTape";
-import { openShadow, openShadows, saveShadow, stepShadow, type ShadowTrade } from "./shadowAtr";
-import { evaluate, profitAt, sizeTrade } from "./position";
+import { atrOf, openShadow, openShadows, saveShadow, stepShadow, type ShadowTrade } from "./shadowAtr";
+import {
+  breakevenStop,
+  evaluateTrade,
+  planAtrStop,
+  profitAt,
+  riskFor,
+  sizeAtrTrade,
+  sizeTrade,
+} from "./position";
 import { assessBook, describeRejection } from "./tradeable";
 import { activeStrategies, MAX_OPEN_POSITIONS } from "./registry";
 import { usesAdr } from "./ruler";
@@ -465,7 +473,11 @@ export class StrategyEngine {
         this.clearNotes(`${plan.symbol}: ADR `);
       } else {
         this.adrMissing.set(plan.symbol, `fewer than ${params.adrPeriod} sessions of history`);
-        this.note(`${plan.symbol}: ADR unavailable — fewer than ${params.adrPeriod} sessions of history, A/C cannot arm`);
+        // From long v13 / short v9 A and C enter the ATR600U way, which measures nothing in ADR.
+        this.note(
+          `${plan.symbol}: ADR unavailable — fewer than ${params.adrPeriod} sessions of history` +
+            (params.uEntry ? "" : ", A/C cannot arm")
+        );
       }
     } catch (err) {
       const reason = err instanceof NoSessionError ? NO_SESSION : message(err);
@@ -652,6 +664,28 @@ export class StrategyEngine {
 
     const setup = this.strategy.setups.find((s) => s.id === signal.setup);
     const side = setup?.side ?? "LONG";
+    // This setup's risk: long v13 / short v9 put A and C on the ATR stop, B keeps the 550.
+    const risk = riskFor(this.strategy, signal.setup);
+
+    /*
+     * The ATR stop reads the stock's 5-min ATR at the signal, from the same closed bars the 21 EMA
+     * is built on (and the ATR600 shadow reads) - before any await, so it is the ATR as of the
+     * moment the rule fired. No ATR yet (under 14 closed bars) and the signal is turned away: the
+     * setup is spent, exactly as the backtest leaves it.
+     */
+    let atr: number | null = null;
+    if (risk.stopBasis === "atr") {
+      if (risk.atrIntervalMinutes !== this.strategy.params.emaIntervalMinutes) {
+        this.note(`${symbol}: ATR stop on ${risk.atrIntervalMinutes}m bars but the desk builds ${this.strategy.params.emaIntervalMinutes}m - entry skipped`);
+        return;
+      }
+      atr = atrOf(this.bars.get(symbol)?.closed ?? [], risk.atrPeriod ?? 14);
+      if (atr == null || !(atr > 0)) {
+        this.rejected.set("no-atr", (this.rejected.get("no-atr") ?? 0) + 1);
+        this.note(`${symbol}: no 5-min ATR yet, entry skipped`);
+        return;
+      }
+    }
 
     // Claimed before the first await so the slot cannot be taken twice. Keyed by
     // strategy as well as symbol — the long and the short rule are allowed to be
@@ -686,12 +720,23 @@ export class StrategyEngine {
       const chain = this.report?.stocks.find((stock) => stock.symbol === symbol)?.chain;
       const oiSide = instrument.type === "CE" ? "callOi" : "putOi";
       const strikeRow = chain?.find((row) => row.strike === instrument.strike);
-      const qty = instrument.lotSize * this.strategy.risk.lots;
+      const qty = instrument.lotSize * risk.lots;
+
+      // A and C (v13 / v9): the stop is the ATR in premium points, capped at 1,000 for the lot -
+      // floored to this contract's own tick now that the contract is known.
+      const atrStop = atr != null ? planAtrStop(atr, qty, risk, instrument.tickSize ?? 0.05) : null;
+      if (atr != null && (atrStop == null || !(atrStop.points > 0))) {
+        // A lot so large that 1,000 buys less than one tick of stop.
+        this.rejected.set("atr-stop-under-a-tick", (this.rejected.get("atr-stop-under-a-tick") ?? 0) + 1);
+        this.note(`${symbol}: ₹${risk.atrMaxRiskRupees} over ${qty} buys less than one tick of stop, entry skipped`);
+        return;
+      }
 
       const verdict = assessBook({
         quote,
         qty,
-        riskPerUnit: this.strategy.risk.rupeesPerTrade / qty,
+        // The trade's real risk per unit: the ATR stop's points, or the 550 over the lot.
+        riskPerUnit: atrStop ? atrStop.points : risk.rupeesPerTrade / qty,
         params: this.strategy.params,
         strikeOi: strikeRow ? strikeRow[oiSide] : null,
         chainMaxOi: chain ? Math.max(...chain.map((row) => row[oiSide])) : null,
@@ -716,7 +761,9 @@ export class StrategyEngine {
       // while the quote was in flight.
       if (!this.entriesOpen()) return;
 
-      const sizing = sizeTrade(entry, instrument.lotSize, this.strategy.risk);
+      const sizing = atrStop
+        ? sizeAtrTrade(entry, instrument.lotSize, risk, atrStop)
+        : sizeTrade(entry, instrument.lotSize, risk);
       const state = this.states.get(symbol);
       const at = Date.now();
 
@@ -762,7 +809,12 @@ export class StrategyEngine {
           // ADR rules: the band this entry was measured with, so the trade can
           // be read back against it - the same field a backtest trade carries.
           ...(signal.adr ? { adr: signal.adr } : {}),
+          // A and C (v13 / v9): the ATR stop and which way the entry came - the same fields a
+          // backtest ATR600U trade carries. The ladder reads `atrStop.ladderRupees` (600).
+          ...(atrStop ? { atrStop } : {}),
+          ...(signal.path ? { path: signal.path } : {}),
         },
+        ...(atrStop ? { breakevenAt: null } : {}),
         paper: true,
         openedAt: new Date(at),
         closedAt: null,
@@ -809,6 +861,10 @@ export class StrategyEngine {
         `[strategy] ${istClock(at)} ${this.strategy.id} ${setup?.label ?? signal.setup}: ` +
           `${side} ${instrument.tradingsymbol} @ ${entry.toFixed(2)} x${sizing.qty} ` +
           `(stop ${sizing.stop.toFixed(2)}, target ${sizing.target.toFixed(2)}) ` +
+          (atrStop
+            ? `ATR ${atrStop.atr.toFixed(2)} -> SL ${atrStop.points.toFixed(2)} pts = ₹${Math.round(atrStop.rupees)}` +
+              `${atrStop.capped ? " (capped)" : ""}, ${signal.path ?? ""} `
+            : "") +
           `on ${signal.level.kind} ${signal.level.pivot} ${signal.level.pivotValue.toFixed(2)}` +
           `${plan.name ? ` — ${plan.name}` : ""}`
       );
@@ -872,7 +928,11 @@ export class StrategyEngine {
         continue;
       }
 
-      const verdict = evaluate(trade, quote.last, this.strategy.risk, quote.at);
+      // The risk the trade was opened under: an ATR-stop trade (A and C from v13 / v9) ladders in 600
+      // with a move to cost; anything else - B, or an A opened under v12 before a mid-session
+      // restart onto v13 - keeps the 550 ladder it was sized for.
+      const risk = trade.trigger?.atrStop ? riskFor(this.strategy, trade.setup) : this.strategy.risk;
+      const verdict = evaluateTrade(trade, quote.last, risk, quote.at);
 
       if (verdict.action === "exit") {
         await this.exit(trade, quote, verdict.reason);
@@ -882,6 +942,7 @@ export class StrategyEngine {
       const patch: Partial<StrategyTrade> = {
         mtm: { price: quote.last, at: quote.at, profit: profitAt(trade, quote.last) },
       };
+      let stopMoved = false;
 
       if (verdict.action === "trail") {
         trade.stop = verdict.advance.stop;
@@ -899,6 +960,22 @@ export class StrategyEngine {
             `stop ${trade.stop.toFixed(2)} locks ₹${Math.round(last?.locked ?? 0)}, ` +
             `target ${trade.target.toFixed(2)}`
         );
+        stopMoved = true;
+      }
+
+      // The ATR legs' move to cost at +900 (1.5 ladder units), read after the ladder.
+      const atCost = breakevenStop(trade, quote.last, risk);
+      if (atCost != null) {
+        trade.stop = atCost;
+        trade.breakevenAt = quote.at;
+        patch.stop = trade.stop;
+        patch.breakevenAt = trade.breakevenAt;
+        console.log(`[strategy] ${istClock(quote.at)} ${trade.symbol} stop to cost ${trade.stop.toFixed(2)}`);
+        stopMoved = true;
+      }
+
+      // The exchange stop follows the paper stop, whichever moved it.
+      if (stopMoved) {
         void liveDesk()
           .onTrail(trade)
           .catch((err) => this.note(`${trade.symbol}: live trail failed — ${message(err)}`));

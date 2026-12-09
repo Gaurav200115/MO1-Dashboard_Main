@@ -133,6 +133,21 @@ export interface StrategyParams extends LiquidityParams {
    * level a setup crosses. Absent means none.
    */
   excludedPivots?: PivotLabel[];
+  /**
+   * Long v13 / short v9 (2026-12-10): setups A and C enter the ATR600U way (signals.ts `stepAU` /
+   * `stepCU`) instead of the ADR retrace-and-turn. B never reads these. After the break of the
+   * major level L, on 1-minute closes:
+   *   way 1  price closed back past L: a close within `uZonePct` of the 21 EMA (or through it),
+   *          then the first 1-minute close past L again is the entry;
+   *   way 2  price never closed back past L: the first 1-minute close at the EMA is the entry -
+   *          with `uPullbackFirst`, only once a close since the break was on the far side of it.
+   * No kill: only an entry or the entry cutoff ends the setup.
+   */
+  uEntry?: boolean;
+  /** ATR600U: the EMA zone, percent of the EMA - 0.15 on an EMA of 1,000 is a close at 1,001.50 or under. */
+  uZonePct?: number;
+  /** ATR600U: way 2 needs a close above the EMA (A) / below it (C) since the break first. */
+  uPullbackFirst?: boolean;
   /** IST HH:MM after which no new entry is taken. Open trades keep running. */
   entryCutoffIst: string;
   /** IST HH:MM at which anything still open is closed at market. */
@@ -169,6 +184,25 @@ export interface StrategyRisk {
    * "single" — one ratchet, then a hard target.
    */
   trail: "ladder" | "single";
+
+  /*
+   * The ATR stop (long v13 / short v9, setups A and C - their `legRisk`). Absent everywhere else,
+   * and then the stop is `rupeesPerTrade` over the lot as always. With `stopBasis: "atr"`:
+   *   stop     the stock's ATR(`atrPeriod`) on `atrIntervalMinutes` bars / `atrStopDivisor`, in
+   *            premium points under the fill - but never more than `atrMaxRiskRupees` for the
+   *            trade: over it, the points shrink to cap / qty, rounded down to the contract's tick
+   *   ladder   "fixed": the ladder steps in `rupeesPerTrade` (600) whatever the stop is
+   *   cost     the stop moves to the entry once the premium is `breakevenAtR` ladder units up (+900)
+   * The trade's `riskPerUnit` is the ATR stop, so the book checks, the real order's entry room and
+   * its exchange stop all work off the real risk. Mirrors the backtest's atr_stop.py.
+   */
+  stopBasis?: "atr";
+  atrPeriod?: number;
+  atrIntervalMinutes?: number;
+  atrStopDivisor?: number;
+  atrMaxRiskRupees?: number;
+  ladderBasis?: "fixed" | "own-r";
+  breakevenAtR?: number;
 }
 
 export interface StrategyDefinition {
@@ -185,6 +219,11 @@ export interface StrategyDefinition {
   setups: SetupDefinition[];
   params: StrategyParams;
   risk: StrategyRisk;
+  /**
+   * A setup's own changes to `risk`, on top of it (long v13: A on the ATR stop while B keeps the
+   * 550). Absent means every setup trades `risk` as it is. position.ts `riskFor` applies it.
+   */
+  legRisk?: Partial<Record<SetupId, Partial<StrategyRisk>>>;
   /** ISO date the version was authored. */
   createdAt: string;
 }
@@ -265,9 +304,10 @@ export interface TradeTrigger {
   /** ADR-measured rules only: the stock's ADR and the bands it set. Absent otherwise. */
   adr?: TradeAdr;
   /**
-   * Backtest ATR-stop legs only (-ATR, -ATR600): the 5-min ATR at entry, the
-   * stop it set, and the rupees the ladder stepped in - the trade's own R, or a
-   * fixed 600. Absent otherwise.
+   * ATR-stop legs (backtest -ATR, -ATR600, -ATR600U; live A and C from long v13 / short v9): the
+   * 5-min ATR at entry, the stop it set, and the rupees the ladder stepped in - the trade's own R,
+   * or a fixed 600. With a cap (ATR600U): the cap, whether it bit, and the ATR's own points before
+   * it did. Absent otherwise.
    */
   atrStop?: {
     atr: number;
@@ -275,7 +315,14 @@ export interface TradeTrigger {
     rupees: number;
     ladderBasis: "own-r" | "fixed";
     ladderRupees: number;
+    period?: number;
+    divisor?: number;
+    capRupees?: number;
+    capped?: boolean;
+    atrPoints?: number;
   };
+  /** ATR600U (live A and C): which way the entry came - the re-break (way 1) or the close at the EMA (way 2). */
+  path?: "re-break" | "ema-close";
 }
 
 /** The exits every backtest trade is also replayed under (backtest/what_if.py). */
@@ -310,7 +357,12 @@ export type ExitReason =
    * exchange SL live would rest. Named apart so an option that collapsed while
    * the stock held is never read as the stock stop working.
    */
-  | "backstop";
+  | "backstop"
+  /**
+   * The ATR stop's move to cost (live A and C from long v13 / short v9, and the backtest's
+   * ATR legs): the stop had been raised to the entry price and was hit there.
+   */
+  | "breakeven";
 
 /** One ratchet of the trailing ladder. */
 export interface LadderStep {
@@ -370,6 +422,12 @@ export interface StrategyTrade {
    * rather than silently accepted — it means the trade risked less than planned.
    */
   riskCapped: boolean;
+
+  /**
+   * When the stop moved to the entry price (the ATR stop's +900 move to cost, live A and C from
+   * long v13 / short v9). Absent or null otherwise.
+   */
+  breakevenAt?: number | null;
 
   /**
    * Backtest trades only (from 2026-11-25): the same trade replayed under the
