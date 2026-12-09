@@ -213,9 +213,15 @@ res = [{"long": drive(S.BREAKOUT_RETRACE_21EMA, ["A", "B"], sc["rows"], sc["clos
         "short": drive(S.BREAKDOWN_RETRACE_21EMA, ["C"], sc["rows"], sc["close"])} for sc in data["scenarios"]]
 print(json.dumps({"res": res, "paramsMatch": [data["long"].get(k) == v for k, v in S.U_ENTRY_PARAMS.items()]}))
 `;
-const run = spawnSync("py", ["-3.12", "-c", py, file, path.resolve(here, "backtest")], { encoding: "utf-8", maxBuffer: 64 << 20 });
-if (run.status !== 0) {
-  failed.push(`python parity run failed: ${run.stderr.slice(-800)}`);
+// Which Python: $PYTHON if set (the VPS: /opt/backtest/venv/bin/python), else the Windows launcher
+// on Windows and python3 elsewhere.
+const [pyCmd, ...pyArgs] = process.env.PYTHON
+  ? [process.env.PYTHON]
+  : process.platform === "win32" ? ["py", "-3.12"] : ["python3"];
+const run = spawnSync(pyCmd, [...pyArgs, "-c", py, file, path.resolve(here, "backtest")],
+  { encoding: "utf-8", maxBuffer: 64 << 20 });
+if (run.error || run.status !== 0) {
+  failed.push(`python parity run failed (${pyCmd}): ${run.error ? run.error.message : (run.stderr ?? "").slice(-800)}`);
 } else {
   const out = JSON.parse(run.stdout);
   check("both read the same entry params", out.paramsMatch, [true, true, true]);
