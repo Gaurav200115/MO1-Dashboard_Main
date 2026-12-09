@@ -18,6 +18,7 @@ python run.py check                         the strategy mirror, and both databa
 python run.py coverage                      what the archive actually holds
 python run.py levels  --day 2026-10-15      the overnight levels for one session
 python run.py session --day 2026-10-15      replay one session and print the trades
+python run.py daycheck --day 2026-12-09     the desk's stocks that day: its numbers vs the archive + ATR600U on them
 python run.py now   --from A --to B         replay a range here and now
 python run.py queue --from A --to B         hand it to the worker instead
 python run.py recharge                      re-price every stored run's charges at today's rates
@@ -314,6 +315,27 @@ ATR600 exit. `signals._c_rebreak`, `params.cRebreak`.
 **A-RBF / C-RBF (2026-12-07):** the same two entries with A/B/C-ATRF's risk - SL = the full 5-min ATR,
 cost at +900, Rs 600 ladder - and its monthly top-up (Rs 35,000 more each month on a capital run).
 Book `atr600-rebreak-full`. `tests/test_c_rebreak.py`.
+
+## Backtest-only rule: ATR600U (`--setups A-ATR600U C-ATR600U`)
+
+As Gaurav specified and named it on 2026-12-09. Levels exactly as -ATR600. On 1-minute closes after
+the break of the major level L (`signals._a_u` / `_c_u`, `params.uEntry`):
+
+- **way 1 - price closed back past L** (under it for A, over it for C): the pullback must also reach
+  within **0.15% of the 21 EMA** (EMA 1,000 -> a close at 1,001.50 or lower for A; through the EMA
+  counts), then the first **1-minute close back past L** is the entry, ATM option at that close;
+- **way 2 - price never closed back past L**: the first **1-minute close at or past the 21 EMA**
+  (at or below for A, at or above for C);
+- no kill, no ADR, no pullback-size check; entries till 13:00; one trade a stock a day; 3 open.
+
+**SL:** the stock's 5-min ATR(14) at the entry, straight in premium points - but never more than
+**Rs 1,000 a lot**: over it, points = 1,000 / qty rounded down to the contract's price step (lot 300:
+3.30), the quantity unchanged (`risk.atrMaxRiskRupees`, `atr_stop.plan`). Then ATR600's exit. Book
+`atr600-u`. `tests/test_atr600u.py`.
+
+**Day check:** `python run.py daycheck --day 2026-12-09` replays ATR600U on just the stocks the desk
+traded that day, checks the desk's recorded prices and ATR against the archive, and saves it all in
+Mongo `day_checks` (`daycheck.py`).
 
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
@@ -655,6 +677,7 @@ python tests/test_bollinger.py    A/B/C-BB5/-BB15: middle band check, 60-min wai
 python tests/test_costs.py        realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_a_rebreak.py    A-RB: re-break after the retrace / 5-min close over the EMA, no kill
 python tests/test_c_rebreak.py    C-RB mirror + A-RBF / C-RBF (full-ATR stop, monthly top-up)
+python tests/test_atr600u.py      ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
 python tests/test_atr_full.py     A/B/C-ATRF: ATR600 with SL = the full 5-min ATR
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```

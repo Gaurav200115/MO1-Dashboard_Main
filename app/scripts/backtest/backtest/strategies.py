@@ -1023,6 +1023,45 @@ BREAKDOWN_RETRACE_21EMA_RBF = {
     "risk": dict(ATRF_RISK),
 }
 
+# ATR600U (2026-12-09, as Gaurav specified it and named it). Backtest only, A and C (book of its own,
+# together or alone). Levels exactly as -ATR600 (previous session's pivots + OI, 5x skew). The entry,
+# on 1-minute closes after the break of the major level L (signals._a_u / _c_u):
+#   way 1  price closed back past L: the pullback must reach within 0.15% of the 21 EMA (or through
+#          it), then the first 1-minute close back past L is the entry (ATM option, at that close);
+#   way 2  price never closed back past L: the first 1-minute close at (or past) the 21 EMA.
+# No kill; till 13:00. SL = the stock's 5-min ATR(14) at the entry, straight in premium points, but
+# never more than Rs 1,000 a lot: over it, points = 1,000 / qty rounded down to the price step (lot
+# 300: 3.30). Then ATR600's exit: cost at +900, +600 locked at +1,200, every +600 after.
+U_TAG = "ATR600U: re-break / 1-min close at the EMA, zone 0.15%, SL 5-min ATR capped Rs 1,000"
+U_PARAMS = dict(PIVOT_SKEW_PARAMS, uEntry=True, uZonePct=0.15)
+U_RISK = dict(ATR600_RISK, atrStopDivisor=1, atrMaxRiskRupees=1000)
+BREAKOUT_RETRACE_21EMA_U = {
+    "id": "breakout-retrace-21ema-atr600u",
+    "version": 1,
+    "name": f"Level Break -> 21 EMA Retrace [{U_TAG}]",
+    "backtestOnly": True,
+    "book": "atr600-u",
+    "setups": ["A-ATR600U"],
+    "setupLabels": {"A-ATR600U": f"Break & retrace [{U_TAG}]"},
+    "sides": {"A-ATR600U": "LONG"},
+    "legs": {"A-ATR600U": "A"},
+    "params": dict(U_PARAMS),
+    "risk": dict(U_RISK),
+}
+BREAKDOWN_RETRACE_21EMA_U = {
+    "id": "breakdown-retrace-21ema-atr600u",
+    "version": 1,
+    "name": f"Support Break -> 21 EMA Retrace (Short) [{U_TAG}]",
+    "backtestOnly": True,
+    "book": "atr600-u",
+    "setups": ["C-ATR600U"],
+    "setupLabels": {"C-ATR600U": f"Breakdown & retrace [{U_TAG}]"},
+    "sides": {"C-ATR600U": "SHORT"},
+    "legs": {"C-ATR600U": "C"},
+    "params": dict(U_PARAMS),
+    "risk": dict(U_RISK),
+}
+
 # The ATR600 rule on the stock itself (2026-12-04, as Gaurav specified it): A, B and C exactly as
 # -ATR600 enters them, but the trade buys the stock (long) or sells it short (short), intraday on
 # 5x margin. Backtest only; cash.py has the sizing. Stop = the stock's 5-min ATR(14) per share, never
@@ -1189,7 +1228,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       BREAKOUT_RETRACE_21EMA_BB5, BREAKDOWN_RETRACE_21EMA_BB5,
                       BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15,
                       BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF,
-                      BREAKDOWN_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_RBF, BREAKDOWN_RETRACE_21EMA_RBF)
+                      BREAKDOWN_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_RBF, BREAKDOWN_RETRACE_21EMA_RBF,
+                      BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1292,7 +1332,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF, -ATR600U) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

@@ -234,7 +234,7 @@ def _seed_closes(conn, day, prev, symbols, period, interval):
     return out
 
 
-def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None):
+def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None):
     """Replays one session. Returns (closed_positions, notes).
 
     `setups` limits which legs may fire, as {strategy id: {setup ids}}. Left out,
@@ -288,6 +288,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         full = db.OPTION_SERIES_PER_DAY
         plans = _session_plans(conn, day, prev, strategies, universe)
     symbols = sorted({s for by_symbol in plans.values() for s in by_symbol})
+    # The day check (daycheck.py): only the stocks the desk traded that day.
+    if only_symbols is not None:
+        symbols = [s for s in symbols if s in set(only_symbols)]
     notes["symbols"] = len(symbols)
     if not symbols:
         return [], notes
@@ -705,6 +708,11 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
         notes["skipped"]["no at-the-money strike at the entry minute"] += 1
         return None
     strike, entry_bar = picked
+    # ATR600U: a capped stop is rounded down to this contract's own price step (0.05, or 0.01 on
+    # a few) now that the contract is known.
+    if atr_plan is not None and atr_plan.get("capped"):
+        atr_plan = atr_stop.plan(atr, plan.lot_size * leg_risk["lots"], leg_risk,
+                                 tick=contract_tick(by_strike.get(strike, {}).values()))
 
     # -OEMA: setup A enters only while the option it would buy trades above its
     # own 1-minute 21 EMA. Checked once, here; failing it spends the setup.
