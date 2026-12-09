@@ -290,6 +290,107 @@ def _c_rebreak(plan, state, params, ltp, ema, last_bar_close, at, entries_open, 
         crossed_at=state.broke_at, at=at, adr=rule.record())
 
 
+def _u_zone_long(ltp, ema, pct):
+    """ATR600U: has the pullback come down to within `pct`% of the 21 EMA (or through it)?
+    EMA 1,000 at 0.15% -> a close at 1,001.50 or lower."""
+    return ltp <= ema * (1 + pct / 100)
+
+
+def _u_zone_short(ltp, ema, pct):
+    """The short's mirror: a close at 998.50 or higher on an EMA of 1,000."""
+    return ltp >= ema * (1 - pct / 100)
+
+
+def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
+    """Setup A of ATR600U (uEntry - Gaurav, 2026-12-09). After the break of the major resistance L,
+    on 1-minute closes:
+
+      way 1  price has closed back under L: the pullback must also have reached the 21 EMA - a close
+             within 0.15% of it (or through it) - then the first 1-minute close above L is the entry;
+      way 2  price never closed under L: the entry is the first 1-minute close at or below the
+             21 EMA.
+
+    No kill, no pullback-size check, no ADR: only an entry or the entry cutoff ends it.
+    """
+    level = resistance.pivot_value
+    if ltp < level:
+        state.rb_went_below = True
+    state.rb_low = ltp if state.rb_low is None else min(state.rb_low, ltp)
+    if ema is None:
+        state.note = "EMA warming"
+        return None
+    pct = params["uZonePct"]
+    if state.phase_a == "crossed" and _u_zone_long(ltp, ema, pct):
+        state.phase_a = "retraced"
+        state.zone_at = at
+
+    if state.rb_went_below:
+        if state.phase_a != "retraced":
+            state.note = f"back under the level, waiting for a close within {pct:g}% of the EMA"
+            return None
+        if ltp <= level:
+            state.note = f"retraced, waiting for a 1-min close above {level:.2f}"
+            return None
+        path = "re-break"
+    else:
+        if ltp > ema:
+            state.note = "above the level, waiting for a 1-min close at or below the 21 EMA"
+            return None
+        path = "ema-close"
+
+    if not (entries_open and _a_open(params, at) and _can_trade_a(state, params)):
+        return None
+    state.phase_a = "spent"
+    low = state.rb_low
+    return Signal(
+        setup="A", symbol=plan.symbol, spot=ltp, ema=ema, level=resistance, basis=None,
+        retracement={"extreme": low, "emaGapPct": abs(low - ema) / ema * 100,
+                     "at": state.zone_at or at, "turnPct": (ltp - low) / low * 100, "path": path},
+        crossed_at=state.crossed_at, at=at, adr=rule.record())
+
+
+def _c_u(plan, state, params, ltp, ema, at, entries_open, rule, support):
+    """Setup C of ATR600U: _a_u's mirror. After the break of the major support L, on 1-minute
+    closes: way 1 - price closed back above L and the rally reached within 0.15% of the 21 EMA (or
+    through it), then the first 1-minute close below L; way 2 - price never closed above L, the
+    first 1-minute close at or above the 21 EMA. No kill."""
+    level = support.pivot_value
+    if ltp > level:
+        state.rc_went_above = True
+    state.rc_high = ltp if state.rc_high is None else max(state.rc_high, ltp)
+    if ema is None:
+        state.note = "EMA warming"
+        return None
+    pct = params["uZonePct"]
+    if state.phase_c == "broken" and _u_zone_short(ltp, ema, pct):
+        state.phase_c = "retraced"
+        state.zone_high_at = at
+
+    if state.rc_went_above:
+        if state.phase_c != "retraced":
+            state.note = f"back above the level, waiting for a close within {pct:g}% of the EMA"
+            return None
+        if ltp >= level:
+            state.note = f"rallied, waiting for a 1-min close below {level:.2f}"
+            return None
+        path = "re-break"
+    else:
+        if ltp < ema:
+            state.note = "below the level, waiting for a 1-min close at or above the 21 EMA"
+            return None
+        path = "ema-close"
+
+    if not (entries_open and _can_trade(state, params)):
+        return None
+    state.phase_c = "spent"
+    high = state.rc_high
+    return Signal(
+        setup="C", symbol=plan.symbol, spot=ltp, ema=ema, level=support, basis=None,
+        retracement={"extreme": high, "emaGapPct": abs(high - ema) / ema * 100,
+                     "at": state.zone_high_at or at, "turnPct": (high - ltp) / high * 100, "path": path},
+        crossed_at=state.broke_at, at=at, adr=rule.record())
+
+
 def _retraced(state, ltp, rule):
     """Did price actually come back down to the EMA, as opposed to the EMA rising to
     meet a price that never moved? Measured against the high since the break,
@@ -384,8 +485,14 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
             state.phase_a = "crossed"
             state.crossed_at = at
             state.high_since_cross = ltp
-            if params.get("aRebreak"):
+            if params.get("aRebreak") or params.get("uEntry"):
                 _rb_reset(state, at, params)
+        elif state.phase_a in ("crossed", "retraced") and params.get("uEntry"):
+            # ATR600U: re-break after the retrace, or a 1-min close at the EMA (_a_u). No kill.
+            state.high_since_cross = max(state.high_since_cross, ltp)
+            signal = _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance)
+            if signal is not None:
+                return signal
         elif state.phase_a in ("crossed", "retraced") and params.get("aRebreak"):
             # A-RB: the re-break version - no kill, its own entry (_a_rebreak).
             state.high_since_cross = max(state.high_since_cross, ltp)
@@ -509,8 +616,14 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
             state.phase_c = "broken"
             state.broke_at = at
             state.low_since_break = ltp
-            if params.get("cRebreak"):
+            if params.get("cRebreak") or params.get("uEntry"):
                 _rc_reset(state, at, params)
+        elif state.phase_c in ("broken", "retraced") and params.get("uEntry"):
+            # ATR600U: the mirror (_c_u). No kill.
+            state.low_since_break = min(state.low_since_break, ltp)
+            signal = _c_u(plan, state, params, ltp, ema, at, entries_open, rule, short_basis)
+            if signal is not None:
+                return signal
         elif state.phase_c in ("broken", "retraced") and params.get("cRebreak"):
             # C-RB: the re-break version - no kill, its own entry (_c_rebreak).
             state.low_since_break = min(state.low_since_break, ltp)

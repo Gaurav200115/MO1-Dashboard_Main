@@ -84,6 +84,11 @@ Every command that replays takes --setups, defaulting to all of them:
                       touch the 21 EMA, then a 5-min close over it - backtest only
     --setups C-RB     the mirror for C (1-min close back under the support / 5-min
                       close under the EMA); runs with A-RB or alone - backtest only
+    --setups A-ATR600U C-ATR600U
+                      ATR600U: back past the level -> retrace within 0.15% of the
+                      21 EMA, then a 1-min close back over it; never back -> a
+                      1-min close at the EMA. SL 5-min ATR capped Rs 1,000 a lot,
+                      ATR600 exit - backtest only
     --setups A-RBF C-RBF
                       A-RB / C-RB entries with ATRF's risk (SL = full 5-min ATR)
                       and +Rs 35,000 a month on a capital run - backtest only
@@ -92,7 +97,11 @@ Every command that replays takes --setups, defaulting to all of them:
                       5-min ATR (>= 0.3%), sized within free margin (use
                       --capital 20000) - backtest only
 
-`levels` and `session` print and store nothing. `now` and `queue` write to Mongo.
+    daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
+                      ATR600U (or --setups) replayed on just those - saved in Mongo
+                      day_checks
+
+`levels` and `session` print and store nothing. `now`, `queue` and `daycheck` write to Mongo.
 """
 import argparse
 import datetime as dt
@@ -317,6 +326,25 @@ def cmd_session(args):
     return 0
 
 
+# ---------------- the day check ----------------
+
+def cmd_daycheck(args):
+    """The stocks the desk traded on --day: its numbers against the archive, and a rule (ATR600U by
+    default) replayed on just those stocks. Saved in Mongo `day_checks` (daycheck.py)."""
+    from backtest import daycheck
+    results = _results()
+    mongo = results.client()
+    try:
+        with archive.connect() as conn:
+            doc = daycheck.run(conn, results.database(mongo), args.day, args.setups, args.symbols,
+                               S.GATE_FLOORS)
+    finally:
+        mongo.close()
+    print("\n".join(daycheck.summary_lines(doc)))
+    print("\nsaved in Mongo day_checks, id " + doc["_id"])
+    return 0
+
+
 # ---------------- a range ----------------
 
 def _lot_step(args):
@@ -458,6 +486,13 @@ def main():
     p.add_argument("--day", type=_date, required=True)
     p.add_argument("--setups", nargs="+", default=DEFAULT_SETUPS, choices=ALL_SETUPS)
     p.set_defaults(fn=cmd_session)
+
+    p = sub.add_parser("daycheck")
+    p.add_argument("--day", type=_date, required=True)
+    p.add_argument("--setups", nargs="+", default=["A-ATR600U", "C-ATR600U"], choices=ALL_SETUPS)
+    p.add_argument("--symbols", nargs="+", default=None,
+                   help="default: the stocks the desk traded that day")
+    p.set_defaults(fn=cmd_daycheck)
 
     for name, fn in (("queue", cmd_queue), ("now", cmd_now)):
         p = sub.add_parser(name)

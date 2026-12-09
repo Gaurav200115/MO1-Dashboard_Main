@@ -1726,6 +1726,50 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "atr600-rebreak-full",
     tag: "Re-break · SL full ATR",
   },
+
+  /*
+   * ATR600U (2026-12-09, Gaurav's spec and name). Levels as -ATR600. On 1-minute closes after the
+   * break of the major level: if price closed back past the level, the pullback must reach within
+   * 0.15% of the 21 EMA (or through it), then the first 1-min close back past the level is the entry;
+   * if it never did, the first 1-min close at (or past) the 21 EMA. No kill, till 13:00. SL = the
+   * stock's 5-min ATR in premium points, capped at ₹1,000 a lot (points = 1,000 / qty, rounded down).
+   * ATR600's exit. A and C, together or alone.
+   *
+   * Python: `BREAKOUT_RETRACE_21EMA_U` / `BREAKDOWN_RETRACE_21EMA_U` in backtest/strategies.py, the
+   * entries in backtest/signals.py `_a_u` / `_c_u`; tests/test_atr600u.py checks these entries match.
+   */
+  {
+    setup: "A-ATR600U",
+    strategy: "breakout-retrace-21ema-atr600u",
+    strategyName: "Level Break → 21 EMA Retrace [ATR600U: re-break / 1-min close at the EMA, zone 0.15%, SL 5-min ATR capped Rs 1,000]",
+    version: 1,
+    label: "Break & retrace (ATR600U)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "After the break: back under the level -> retrace within 0.15% of the 21 EMA, enter on a 1-min close above " +
+      "the level; never back under -> enter on a 1-min close at or below the 21 EMA. SL = 5-min ATR, max ₹1,000. " +
+      "ATR600 exit, till 13:00.",
+    backtestOnly: true,
+    book: "atr600-u",
+    tag: "ATR600U",
+  },
+  {
+    setup: "C-ATR600U",
+    strategy: "breakdown-retrace-21ema-atr600u",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [ATR600U: re-break / 1-min close at the EMA, zone 0.15%, SL 5-min ATR capped Rs 1,000]",
+    version: 1,
+    label: "Breakdown & retrace (ATR600U)",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "After the breakdown: back above the level -> rally within 0.15% of the 21 EMA, enter on a 1-min close below " +
+      "the level; never back above -> enter on a 1-min close at or above the 21 EMA. SL = 5-min ATR, max ₹1,000. " +
+      "ATR600 exit, till 13:00.",
+    backtestOnly: true,
+    book: "atr600-u",
+    tag: "ATR600U",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -1760,7 +1804,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF, -ATR600U) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }

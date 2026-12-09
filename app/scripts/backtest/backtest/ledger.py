@@ -44,7 +44,7 @@ from . import charges
 LOT_STEP_RUPEES = 35000
 
 # Risk amounts quoted per lot, scaled with the lot count.
-_PER_LOT_RUPEES = ("rupeesPerTrade", "minRiskRupees", "maxRiskRupees")
+_PER_LOT_RUPEES = ("rupeesPerTrade", "minRiskRupees", "maxRiskRupees", "atrMaxRiskRupees")
 
 
 def scale_risk(risk, lots):
