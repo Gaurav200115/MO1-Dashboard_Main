@@ -62,6 +62,18 @@ export interface SymbolState {
   zoneHigh: number | null;
   zoneHighAt: number | null;
 
+  /*
+   * ATR600U (`uEntry`, long v13 / short v9) - setup A: has a 1-minute close been back under the
+   * level since the break (way 1), the lowest close since the break, and has a close been above
+   * the 21 EMA since the break (way 2's real pullback). Setup C: the mirror.
+   */
+  uWentBelow: boolean;
+  uLow: number | null;
+  uAboveEma: boolean;
+  uWentAbove: boolean;
+  uHigh: number | null;
+  uBelowEma: boolean;
+
   lastLtp: number | null;
   tradesToday: number;
   /** Why the last evaluation did not produce a signal, for the status panel. */
@@ -83,6 +95,8 @@ export interface Signal {
   at: number;
   /** ADR-measured rules: the stock's ADR and the bands it set. Null under the percent rule. */
   adr: TradeAdr | null;
+  /** ATR600U only: the re-break (way 1) or the close at the EMA (way 2). */
+  path?: "re-break" | "ema-close";
 }
 
 /**
@@ -116,6 +130,12 @@ export function initialState(plan: SymbolPlan): SymbolState {
     zoneHighAt: null,
     phaseB: plan.majorSupport ? "watching" : "idle",
     below,
+    uWentBelow: false,
+    uLow: null,
+    uAboveEma: false,
+    uWentAbove: false,
+    uHigh: null,
+    uBelowEma: false,
     lastLtp: null,
     tradesToday: 0,
     note: null,
@@ -173,6 +193,19 @@ export function evaluateSymbol(input: EvaluateInput): Signal | null {
       state.crossedAt = at;
       state.crossPrice = ltp;
       state.highSinceCross = ltp;
+      if (params.uEntry) {
+        state.uWentBelow = false;
+        state.uLow = null;
+        state.zoneLow = null;
+        state.zoneAt = null;
+        // The break minute's own close counts towards way 2's "closed above the EMA first".
+        state.uAboveEma = ema != null && ltp > ema;
+      }
+    } else if ((state.phaseA === "crossed" || state.phaseA === "retraced") && params.uEntry) {
+      // Long v13: ATR600U - the re-break after the retrace, or a 1-min close at the EMA. No kill.
+      state.highSinceCross = Math.max(state.highSinceCross, ltp);
+      const signal = stepAU(input, resistance, rule);
+      if (signal) return signal;
     } else if (state.phaseA === "crossed" || state.phaseA === "retraced") {
       state.highSinceCross = Math.max(state.highSinceCross, ltp);
 
@@ -335,6 +368,18 @@ export function evaluateSymbol(input: EvaluateInput): Signal | null {
       state.phaseC = "broken";
       state.brokeAt = at;
       state.lowSinceBreak = ltp;
+      if (params.uEntry) {
+        state.uWentAbove = false;
+        state.uHigh = null;
+        state.zoneHigh = null;
+        state.zoneHighAt = null;
+        state.uBelowEma = ema != null && ltp < ema;
+      }
+    } else if ((state.phaseC === "broken" || state.phaseC === "retraced") && params.uEntry) {
+      // Short v9: ATR600U, the mirror of the long's. No kill.
+      state.lowSinceBreak = Math.min(state.lowSinceBreak, ltp);
+      const signal = stepCU(input, shortBasis, rule);
+      if (signal) return signal;
     } else if (state.phaseC === "broken" || state.phaseC === "retraced") {
       state.lowSinceBreak = Math.min(state.lowSinceBreak, ltp);
 
@@ -404,6 +449,159 @@ export function evaluateSymbol(input: EvaluateInput): Signal | null {
   }
 
   return fired;
+}
+
+/*
+ * ATR600U - setups A and C from long v13 / short v9 (Gaurav, 2026-12-09 / 10). Mirrors the
+ * backtest's signals._a_u / _c_u line for line. Fed one 1-minute close at a time (signalOn
+ * "minute-close"), from the minute after the break:
+ *
+ *   way 1  price has closed back past the level L: the pullback must also have reached the 21 EMA
+ *          - a close within `uZonePct` (0.15%) of it, or through it, in either order - then the
+ *          first 1-minute close past L again is the entry;
+ *   way 2  price never closed back past L: the entry is the first 1-minute close at the 21 EMA
+ *          (at or under it for A, at or over it for C) - once a close since the break, the break
+ *          minute's included, has been on the far side of it (`uPullbackFirst`). That keeps a
+ *          stock that opens over the level but under yesterday's EMA from being bought at 09:16.
+ *
+ * No kill, no pullback-size check, no ADR: only an entry or the 13:00 cutoff ends it. A worked
+ * example, A on a level of 1,000: break at 1,004 (EMA 998) -> close 999 (back under, and within
+ * 0.15% of the EMA) -> close 1,001 = entry, way 1. Or: break at 1,004 (EMA 998), never under 1,000,
+ * EMA rises to 1,002, close 1,001.80 = entry, way 2 (1,004 was the close above the EMA).
+ */
+
+/** Has the pullback come down to within `pct`% of the 21 EMA, or through it? EMA 1,000 at 0.15%: 1,001.50 or lower. */
+function uZoneLong(ltp: number, ema: number, pct: number): boolean {
+  return ltp <= ema * (1 + pct / 100);
+}
+
+/** The short's mirror: 998.50 or higher on an EMA of 1,000. */
+function uZoneShort(ltp: number, ema: number, pct: number): boolean {
+  return ltp >= ema * (1 - pct / 100);
+}
+
+function stepAU(input: EvaluateInput, resistance: ConfirmedLevel, rule: Ruler): Signal | null {
+  const { plan, state, params, ltp, ema, at } = input;
+  const level = resistance.pivotValue;
+  if (ltp < level) state.uWentBelow = true;
+  state.uLow = state.uLow == null ? ltp : Math.min(state.uLow, ltp);
+  if (ema == null) {
+    state.note = "EMA warming";
+    return null;
+  }
+  if (ltp > ema) state.uAboveEma = true;
+  const pct = params.uZonePct ?? 0.15;
+  if (state.phaseA === "crossed" && uZoneLong(ltp, ema, pct)) {
+    state.phaseA = "retraced";
+    state.zoneAt = at;
+  }
+
+  let path: "re-break" | "ema-close";
+  if (state.uWentBelow) {
+    if (state.phaseA !== "retraced") {
+      state.note = `back under the level, waiting for a close within ${pct}% of the EMA`;
+      return null;
+    }
+    if (ltp <= level) {
+      state.note = `retraced, waiting for a 1-min close above ${level.toFixed(2)}`;
+      return null;
+    }
+    path = "re-break";
+  } else {
+    if (ltp > ema) {
+      state.note = "above the level, waiting for a 1-min close at or below the 21 EMA";
+      return null;
+    }
+    if (params.uPullbackFirst && !state.uAboveEma) {
+      state.note = "at or under the 21 EMA but no close above it since the break yet";
+      return null;
+    }
+    path = "ema-close";
+  }
+
+  if (!(input.entriesOpen && canTrade(state, params))) return null;
+  state.phaseA = "spent";
+  const low = state.uLow;
+  return {
+    setup: "A",
+    symbol: plan.symbol,
+    spot: ltp,
+    ema,
+    level: resistance,
+    basis: null,
+    retracement: {
+      extreme: low,
+      emaGapPct: (Math.abs(low - ema) / ema) * 100,
+      at: state.zoneAt ?? at,
+      turnPct: ((ltp - low) / low) * 100,
+    },
+    crossedAt: state.crossedAt,
+    at,
+    adr: rule.record(),
+    path,
+  };
+}
+
+function stepCU(input: EvaluateInput, support: ConfirmedLevel, rule: Ruler): Signal | null {
+  const { plan, state, params, ltp, ema, at } = input;
+  const level = support.pivotValue;
+  if (ltp > level) state.uWentAbove = true;
+  state.uHigh = state.uHigh == null ? ltp : Math.max(state.uHigh, ltp);
+  if (ema == null) {
+    state.note = "EMA warming";
+    return null;
+  }
+  if (ltp < ema) state.uBelowEma = true;
+  const pct = params.uZonePct ?? 0.15;
+  if (state.phaseC === "broken" && uZoneShort(ltp, ema, pct)) {
+    state.phaseC = "retraced";
+    state.zoneHighAt = at;
+  }
+
+  let path: "re-break" | "ema-close";
+  if (state.uWentAbove) {
+    if (state.phaseC !== "retraced") {
+      state.note = `back above the level, waiting for a close within ${pct}% of the EMA`;
+      return null;
+    }
+    if (ltp >= level) {
+      state.note = `rallied, waiting for a 1-min close below ${level.toFixed(2)}`;
+      return null;
+    }
+    path = "re-break";
+  } else {
+    if (ltp < ema) {
+      state.note = "below the level, waiting for a 1-min close at or above the 21 EMA";
+      return null;
+    }
+    if (params.uPullbackFirst && !state.uBelowEma) {
+      state.note = "at or over the 21 EMA but no close below it since the break yet";
+      return null;
+    }
+    path = "ema-close";
+  }
+
+  if (!(input.entriesOpen && canTrade(state, params))) return null;
+  state.phaseC = "spent";
+  const high = state.uHigh;
+  return {
+    setup: "C",
+    symbol: plan.symbol,
+    spot: ltp,
+    ema,
+    level: support,
+    basis: null,
+    retracement: {
+      extreme: high,
+      emaGapPct: (Math.abs(high - ema) / ema) * 100,
+      at: state.zoneHighAt ?? at,
+      turnPct: ((high - ltp) / high) * 100,
+    },
+    crossedAt: state.brokeAt,
+    at,
+    adr: rule.record(),
+    path,
+  };
 }
 
 /**

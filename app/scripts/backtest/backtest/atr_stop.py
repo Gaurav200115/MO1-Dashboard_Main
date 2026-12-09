@@ -103,15 +103,34 @@ class AtrClock:
         self._close = bar["close"]
 
 
-def applies(strategy):
-    return strategy["risk"].get("stopBasis") == "atr"
+def _risks(strategy):
+    """The strategy's risk, then each leg's (`legRisk` on top) - the live desk's long v13 stops
+    setup A on the ATR and setup B on its Rs 550, inside one strategy."""
+    yield strategy["risk"]
+    for over in strategy.get("legRisk", {}).values():
+        risk = dict(strategy["risk"])
+        for key, value in over.items():
+            if value is None:
+                risk.pop(key, None)
+            else:
+                risk[key] = value
+        yield risk
+
+
+def applies(strategy, setup=None):
+    """Does this setup stop on the ATR? With no setup: does any leg of the strategy."""
+    if setup is None:
+        return any(r.get("stopBasis") == "atr" for r in _risks(strategy))
+    from .strategies import risk_of
+    return risk_of(strategy, setup).get("stopBasis") == "atr"
 
 
 def in_run(strategies):
-    """(period, interval) when any strategy in the run stops on the ATR, else None."""
+    """(period, interval) when any leg of any strategy in the run stops on the ATR, else None."""
     for strategy in strategies:
-        if applies(strategy):
-            return strategy["risk"]["atrPeriod"], strategy["risk"]["atrIntervalMinutes"]
+        for risk in _risks(strategy):
+            if risk.get("stopBasis") == "atr":
+                return risk["atrPeriod"], risk["atrIntervalMinutes"]
     return None
 
 

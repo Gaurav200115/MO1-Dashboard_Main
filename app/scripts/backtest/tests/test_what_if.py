@@ -92,7 +92,7 @@ def alpha(premium):
 
 def run(stocks, setups):
     strategy_ids, chosen = selection(setups)
-    trades, _ = replay_session(FakeArchive(DAY, stocks), DAY, [S.STRATEGIES[s] for s in strategy_ids],
+    trades, _ = replay_session(FakeArchive(DAY, stocks), DAY, [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids],
                                GATE_FLOORS, setups=chosen)
     return trades
 

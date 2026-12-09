@@ -29,7 +29,10 @@ from backtest.runner import replay_session
 from backtest.strategies import selection
 
 DAY = dt.date(2026, 10, 15)
-LONG, SHORT = S.BREAKOUT_RETRACE_21EMA, S.BREAKDOWN_RETRACE_21EMA
+# The desk's rule up to long v12 / short v8 (frozen in strategies.DESK_V12_*): from v13 / v9 the
+# desk's A and C enter the ATR600U way (tests/test_desk_v13.py), so this file's controls - built
+# on the v12 entry - replay the frozen copy.
+LONG, SHORT = S.DESK_V12_LONG, S.DESK_V12_SHORT
 
 passed, failed = 0, []
 
@@ -105,7 +108,7 @@ def run(stocks, setups):
     """Replays one session with only the named legs allowed to fire."""
     strategy_ids, chosen = selection(setups)
     return replay_session(FakeArchive(DAY, stocks), DAY,
-                          [S.STRATEGIES[s] for s in strategy_ids], GATE_FLOORS,
+                          [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids], GATE_FLOORS,
                           setups=chosen)
 
 

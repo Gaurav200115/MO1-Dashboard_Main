@@ -44,10 +44,10 @@ def check(name, got, want):
 
 # ---------------- the definition ----------------
 
-check("live long v12 and short v8 carry the gate at 20%",
+check("live long v13 and short v9 carry the gate at 20%",
       [(S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKOUT_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"]),
        (S.BREAKDOWN_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"])],
-      [(12, 20), (8, 20)])
+      [(13, 20), (9, 20)])
 check("the frozen backtest variants do not", "maxStepCostOfRiskPct" in S.BREAKOUT_RETRACE_21EMA_SK["params"], False)
 
 
@@ -98,7 +98,7 @@ def alpha(lot, premium):
 def run(stock, setups):
     strategy_ids, chosen = selection(setups)
     return replay_session(FakeArchive(DAY, [stock]), DAY,
-                          [S.STRATEGIES[s] for s in strategy_ids], GATE_FLOORS, setups=chosen)
+                          [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids], GATE_FLOORS, setups=chosen)
 
 
 trades, notes = run(alpha(2425, 3.90), ["A"])

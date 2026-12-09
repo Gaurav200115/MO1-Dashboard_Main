@@ -337,6 +337,24 @@ the break of the major level L (`signals._a_u` / `_c_u`, `params.uEntry`):
 traded that day, checks the desk's recorded prices and ATR against the archive, and saves it all in
 Mongo `day_checks` (`daycheck.py`).
 
+## The desk's A and C are ATR600U from long v13 / short v9 (2026-12-10)
+
+ATR600U went live for **A and C**; **B is unchanged** (its v12 entry, Rs 550 and its ladder). So
+`--setups A B C` is now the backtest of what goes live: A and C enter as A-ATR600U / C-ATR600U with
+one addition, and stop on the capped ATR with ATR600's ladder; B as before.
+
+- **The addition - a real pullback first** (`params.uPullbackFirst`): way 2 counts only once a
+  1-minute close since the break (the break minute's included) has been on the far side of the EMA -
+  above it for A, below it for C. A stock that opens over the level but under yesterday's EMA is no
+  longer bought on its next close (BEL 1 Dec 09:16, ONGC 2 Dec 09:17 in A-ATR600U v1). A-ATR600U /
+  C-ATR600U stay v1, without it.
+- **Per-setup risk:** `strategies.U_ENTRY_PARAMS` (params) and `U_STOP_RISK` (A's / C's `legRisk`),
+  mirrored from registry.ts and compared key by key by `check_against_registry`. `atr_stop.applies`
+  takes the setup, and the ledger scales a `legRisk`'s per-lot rupees (600 ladder, 1,000 cap).
+- **The old desk rule** is frozen as `strategies.DESK_V12_LONG` / `DESK_V12_SHORT` (not selectable)
+  for the tests built on the v12 entry. `tests/test_desk_v13.py`; the live side's
+  `node scripts/test-atr600u-live.mjs` also runs 300 random sessions through both signal machines.
+
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
 Added 2026-12-06 after the backtest-vs-live audit: the archive holds trades, not quotes, so every
@@ -678,6 +696,7 @@ python tests/test_costs.py        realistic costs: spread at close, step-cost ga
 python tests/test_a_rebreak.py    A-RB: re-break after the retrace / 5-min close over the EMA, no kill
 python tests/test_c_rebreak.py    C-RB mirror + A-RBF / C-RBF (full-ATR stop, monthly top-up)
 python tests/test_atr600u.py      ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
+python tests/test_desk_v13.py     the desk's v13 / v9: ATR600U on A and C (+ real pullback first), B unchanged
 python tests/test_atr_full.py     A/B/C-ATRF: ATR600 with SL = the full 5-min ATR
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```

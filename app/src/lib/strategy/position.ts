@@ -1,4 +1,12 @@
-import type { ExitReason, LadderStep, StrategyRisk, StrategyTrade } from "./types";
+import type {
+  ExitReason,
+  LadderStep,
+  SetupId,
+  StrategyDefinition,
+  StrategyRisk,
+  StrategyTrade,
+  TradeTrigger,
+} from "./types";
 
 /**
  * Turning a rupee risk budget into premium levels, and walking the trailing
@@ -55,6 +63,128 @@ export function sizeTrade(entry: number, lotSize: number, risk: StrategyRisk): S
     target: entry + risk.rewardMultiple * riskPerUnit,
     riskCapped,
   };
+}
+
+/** The risk a setup trades under: the strategy's, with that setup's own `legRisk` on top. */
+export function riskFor(strategy: Pick<StrategyDefinition, "risk" | "legRisk">, setup: SetupId): StrategyRisk {
+  const over = strategy.legRisk?.[setup];
+  return over ? { ...strategy.risk, ...over } : strategy.risk;
+}
+
+export type AtrStop = NonNullable<TradeTrigger["atrStop"]>;
+
+/**
+ * The ATR stop for one trade (long v13 / short v9, A and C), from the stock's 5-min ATR at the
+ * entry - the backtest's atr_stop.plan, number for number.
+ *
+ *   points  ATR / divisor (divisor 1: the full ATR), in option premium points
+ *   cap     over `atrMaxRiskRupees` for the trade, the points shrink to cap / qty, rounded DOWN to
+ *           the contract's tick so it never costs more: lot 300 -> 3.333 -> 3.30. Qty unchanged.
+ *
+ * Null with no ATR (fewer than 14 closed bars) - the trade is skipped, never given a made-up stop.
+ */
+export function planAtrStop(
+  atr: number | null,
+  qty: number,
+  risk: StrategyRisk,
+  tick = 0.05
+): AtrStop | null {
+  if (atr == null || !(atr > 0) || qty <= 0) return null;
+  const divisor = risk.atrStopDivisor ?? 1;
+  const atrPoints = atr / divisor;
+  let points = atrPoints;
+  const cap = risk.atrMaxRiskRupees;
+  let capped = false;
+  if (cap != null && points * qty > cap + 1e-9) {
+    points = Math.round(Math.floor(cap / qty / tick + 1e-9) * tick * 1e6) / 1e6;
+    capped = true;
+  }
+  const rupees = points * qty;
+  const fixed = risk.ladderBasis === "fixed";
+  return {
+    atr,
+    period: risk.atrPeriod,
+    divisor,
+    points,
+    rupees,
+    ladderBasis: fixed ? "fixed" : "own-r",
+    ladderRupees: fixed ? risk.rupeesPerTrade : rupees,
+    ...(cap != null ? { capRupees: cap, capped, atrPoints } : {}),
+  };
+}
+
+/**
+ * Sizing under the ATR stop: the stop is the ATR points under the entry, and `riskPerUnit` is
+ * those points - the trade's real risk, which the book checks, the real order's entry room and its
+ * exchange stop all read. The first target is two ladder units up (+1,200 on the 600 ladder).
+ */
+export function sizeAtrTrade(entry: number, lotSize: number, risk: StrategyRisk, stop: AtrStop): Sizing {
+  const qty = lotSize * risk.lots;
+  if (qty <= 0) throw new Error(`Cannot size a trade with qty ${qty}`);
+  const raw = entry - stop.points;
+  const riskCapped = raw <= PREMIUM_FLOOR;
+  return {
+    qty,
+    riskPerUnit: stop.points,
+    stop: riskCapped ? PREMIUM_FLOOR : raw,
+    target: entry + risk.rewardMultiple * (stop.ladderRupees / qty),
+    riskCapped,
+  };
+}
+
+/**
+ * Premium per unit one rung of a trade's ladder is worth: the fixed 600 over the lot on the ATR
+ * legs, the trade's own risk per unit on every other.
+ */
+export function ladderUnit(trade: Pick<StrategyTrade, "riskPerUnit" | "qty" | "trigger">): number {
+  const atr = trade.trigger?.atrStop;
+  return atr && atr.ladderBasis === "fixed" ? atr.ladderRupees / trade.qty : trade.riskPerUnit;
+}
+
+/**
+ * The verdict for an open trade, on its own ladder. A trade on the ATR stop's fixed ladder steps
+ * in its 600 unit (its stop is the ATR, so the two differ); every other trade exactly as
+ * `evaluate`. A stop hit after the move to cost is a "breakeven".
+ */
+export function evaluateTrade(
+  trade: Pick<
+    StrategyTrade,
+    "buy" | "qty" | "step" | "stop" | "target" | "riskPerUnit" | "status" | "trigger" | "breakevenAt"
+  >,
+  last: number,
+  risk: StrategyRisk,
+  at: number
+): Verdict {
+  const atr = trade.trigger?.atrStop;
+  const fixed = atr != null && atr.ladderBasis === "fixed";
+  const verdict = fixed
+    ? evaluate({ ...trade, riskPerUnit: ladderUnit(trade) }, last, { ...risk, rupeesPerTrade: atr.ladderRupees }, at)
+    : evaluate(trade, last, risk, at);
+  if (
+    verdict.action === "exit" &&
+    verdict.reason === "stop" &&
+    trade.breakevenAt != null &&
+    trade.stop === trade.buy.price
+  ) {
+    return { action: "exit", reason: "breakeven" };
+  }
+  return verdict;
+}
+
+/**
+ * The move to cost (`breakevenAtR`, the ATR legs: 1.5 ladder units = +900): once the premium has
+ * reached it, the stop goes to the entry price. Only ever raises the stop, so after the first rung
+ * has put it at +600 this does nothing. Read after the ladder, as the backtest does. Returns the
+ * new stop, or null when nothing moves.
+ */
+export function breakevenStop(
+  trade: Pick<StrategyTrade, "buy" | "stop" | "riskPerUnit" | "qty" | "trigger">,
+  last: number,
+  risk: StrategyRisk
+): number | null {
+  const multiple = risk.breakevenAtR;
+  if (multiple == null || trade.stop >= trade.buy.price) return null;
+  return last >= trade.buy.price + multiple * ladderUnit(trade) ? trade.buy.price : null;
 }
 
 /**

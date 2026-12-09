@@ -60,9 +60,17 @@ def scale_risk(risk, lots):
 
 
 def scale_strategy(strategy, lots):
-    """The rule with its risk at `lots`. Its per-leg overrides (`legRisk`) carry no
-    rupee amounts, so they apply on top unchanged."""
-    return strategy if lots == 1 else dict(strategy, risk=scale_risk(strategy["risk"], lots))
+    """The rule with its risk at `lots`. A per-leg override (`legRisk`) that quotes a
+    rupee amount per lot - the live desk's v13 / v9 A and C: Rs 600 ladder, Rs 1,000
+    stop cap - is scaled the same way; its other keys apply on top unchanged."""
+    if lots == 1:
+        return strategy
+    out = dict(strategy, risk=scale_risk(strategy["risk"], lots))
+    if strategy.get("legRisk"):
+        out["legRisk"] = {
+            leg: {k: (v * lots if k in _PER_LOT_RUPEES and v is not None else v) for k, v in over.items()}
+            for leg, over in strategy["legRisk"].items()}
+    return out
 
 
 def premium_of(position):

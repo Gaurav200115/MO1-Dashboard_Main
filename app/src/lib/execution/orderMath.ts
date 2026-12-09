@@ -32,7 +32,10 @@ function toPaise(x: number): number {
 
 /**
  * How far above the ask an entry may pay: 0.3R (165 on the desk's 550), at least
- * one tick. One IOC at this limit, and no chase.
+ * one tick. One IOC at this limit, and no chase. R is the trade's own risk per
+ * unit: from long v13 / short v9 setups A and C stop on the stock's 5-min ATR
+ * (max 1,000 a lot), so their room is 0.3 of that - up to 300 (Gaurav, 2026-12-10:
+ * "0.3R of the new risk").
  *
  * History. 18 Nov: an IOC at exactly the ask was cancelled whenever the offer
  * moved a step before the order arrived. Then 1% of room capped at 0.1R, with
