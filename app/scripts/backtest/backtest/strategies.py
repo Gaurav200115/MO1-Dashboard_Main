@@ -1240,6 +1240,59 @@ def _pivot_cont(divisor):
 
 PIVOT_CONT_RULES = (_pivot_cont(1), _pivot_cont(2))
 
+
+# Opened below P, 1-minute close below S1 -> ATM put (2026-12-10, Gaurav's rule). Backtest only; its
+# own replay in open_s1.py, whose docstring has the full rule. Stocks, daily Fibonacci P and S1 (no
+# OI confirmation). The stock opens below P and above S1 (a gap under S1 = no trade); the first 1-min
+# close below S1 buys the ATM put, 1 lot. Stop Rs 600 a lot; 1:1 trail with no fixed target: +600 ->
+# cost, +1,200 -> +600, then every +600. One trade a stock a day, no limit on trades open at once
+# (the capital ledger decides), square-off 15:15. Two versions, each run alone: entries till 09:30
+# (S1-0930) or till 09:45 (S1-0945); running trades keep trailing after the cutoff.
+OPEN_S1_TAG = "Open < P, 1-min close < S1, SL 600, 1:1 trail"
+
+
+def _open_s1(cutoff):
+    hhmm = cutoff.replace(":", "")
+    setup = f"S1-{hhmm}"
+    return {
+        "id": f"open-below-p-s1-break-{hhmm}",
+        "version": 1,
+        "name": f"Opened below P -> 1-min close below S1 (Short), entries till {cutoff} [{OPEN_S1_TAG}]",
+        "backtestOnly": True,
+        "standalone": True,
+        "replay": "open-s1",
+        "book": "open-s1",
+        "setups": [setup],
+        "setupLabels": {setup: f"Open below P, S1 break till {cutoff}"},
+        "sides": {setup: "SHORT"},
+        "params": {
+            "pivots": "fibonacci",
+            "openBelow": "P",
+            "openAbove": "S1",
+            "breakLevel": "S1",
+            "breakOn": "1-minute close",
+            "entryCutoffIst": cutoff,        # exclusive: the candle starting the minute before is the last
+            "flattenIst": "15:15",
+            "maxOpenTrades": None,
+            "maxTradesPerSymbolPerDay": 1,
+            "minStrikeOiShare": SHARED_PARAMS["minStrikeOiShare"],
+        },
+        "risk": {
+            "rupeesPerTrade": 600,
+            "lots": 1,
+            "moneyness": "ATM",
+            # 1:1 ladder: first rung at +1R puts the stop at cost (lock 0), then one rung behind.
+            "rewardMultiple": 1,
+            "trailStartMultiple": 1,
+            "trailLockMultiple": 0,
+            "trail": "ladder",
+        },
+    }
+
+
+OPEN_S1_0930 = _open_s1("09:30")
+OPEN_S1_0945 = _open_s1("09:45")
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M,
                   BREAKOUT_RETRACE_21EMA_ADR, BREAKDOWN_RETRACE_21EMA_ADR,
                   BREAKOUT_RETRACE_21EMA_PB, BREAKDOWN_RETRACE_21EMA_PB,
@@ -1265,7 +1318,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15,
                       BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF,
                       BREAKDOWN_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_RBF, BREAKDOWN_RETRACE_21EMA_RBF,
-                      BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U)
+                      BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
+                      OPEN_S1_0930, OPEN_S1_0945)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
