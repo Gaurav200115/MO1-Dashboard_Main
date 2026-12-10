@@ -355,6 +355,21 @@ one addition, and stop on the capped ATR with ATR600's ladder; B as before.
   for the tests built on the v12 entry. `tests/test_desk_v13.py`; the live side's
   `node scripts/test-atr600u-live.mjs` also runs 300 random sessions through both signal machines.
 
+### Long v14 / short v10 (2026-12-10): the wick rule
+
+A candle closing past the level while its wick still touches it is **not a break** (POWERINDIA and
+SBIN on 10 Dec closed 0.01% over R2 with their lows through it). With `params.uWickClear` the
+**break of the level and way 1's re-break** need the whole 1-minute candle past it: for A the bar's
+**low** above L as well as its close, for C the **high** below L. A low exactly on L touches it.
+Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not have it.
+
+- `evaluate_symbol(..., low=, high=)`: the runner and the day check pass each 1-minute bar's low and
+  high. Left out, the bar is its close alone, so every rule without `uWickClear` reads as before.
+- The desk builds the low / high from its ticks (`minuteClose.ts`); the archive's bars are the
+  exchange's, so a print between two ticks can make the desk's low a little higher than the archive's.
+- v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
+  `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
+
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
 Added 2026-12-06 after the backtest-vs-live audit: the archive holds trades, not quotes, so every
@@ -697,6 +712,7 @@ python tests/test_a_rebreak.py    A-RB: re-break after the retrace / 5-min close
 python tests/test_c_rebreak.py    C-RB mirror + A-RBF / C-RBF (full-ATR stop, monthly top-up)
 python tests/test_atr600u.py      ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
 python tests/test_desk_v13.py     the desk's v13 / v9: ATR600U on A and C (+ real pullback first), B unchanged
+python tests/test_desk_v14.py     the desk's v14 / v10: the wick rule on A's and C's break and re-break
 python tests/test_atr_full.py     A/B/C-ATRF: ATR600 with SL = the full 5-min ATR
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```

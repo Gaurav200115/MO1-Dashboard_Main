@@ -161,7 +161,8 @@ def trace(conn, day, prev, strategies, plans, symbols, bars, cutoff):
                 state = states[st["id"]]
                 legs = {leg_of(st, s) for s in st["setups"]}
                 signal = evaluate_symbol(plans[st["id"]][symbol], state, st["params"], bar["close"],
-                                         clock.value, clock.last_bar_close, minute, minute.time() < cutoff, legs)
+                                         clock.value, clock.last_bar_close, minute, minute.time() < cutoff, legs,
+                                         low=bar.get("low"), high=bar.get("high"))
                 leg = "A" if "A" in legs else "C"
                 now = (state.phase_a, state.rb_went_below, state.note) if leg == "A" else \
                       (state.phase_c, state.rc_went_above, state.note)

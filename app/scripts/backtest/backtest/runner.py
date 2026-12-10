@@ -28,7 +28,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, cash, charges, costs, db, oi_levels, orb, orb30, pivot_continuation, pullback_stop, what_if
+from . import atr_stop, cash, charges, costs, db, oi_levels, open_s1, orb, orb30, pivot_continuation, pullback_stop, what_if
 from .adr import adr_pct
 from .ledger import Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -258,6 +258,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # The NIFTY 30-minute opening range at 40% (orb30.py): its own replay too.
     if strategies[0].get("replay") == "orb30":
         return orb30.replay_session(conn, day, strategies[0], log=log, ledger=ledger)
+    # Opened below P, 1-min close below S1 (open_s1.py): stocks, its own replay too.
+    if strategies[0].get("replay") == "open-s1":
+        return open_s1.replay_session(conn, day, strategies[0], floors, log=log, ledger=ledger)
 
     notes = {"signals": 0, "rejected": defaultdict(int), "skipped": defaultdict(int),
              "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
@@ -552,7 +555,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 clock = clocks[symbol]
                 signal = evaluate_symbol(
                     plans[sid][symbol], state, strategy["params"], bar["close"],
-                    clock.value, clock.last_bar_close, minute, entries_open, allowed)
+                    clock.value, clock.last_bar_close, minute, entries_open, allowed,
+                    low=bar.get("low"), high=bar.get("high"))
                 if signal is None:
                     continue
                 # NIFTY legs: the leg waits for a fresh setup straight away,

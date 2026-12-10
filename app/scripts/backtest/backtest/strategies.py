@@ -71,9 +71,12 @@ PIVOT_MIN_SKEW = {"R1": 5, "R3": 5, "S1": 5, "S3": 5, "R2": 0, "S2": 0, "P": 0}
 #          first 1-minute close past the level; way 2 - never back past it: the first 1-minute close
 #          at the EMA, once a close since the break has been on the far side of it (uPullbackFirst).
 #          No kill; 13:00 cutoff as before. B never reads these.
+#   wick   long v14 / short v10 (2026-12-10, uWickClear): the break of the level and way 1's re-break
+#          need the whole 1-minute candle past it - close AND wick (A: low above L; C: high below L).
+#          A candle closing past L with its wick still on L does not count. Way 2 unchanged.
 #   stop   the 5-min ATR(14) in premium points, capped at Rs 1,000 a lot (points floored to the tick),
 #          then ATR600's ladder: cost at +900, +600 locked at +1,200, every +600.
-U_ENTRY_PARAMS = {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True}
+U_ENTRY_PARAMS = {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True, "uWickClear": True}
 U_STOP_RISK = {
     "rupeesPerTrade": 600,
     "breakevenAtR": 1.5,
@@ -91,7 +94,8 @@ BREAKOUT_RETRACE_21EMA = {
     # - both what this backtest already does (1-minute closes; options for the monthly top-100), so
     # nothing in the replay changes; the version follows the desk's.
     # v13 (2026-12-10): A is ATR600U (above); B unchanged.
-    "version": 13,
+    # v14 (2026-12-10): A's break and re-break need the whole 1-minute candle above the level.
+    "version": 14,
     "name": "Level Break -> 21 EMA Retrace",
     "setups": ["A", "B"],
     "setupLabels": {"A": "Break & retrace", "B": "Support hold & level cross"},
@@ -103,7 +107,7 @@ BREAKOUT_RETRACE_21EMA = {
 
 BREAKDOWN_RETRACE_21EMA = {
     "id": "breakdown-retrace-21ema",
-    "version": 9,                       # v8: as the long's v12; v9: C is ATR600U, as the long's v13
+    "version": 10,                      # v9: C is ATR600U, as the long's v13; v10: the wick rule (v14)
     "name": "Support Break -> 21 EMA Retrace (Short)",
     "setups": ["C"],
     "setupLabels": {"C": "Breakdown & retrace"},
@@ -124,6 +128,14 @@ DESK_V12_SHORT = dict(BREAKDOWN_RETRACE_21EMA, version=8,
                       params=dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)), risk=dict(SHARED_RISK))
 DESK_V12_SHORT.pop("legRisk")
 DESK_V12 = {rule["id"]: rule for rule in (DESK_V12_LONG, DESK_V12_SHORT)}
+
+# Long v13 / short v9 (live 2026-12-10, one session): ATR600U without the wick rule - the break and the
+# re-break on the 1-minute close alone. Frozen as the control for the wick rule's tests; not in
+# ALL_STRATEGIES either.
+_V13_PARAMS = {k: v for k, v in BREAKOUT_RETRACE_21EMA["params"].items() if k != "uWickClear"}
+DESK_V13_LONG = dict(BREAKOUT_RETRACE_21EMA, version=13, params=dict(_V13_PARAMS))
+DESK_V13_SHORT = dict(BREAKDOWN_RETRACE_21EMA, version=9, params=dict(_V13_PARAMS))
+DESK_V13 = {rule["id"]: rule for rule in (DESK_V13_LONG, DESK_V13_SHORT)}
 
 # ---------------- backtest-only rules ----------------
 #
@@ -1240,6 +1252,59 @@ def _pivot_cont(divisor):
 
 PIVOT_CONT_RULES = (_pivot_cont(1), _pivot_cont(2))
 
+
+# Opened below P, 1-minute close below S1 -> ATM put (2026-12-10, Gaurav's rule). Backtest only; its
+# own replay in open_s1.py, whose docstring has the full rule. Stocks, daily Fibonacci P and S1 (no
+# OI confirmation). The stock opens below P and above S1 (a gap under S1 = no trade); the first 1-min
+# close below S1 buys the ATM put, 1 lot. Stop Rs 600 a lot; 1:1 trail with no fixed target: +600 ->
+# cost, +1,200 -> +600, then every +600. One trade a stock a day, no limit on trades open at once
+# (the capital ledger decides), square-off 15:15. Two versions, each run alone: entries till 09:30
+# (S1-0930) or till 09:45 (S1-0945); running trades keep trailing after the cutoff.
+OPEN_S1_TAG = "Open < P, 1-min close < S1, SL 600, 1:1 trail"
+
+
+def _open_s1(cutoff):
+    hhmm = cutoff.replace(":", "")
+    setup = f"S1-{hhmm}"
+    return {
+        "id": f"open-below-p-s1-break-{hhmm}",
+        "version": 1,
+        "name": f"Opened below P -> 1-min close below S1 (Short), entries till {cutoff} [{OPEN_S1_TAG}]",
+        "backtestOnly": True,
+        "standalone": True,
+        "replay": "open-s1",
+        "book": "open-s1",
+        "setups": [setup],
+        "setupLabels": {setup: f"Open below P, S1 break till {cutoff}"},
+        "sides": {setup: "SHORT"},
+        "params": {
+            "pivots": "fibonacci",
+            "openBelow": "P",
+            "openAbove": "S1",
+            "breakLevel": "S1",
+            "breakOn": "1-minute close",
+            "entryCutoffIst": cutoff,        # exclusive: the candle starting the minute before is the last
+            "flattenIst": "15:15",
+            "maxOpenTrades": None,
+            "maxTradesPerSymbolPerDay": 1,
+            "minStrikeOiShare": SHARED_PARAMS["minStrikeOiShare"],
+        },
+        "risk": {
+            "rupeesPerTrade": 600,
+            "lots": 1,
+            "moneyness": "ATM",
+            # 1:1 ladder: first rung at +1R puts the stop at cost (lock 0), then one rung behind.
+            "rewardMultiple": 1,
+            "trailStartMultiple": 1,
+            "trailLockMultiple": 0,
+            "trail": "ladder",
+        },
+    }
+
+
+OPEN_S1_0930 = _open_s1("09:30")
+OPEN_S1_0945 = _open_s1("09:45")
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M,
                   BREAKOUT_RETRACE_21EMA_ADR, BREAKDOWN_RETRACE_21EMA_ADR,
                   BREAKOUT_RETRACE_21EMA_PB, BREAKDOWN_RETRACE_21EMA_PB,
@@ -1265,7 +1330,8 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       BREAKOUT_RETRACE_21EMA_BB15, BREAKDOWN_RETRACE_21EMA_BB15,
                       BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF,
                       BREAKDOWN_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_RBF, BREAKDOWN_RETRACE_21EMA_RBF,
-                      BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U)
+                      BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
+                      OPEN_S1_0930, OPEN_S1_0945)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 

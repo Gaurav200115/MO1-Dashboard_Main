@@ -165,11 +165,16 @@ const SHARED_RISK: StrategyRisk = {
  *          after a close on the far side of the EMA since the break - a real pullback, so a stock
  *          opening over the level but under yesterday's EMA is not bought at 09:16
  * No kill: only an entry or the 13:00 cutoff ends the setup.
+ *
+ * Long v14 / short v10 (2026-12-10, `uWickClear`): the break of L and way 1's re-break need the
+ * whole 1-minute candle past L - its close AND its wick. A: low above L too; C: high below L too.
+ * A candle closing past L whose wick still touches L does not count. Way 2 is unchanged.
  */
-const U_ENTRY_PARAMS: Pick<StrategyParams, "uEntry" | "uZonePct" | "uPullbackFirst"> = {
+const U_ENTRY_PARAMS: Pick<StrategyParams, "uEntry" | "uZonePct" | "uPullbackFirst" | "uWickClear"> = {
   uEntry: true,
   uZonePct: 0.15,
   uPullbackFirst: true,
+  uWickClear: true,
 };
 
 /**
@@ -215,7 +220,7 @@ const PIVOT_MIN_SKEW: Partial<Record<PivotLabel, number>> = {
 /** Strategy 1 — level break, pull back to the 21 EMA, long the ATM call. */
 export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
   id: "breakout-retrace-21ema",
-  version: 13,
+  version: 14,
   name: "Level Break → 21 EMA Retrace",
   createdAt: "2026-09-16",
 
@@ -243,6 +248,7 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
     "v13 (A, way 2): Now let's suppose today's level was broken. That is, R2. And the price never came back. To R2. And moves upward only. Meanwhile, it also didn't retrace back to the EMA. So in this case, we are going to make entry only and only when the price has touched EMA. — we can go with the 1 minute candle, close at or below the EMA. — After the break, price must close ABOVE the EMA at least once; only then does a 1-min close at or below the EMA count.",
     "v13: the SL would be the 5 minutes ATR of that particular stock. If its 5-minute ATR is showing at that particular moment as 12, so the SL for that particular ATM option would be 12. But if multiplying 12 by the lot size comes out to be bigger than 1000, then we would make that 12 in such a way so that the multiplied final amount should be less than or equal to or equivalent to 1000.",
     "v13: what happens after entry. So we are going to follow the ATR 600 only (stop to cost at +900, +600 locked at +1,200, then every +600). Also, no entries after 1 PM. No kill. The real order's entry room is 0.3R of the new risk.",
+    "v14: we got a candle whose closing was above R2, but the wick was still touching R2. So there should be a candle whose wick and closing both should be above it. Then only we would be making the entry. It applies to the first break of the level as well as to way 1's re-break. Way 2 and setup B are unchanged.",
   ],
 
   setups: [
@@ -252,7 +258,7 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
       side: "LONG",
       requires: "majorResistance",
       description:
-        "ATR600U. Price crossed above the major resistance (least gap; call skew ≥ 5x if R1 or R3, any skew if R2 or P). Way 1: it closed back under the level and came within 0.15% of the 21 EMA, then a 1-min close back above the level. Way 2: it never came back under the level, closed above the EMA, then a 1-min close at or below the EMA. SL = the stock's 5-min ATR in premium points, max ₹1,000; ₹600 ladder.",
+        "ATR600U. Price crossed above the major resistance (least gap; call skew ≥ 5x if R1 or R3, any skew if R2 or P). The break and way 1's re-break need a whole 1-min candle above the level (close and low). Way 1: it closed back under the level and came within 0.15% of the 21 EMA, then a 1-min candle wholly back above the level. Way 2: it never came back under the level, closed above the EMA, then a 1-min close at or below the EMA. SL = the stock's 5-min ATR in premium points, max ₹1,000; ₹600 ladder.",
     },
     {
       id: "B",
@@ -279,7 +285,7 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
     // v12: decide on closed 1-minute candles; trade the backtest's liquid top-100 only.
     signalOn: "minute-close",
     liquidUniverseOnly: true,
-    // v13: setup A enters the ATR600U way. B never reads these.
+    // v13: setup A enters the ATR600U way; v14: with the wick rule. B never reads these.
     ...U_ENTRY_PARAMS,
   },
 
@@ -291,7 +297,7 @@ export const BREAKOUT_RETRACE_21EMA: StrategyDefinition = {
 /** Strategy 2 — the short. Break the major support, rally to the 21 EMA, roll over. */
 export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
   id: "breakdown-retrace-21ema",
-  version: 9,
+  version: 10,
   name: "Support Break → 21 EMA Retrace (Short)",
   createdAt: "2026-09-16",
 
@@ -313,6 +319,7 @@ export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
     "v9 (C, way 1): the support breaks; price closes back above it and comes within 0.15% of the 21 EMA (EMA 1000 -> 998.50 or over), then the first 1-minute close back below the support = entry in the ATM put.",
     "v9 (C, way 2): the support breaks and price never comes back above it - a 1-minute close at or above the 21 EMA = entry, only after a close below the EMA since the break (the mirror of the long's real pullback).",
     "v9: SL, ladder, cutoff and entry room exactly as the long's v13 - the stock's 5-min ATR in premium points, never more than 1000 for the lot; ATR 600 after entry; no entries after 1 PM; no kill; 0.3R of the new risk.",
+    "v10: C should also get the mirror rule - the break of the support and way 1's re-break need a 1-minute candle whose close and wick are both below the support. A candle closing below it whose high still touches it does not count. Way 2 unchanged.",
   ],
 
   setups: [
@@ -322,7 +329,7 @@ export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
       side: "SHORT",
       requires: "majorSupport",
       description:
-        "ATR600U. Price broke below the major support (least gap; put skew ≥ 5x if S1 or S3, any skew if S2 or P). Way 1: it closed back above the level and came within 0.15% of the 21 EMA, then a 1-min close back below the level. Way 2: it never came back above the level, closed below the EMA, then a 1-min close at or above the EMA. SL = the stock's 5-min ATR in premium points, max ₹1,000; ₹600 ladder.",
+        "ATR600U. Price broke below the major support (least gap; put skew ≥ 5x if S1 or S3, any skew if S2 or P). The break and way 1's re-break need a whole 1-min candle below the level (close and high). Way 1: it closed back above the level and came within 0.15% of the 21 EMA, then a 1-min candle wholly back below the level. Way 2: it never came back above the level, closed below the EMA, then a 1-min close at or above the EMA. SL = the stock's 5-min ATR in premium points, max ₹1,000; ₹600 ladder.",
     },
   ],
 
@@ -338,7 +345,7 @@ export const BREAKDOWN_RETRACE_21EMA: StrategyDefinition = {
     // v8: decide on closed 1-minute candles; trade the backtest's liquid top-100 only.
     signalOn: "minute-close",
     liquidUniverseOnly: true,
-    // v9: setup C enters the ATR600U way.
+    // v9: setup C enters the ATR600U way; v10: with the wick rule.
     ...U_ENTRY_PARAMS,
   },
 

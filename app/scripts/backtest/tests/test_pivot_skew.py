@@ -73,9 +73,9 @@ for live_rule, sk_rule in ((S.DESK_V12_LONG, SK_LONG), (S.DESK_V12_SHORT, SK_SHO
           live_rule["params"]["maxStepCostOfRiskPct"], 20)
     check(f"live {live_rule['id']} v{live_rule['version']} risk is {sk_rule['id']}'s, less the backtest-only break-even",
           live_rule["risk"], {k: v for k, v in sk_rule["risk"].items() if k != "breakevenAtR"})
-check("the frozen desk rule is long v12 / short v8, the live one v13 / v9",
+check("the frozen desk rule is long v12 / short v8, the live one v14 / v10",
       (S.DESK_V12_LONG["version"], S.DESK_V12_SHORT["version"], S.BREAKOUT_RETRACE_21EMA["version"],
-       S.BREAKDOWN_RETRACE_21EMA["version"]), (12, 8, 13, 9))
+       S.BREAKDOWN_RETRACE_21EMA["version"]), (12, 8, 14, 10))
 check("v13 / v9 keep the per-pivot skew", (S.BREAKOUT_RETRACE_21EMA["params"]["pivotMinSkew"],
       S.BREAKDOWN_RETRACE_21EMA["params"]["pivotMinSkew"]), (SK_LONG["params"]["pivotMinSkew"],) * 2)
 

@@ -147,6 +147,12 @@ export interface EvaluateInput {
   state: SymbolState;
   params: StrategyParams;
   ltp: number;
+  /**
+   * The 1-minute candle's low and high, for the wick rule (`uWickClear`, long v14 / short v10).
+   * Left out, the candle is taken to be its close alone - no wick.
+   */
+  low?: number | null;
+  high?: number | null;
   /** EMA from the last closed bar, or null while it is still warming. */
   ema: number | null;
   /** Close of the last bar to have closed, for the invalidation test. */
@@ -188,7 +194,7 @@ export function evaluateSymbol(input: EvaluateInput): Signal | null {
     if (state.phaseA === "idle" && ltp < level) {
       // Price came back under the level, so a fresh break is now observable.
       state.phaseA = "below";
-    } else if (state.phaseA === "below" && ltp > level) {
+    } else if (state.phaseA === "below" && ltp > level && !wickOnLevelA(input, level)) {
       state.phaseA = "crossed";
       state.crossedAt = at;
       state.crossPrice = ltp;
@@ -364,7 +370,7 @@ export function evaluateSymbol(input: EvaluateInput): Signal | null {
 
     if (state.phaseC === "idle" && ltp > level) {
       state.phaseC = "above";
-    } else if (state.phaseC === "above" && ltp < level) {
+    } else if (state.phaseC === "above" && ltp < level && !wickOnLevelC(input, level)) {
       state.phaseC = "broken";
       state.brokeAt = at;
       state.lowSinceBreak = ltp;
@@ -470,6 +476,29 @@ export function evaluateSymbol(input: EvaluateInput): Signal | null {
  * EMA rises to 1,002, close 1,001.80 = entry, way 2 (1,004 was the close above the EMA).
  */
 
+/*
+ * The wick rule (`uWickClear`, long v14 / short v10 - Gaurav, 2026-12-10): a candle that closes past
+ * the level while its wick still touches it is not a break. For A the break and way 1's re-break need
+ * the 1-minute candle's low above L as well as its close; for C, its high below L. Touching counts as
+ * touching: a low exactly on L is not clear of it. Way 2 (the close at the EMA) does not read it.
+ * Example, A on R2 = 1,140.46: a candle closing 1,140.60 with a low of 1,139.90 waits; the next one,
+ * low 1,140.80 and close 1,141.50, is the entry.
+ */
+
+/** A: does this candle's low reach the level (so it is not wholly above it)? */
+function wickOnLevelA(input: EvaluateInput, level: number): boolean {
+  if (!input.params.uWickClear) return false;
+  const low = input.low ?? input.ltp;
+  return low <= level;
+}
+
+/** C: does this candle's high reach the level (so it is not wholly below it)? */
+function wickOnLevelC(input: EvaluateInput, level: number): boolean {
+  if (!input.params.uWickClear) return false;
+  const high = input.high ?? input.ltp;
+  return high >= level;
+}
+
 /** Has the pullback come down to within `pct`% of the 21 EMA, or through it? EMA 1,000 at 0.15%: 1,001.50 or lower. */
 function uZoneLong(ltp: number, ema: number, pct: number): boolean {
   return ltp <= ema * (1 + pct / 100);
@@ -504,6 +533,10 @@ function stepAU(input: EvaluateInput, resistance: ConfirmedLevel, rule: Ruler): 
     }
     if (ltp <= level) {
       state.note = `retraced, waiting for a 1-min close above ${level.toFixed(2)}`;
+      return null;
+    }
+    if (wickOnLevelA(input, level)) {
+      state.note = `closed above ${level.toFixed(2)} but the candle's low touched it - waiting for a whole candle above`;
       return null;
     }
     path = "re-break";
@@ -566,6 +599,10 @@ function stepCU(input: EvaluateInput, support: ConfirmedLevel, rule: Ruler): Sig
     }
     if (ltp >= level) {
       state.note = `rallied, waiting for a 1-min close below ${level.toFixed(2)}`;
+      return null;
+    }
+    if (wickOnLevelC(input, level)) {
+      state.note = `closed below ${level.toFixed(2)} but the candle's high touched it - waiting for a whole candle below`;
       return null;
     }
     path = "re-break";
