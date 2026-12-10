@@ -71,9 +71,12 @@ PIVOT_MIN_SKEW = {"R1": 5, "R3": 5, "S1": 5, "S3": 5, "R2": 0, "S2": 0, "P": 0}
 #          first 1-minute close past the level; way 2 - never back past it: the first 1-minute close
 #          at the EMA, once a close since the break has been on the far side of it (uPullbackFirst).
 #          No kill; 13:00 cutoff as before. B never reads these.
+#   wick   long v14 / short v10 (2026-12-10, uWickClear): the break of the level and way 1's re-break
+#          need the whole 1-minute candle past it - close AND wick (A: low above L; C: high below L).
+#          A candle closing past L with its wick still on L does not count. Way 2 unchanged.
 #   stop   the 5-min ATR(14) in premium points, capped at Rs 1,000 a lot (points floored to the tick),
 #          then ATR600's ladder: cost at +900, +600 locked at +1,200, every +600.
-U_ENTRY_PARAMS = {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True}
+U_ENTRY_PARAMS = {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True, "uWickClear": True}
 U_STOP_RISK = {
     "rupeesPerTrade": 600,
     "breakevenAtR": 1.5,
@@ -91,7 +94,8 @@ BREAKOUT_RETRACE_21EMA = {
     # - both what this backtest already does (1-minute closes; options for the monthly top-100), so
     # nothing in the replay changes; the version follows the desk's.
     # v13 (2026-12-10): A is ATR600U (above); B unchanged.
-    "version": 13,
+    # v14 (2026-12-10): A's break and re-break need the whole 1-minute candle above the level.
+    "version": 14,
     "name": "Level Break -> 21 EMA Retrace",
     "setups": ["A", "B"],
     "setupLabels": {"A": "Break & retrace", "B": "Support hold & level cross"},
@@ -103,7 +107,7 @@ BREAKOUT_RETRACE_21EMA = {
 
 BREAKDOWN_RETRACE_21EMA = {
     "id": "breakdown-retrace-21ema",
-    "version": 9,                       # v8: as the long's v12; v9: C is ATR600U, as the long's v13
+    "version": 10,                      # v9: C is ATR600U, as the long's v13; v10: the wick rule (v14)
     "name": "Support Break -> 21 EMA Retrace (Short)",
     "setups": ["C"],
     "setupLabels": {"C": "Breakdown & retrace"},
@@ -124,6 +128,14 @@ DESK_V12_SHORT = dict(BREAKDOWN_RETRACE_21EMA, version=8,
                       params=dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)), risk=dict(SHARED_RISK))
 DESK_V12_SHORT.pop("legRisk")
 DESK_V12 = {rule["id"]: rule for rule in (DESK_V12_LONG, DESK_V12_SHORT)}
+
+# Long v13 / short v9 (live 2026-12-10, one session): ATR600U without the wick rule - the break and the
+# re-break on the 1-minute close alone. Frozen as the control for the wick rule's tests; not in
+# ALL_STRATEGIES either.
+_V13_PARAMS = {k: v for k, v in BREAKOUT_RETRACE_21EMA["params"].items() if k != "uWickClear"}
+DESK_V13_LONG = dict(BREAKOUT_RETRACE_21EMA, version=13, params=dict(_V13_PARAMS))
+DESK_V13_SHORT = dict(BREAKDOWN_RETRACE_21EMA, version=9, params=dict(_V13_PARAMS))
+DESK_V13 = {rule["id"]: rule for rule in (DESK_V13_LONG, DESK_V13_SHORT)}
 
 # ---------------- backtest-only rules ----------------
 #

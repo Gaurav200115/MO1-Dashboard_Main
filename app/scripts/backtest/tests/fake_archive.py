@@ -69,6 +69,9 @@ class Stock:
     # `seed`. Zero (the default) is the flat seed every other test was written on;
     # the ATR-stop tests set it so the seeded 5-minute ATR is exactly this.
     seed_range: float = 0.0
+    # {minute: (high, low)} of the spot's 1-minute bar, for the wick rule's tests. A minute not in
+    # it is flat - open, high, low and close all its price - as every other test was written on.
+    wicks: dict | None = None
 
 
 class Result:
@@ -181,7 +184,8 @@ class FakeArchive:
             for stock in self.stocks.values():
                 for minute, price in sorted(stock.prices.items()):
                     p = int(round(price * 100))
-                    rows.append((stock.symbol, minute, p, p, p, p, 10_000))
+                    hi, lo = (stock.wicks or {}).get(minute, (price, price))
+                    rows.append((stock.symbol, minute, p, int(round(hi * 100)), int(round(lo * 100)), p, 10_000))
             return Result(rows)
         if "FROM spot_1min" in q and "high_paise" in q:
             # The ATR seed: the same three sessions, each bar `seed_range` high to low.

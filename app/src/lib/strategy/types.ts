@@ -148,6 +148,13 @@ export interface StrategyParams extends LiquidityParams {
   uZonePct?: number;
   /** ATR600U: way 2 needs a close above the EMA (A) / below it (C) since the break first. */
   uPullbackFirst?: boolean;
+  /**
+   * Long v14 / short v10: the break of the level and way 1's re-break need the whole 1-minute
+   * candle past the level - close and wick. A: close above L and the candle's low above L too;
+   * C: close below L and the candle's high below L too. A candle that closes past L but whose
+   * wick still touches it is not a break. Way 2 (the close at the EMA) does not read it.
+   */
+  uWickClear?: boolean;
   /** IST HH:MM after which no new entry is taken. Open trades keep running. */
   entryCutoffIst: string;
   /** IST HH:MM at which anything still open is closed at market. */

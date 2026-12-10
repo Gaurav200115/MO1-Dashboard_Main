@@ -41,14 +41,16 @@ function plainSetups(definition: StrategyDefinition): string[] {
   return definition.setups.map((s) => s.id).filter((id) => !definition.legRisk?.[id]);
 }
 
-/** One line for the setups on the ATR600U entry and stop (long v13: A; short v9: C). */
+/** One line for the setups on the ATR600U entry and stop (long v13+: A; short v9+: C). */
 function legSummary(definition: StrategyDefinition): string {
   const legs = Object.keys(definition.legRisk ?? {});
   const risk = Object.values(definition.legRisk ?? {})[0] ?? {};
   const p = definition.params;
   const ladder = risk.rupeesPerTrade ?? 0;
   return (
-    `${legs.join(", ")}: ATR600U · ${p.emaPeriod} EMA on ${p.emaIntervalMinutes}m · way 1: back past ` +
+    `${legs.join(", ")}: ATR600U · ${p.emaPeriod} EMA on ${p.emaIntervalMinutes}m · ` +
+    (p.uWickClear ? `break and re-break need the whole 1-min candle past the level (close and wick) · ` : "") +
+    `way 1: back past ` +
     `the level and within ${p.uZonePct}% of the EMA, then a 1-min close past the level · way 2: never ` +
     `back past it, a close beyond the EMA, then a 1-min close at it · SL = the stock's ` +
     `${risk.atrIntervalMinutes}-min ATR(${risk.atrPeriod}) in premium points, max ₹${risk.atrMaxRiskRupees} · ` +

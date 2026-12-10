@@ -44,10 +44,10 @@ def check(name, got, want):
 
 # ---------------- the definition ----------------
 
-check("live long v13 and short v9 carry the gate at 20%",
+check("live long v14 and short v10 carry the gate at 20%",
       [(S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKOUT_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"]),
        (S.BREAKDOWN_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"])],
-      [(13, 20), (9, 20)])
+      [(14, 20), (10, 20)])
 check("the frozen backtest variants do not", "maxStepCostOfRiskPct" in S.BREAKOUT_RETRACE_21EMA_SK["params"], False)
 
 

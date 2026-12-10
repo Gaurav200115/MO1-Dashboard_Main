@@ -157,7 +157,9 @@ export class StrategyEngine {
    * price. The signal is decided once the minute has ended, on that last price, as the backtest
    * decides on 1-minute closes. A timer closes the candles of stocks that stopped ticking.
    */
-  private readonly minute = new MinuteCloser((symbol, close, start) => this.decide(symbol, close, start));
+  private readonly minute = new MinuteCloser((symbol, close, start, low, high) =>
+    this.decide(symbol, close, start, low, high)
+  );
   private minuteTimer: NodeJS.Timeout | null = null;
   private rewarmer: NodeJS.Timeout | null = null;
   private starting: Promise<void> | null = null;
@@ -624,8 +626,11 @@ export class StrategyEngine {
     this.minute.tick(symbol, ltp, Date.now());
   }
 
-  /** Runs the setup state machine on one price: a tick (up to v11 / v7) or a 1-minute close. */
-  private decide(symbol: string, ltp: number, at: number): void {
+  /**
+   * Runs the setup state machine on one price: a tick (up to v11 / v7) or a 1-minute close, with
+   * that minute's low and high (long v14 / short v10 read the wick). A tick is its own low and high.
+   */
+  private decide(symbol: string, ltp: number, at: number, low = ltp, high = ltp): void {
     const plan = this.plans.get(symbol);
     const state = this.states.get(symbol);
     if (!plan || !state) return;
@@ -639,6 +644,8 @@ export class StrategyEngine {
       state,
       params: this.strategy.params,
       ltp,
+      low,
+      high,
       ema: ready ? (bars?.emaValue ?? null) : null,
       lastBarClose: lastBar?.c ?? null,
       at,

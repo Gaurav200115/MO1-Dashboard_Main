@@ -1,4 +1,5 @@
-// Ticks into closed 1-minute candles (lib/strategy/minuteClose.ts) - the live desk's v12 / v8.
+// Ticks into closed 1-minute candles (lib/strategy/minuteClose.ts) - the live desk's v12 / v8, with
+// the candle's low and high from v14 / v10.
 //
 //   node scripts/test-minute-close.mjs
 import path from "node:path";
@@ -46,6 +47,25 @@ check("a minute with no tick has no candle: 5 closes, 6 skipped", closes.at(-1),
 m.clear();
 check("clear drops the open candle (minute 7) without deciding: still 5 closes", [m.size, closes.length], [0, 5]);
 check("minuteStart floors to the minute", (minuteStart(s(59.9)) - T) / 1000, 0);
+
+// Long v14 / short v10: the candle also carries the lowest and highest tick of its minute (the wick).
+const candles = [];
+const w = new MinuteCloser((symbol, close, start, low, high) =>
+  candles.push([symbol, close, (start - T) / 60000, low, high]));
+w.tick("SBIN", 1140.6, s(1));
+w.tick("SBIN", 1139.9, s(15));
+w.tick("SBIN", 1141.2, s(30));
+w.tick("SBIN", 1140.6, s(59));
+w.tick("SBIN", 1141, s(61));
+check("a minute's low and high are its lowest and highest tick, its close the last",
+  candles, [["SBIN", 1140.6, 0, 1139.9, 1141.2]]);
+w.sweep(s(120));
+check("a one-tick minute is its own low and high", candles.at(-1), ["SBIN", 1141, 1, 1141, 1141]);
+w.tick("SBIN", 1150, s(185));
+w.tick("SBIN", 1100, s(150));
+w.sweep(s(240));
+check("a late tick from an earlier minute does not reach the open candle's wick", candles.at(-1),
+  ["SBIN", 1150, 3, 1150, 1150]);
 
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);

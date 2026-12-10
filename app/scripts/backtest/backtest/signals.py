@@ -307,7 +307,23 @@ def _u_zone_short(ltp, ema, pct):
     return ltp >= ema * (1 - pct / 100)
 
 
-def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
+def _wick_on_level_a(params, ltp, low, level):
+    """The wick rule (`uWickClear`, long v14 - Gaurav, 2026-12-10): does this 1-minute candle's low
+    reach the level? Then it is not wholly above it, and neither the break nor way 1's re-break.
+    No low given -> the candle is its close alone. A low exactly on the level touches it."""
+    if not params.get("uWickClear"):
+        return False
+    return (ltp if low is None else low) <= level
+
+
+def _wick_on_level_c(params, ltp, high, level):
+    """C's mirror (short v10): does the candle's high reach the support?"""
+    if not params.get("uWickClear"):
+        return False
+    return (ltp if high is None else high) >= level
+
+
+def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance, low=None):
     """Setup A of ATR600U (uEntry - Gaurav, 2026-12-09). After the break of the major resistance L,
     on 1-minute closes:
 
@@ -340,6 +356,10 @@ def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
         if ltp <= level:
             state.note = f"retraced, waiting for a 1-min close above {level:.2f}"
             return None
+        if _wick_on_level_a(params, ltp, low, level):
+            state.note = (f"closed above {level:.2f} but the candle's low touched it - "
+                          "waiting for a whole candle above")
+            return None
         path = "re-break"
     else:
         if ltp > ema:
@@ -362,7 +382,7 @@ def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance):
         crossed_at=state.crossed_at, at=at, adr=rule.record())
 
 
-def _c_u(plan, state, params, ltp, ema, at, entries_open, rule, support):
+def _c_u(plan, state, params, ltp, ema, at, entries_open, rule, support, high=None):
     """Setup C of ATR600U: _a_u's mirror. After the break of the major support L, on 1-minute
     closes: way 1 - price closed back above L and the rally reached within 0.15% of the 21 EMA (or
     through it), then the first 1-minute close below L; way 2 - price never closed above L, the
@@ -387,6 +407,10 @@ def _c_u(plan, state, params, ltp, ema, at, entries_open, rule, support):
             return None
         if ltp >= level:
             state.note = f"rallied, waiting for a 1-min close below {level:.2f}"
+            return None
+        if _wick_on_level_c(params, ltp, high, level):
+            state.note = (f"closed below {level:.2f} but the candle's high touched it - "
+                          "waiting for a whole candle below")
             return None
         path = "re-break"
     else:
@@ -472,8 +496,12 @@ def rearm(state, leg):
         state.zone_high_at = None
 
 
-def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_open, setups):
+def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_open, setups,
+                    low=None, high=None):
     """Advances one stock's state by one tick and returns a Signal if one fired.
+
+    `low` / `high`: the 1-minute bar's, for the wick rule (`uWickClear`, long v14 / short v10). Left
+    out, the bar is taken to be its close alone - no wick - and no other rule reads them.
 
     Level tracking runs even when entries are closed or the EMA is still
     warming. Skipping it would leave the machine in the wrong phase the moment
@@ -500,7 +528,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
         if state.phase_a == "idle" and ltp < level:
             # Price came back under the level, so a fresh break is now observable.
             state.phase_a = "below"
-        elif state.phase_a == "below" and ltp > level:
+        elif state.phase_a == "below" and ltp > level and not _wick_on_level_a(params, ltp, low, level):
             state.phase_a = "crossed"
             state.crossed_at = at
             state.high_since_cross = ltp
@@ -511,7 +539,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
         elif state.phase_a in ("crossed", "retraced") and params.get("uEntry"):
             # ATR600U: re-break after the retrace, or a 1-min close at the EMA (_a_u). No kill.
             state.high_since_cross = max(state.high_since_cross, ltp)
-            signal = _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance)
+            signal = _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance, low)
             if signal is not None:
                 return signal
         elif state.phase_a in ("crossed", "retraced") and params.get("aRebreak"):
@@ -633,7 +661,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
 
         if state.phase_c == "idle" and ltp > level:
             state.phase_c = "above"
-        elif state.phase_c == "above" and ltp < level:
+        elif state.phase_c == "above" and ltp < level and not _wick_on_level_c(params, ltp, high, level):
             state.phase_c = "broken"
             state.broke_at = at
             state.low_since_break = ltp
@@ -643,7 +671,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
         elif state.phase_c in ("broken", "retraced") and params.get("uEntry"):
             # ATR600U: the mirror (_c_u). No kill.
             state.low_since_break = min(state.low_since_break, ltp)
-            signal = _c_u(plan, state, params, ltp, ema, at, entries_open, rule, short_basis)
+            signal = _c_u(plan, state, params, ltp, ema, at, entries_open, rule, short_basis, high)
             if signal is not None:
                 return signal
         elif state.phase_c in ("broken", "retraced") and params.get("cRebreak"):

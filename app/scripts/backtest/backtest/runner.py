@@ -555,7 +555,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 clock = clocks[symbol]
                 signal = evaluate_symbol(
                     plans[sid][symbol], state, strategy["params"], bar["close"],
-                    clock.value, clock.last_bar_close, minute, entries_open, allowed)
+                    clock.value, clock.last_bar_close, minute, entries_open, allowed,
+                    low=bar.get("low"), high=bar.get("high"))
                 if signal is None:
                     continue
                 # NIFTY legs: the leg waits for a fresh setup straight away,

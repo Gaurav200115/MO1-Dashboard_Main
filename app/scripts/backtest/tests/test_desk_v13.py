@@ -12,6 +12,9 @@ The backtest's A / B / C are the desk's rule, so a run of them is a backtest of 
   - C: the mirror
   - B: the same trade as v12, on the 550
 
+Long v14 / short v10 (same day) keep all of it and add the wick rule (uWickClear), tested in
+test_desk_v14.py. These fixtures' candles are flat (no wicks), so the rules here read the same on both.
+
     py -3.12 tests/test_desk_v13.py
 """
 import datetime as dt
@@ -43,11 +46,11 @@ def check(name, got, want):
 LONG, SHORT = S.BREAKOUT_RETRACE_21EMA, S.BREAKDOWN_RETRACE_21EMA
 
 # ---------------- the definition ----------------
-check("live is long v13 / short v9", (LONG["version"], SHORT["version"]), (13, 9))
+check("live is long v14 / short v10", (LONG["version"], SHORT["version"]), (14, 10))
 check("params: v12's plus the ATR600U entry, nothing else",
       ({k: v for k, v in LONG["params"].items() if k not in S.U_ENTRY_PARAMS} == S.DESK_V12_LONG["params"],
        {k: LONG["params"][k] for k in S.U_ENTRY_PARAMS}, SHORT["params"] == LONG["params"]),
-      (True, {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True}, True))
+      (True, {"uEntry": True, "uZonePct": 0.15, "uPullbackFirst": True, "uWickClear": True}, True))
 check("the stop table", S.U_STOP_RISK,
       {"rupeesPerTrade": 600, "breakevenAtR": 1.5, "stopBasis": "atr", "atrPeriod": 14, "atrIntervalMinutes": 5,
        "atrStopDivisor": 1, "atrMaxRiskRupees": 1000, "ladderBasis": "fixed"})
@@ -132,10 +135,10 @@ check("A way 1: the 09:40 re-break, as A-ATR600U", run(WAY1, ["A"]), [("A", "09:
 check("A-ATR600U on the same prices", run(WAY1, ["A-ATR600U"]), [("A-ATR600U", "09:40", "re-break")])
 t = trades(WAY1, ["A"])[0]
 s = t.context["atrStop"]
-check("A's trade: v13, ATR ~6 x 250 capped to 1,000 / 250 = 4.00 points, ladder 600",
+check("A's trade: v14, ATR ~6 x 250 capped to 1,000 / 250 = 4.00 points, ladder 600",
       (t.strategy_version, s["capped"], s["points"], round(t.entry - t.stop, 6), round(t.risk_per_unit, 6),
        s["ladderRupees"], round((t.target - t.entry) * t.qty, 6)),
-      (13, True, 4.0, 4.0, 4.0, 600, 1200.0))
+      (14, True, 4.0, 4.0, 4.0, 600, 1200.0))
 
 # Way 2. The EMA seeded at 1,030 sits over the level (1,022.92).
 WAY2 = [(9, 15, 19, 1000), (9, 20, 29, 1040), (9, 30, 30, 1028), (9, 31, 59, 1033)]
@@ -157,9 +160,9 @@ for name, spec, seed, want in (("way 1", WAY1, 1000.0, [("C", "09:40", "re-break
                                ("after a close below it", LATER, 1030.0, [("C", "09:45", "ema-close")])):
     check(f"C mirror - {name}", run(spec, ["C"], seed, short=True), want)
 c = trades(WAY1, ["C"], short=True)[0]
-check("C's trade: v9, the same capped stop on the put",
+check("C's trade: v10, the same capped stop on the put",
       (c.strategy_version, c.option_type, c.context["atrStop"]["points"], c.context["atrStop"]["ladderRupees"]),
-      (9, "PE", 4.0, 600))
+      (10, "PE", 4.0, 600))
 
 
 # ---------------- B: unchanged ----------------
@@ -181,7 +184,7 @@ check("B takes the same trade as under v12",
       [(p.setup, p.entry_at, p.entry, p.stop, p.target, p.exit_at, p.exit_price) for p in v12])
 check("on the 550 over the lot, no ATR stop",
       [(p.strategy_version, round(p.risk_per_unit * p.qty, 6), "atrStop" in p.context) for p in v13],
-      [(13, 550.0, False)])
+      [(14, 550.0, False)])
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:

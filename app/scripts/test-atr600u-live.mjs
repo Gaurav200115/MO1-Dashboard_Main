@@ -1,4 +1,6 @@
-// The live desk's long v13 / short v9 (2026-12-10): ATR600U for setups A and C, B unchanged.
+// The live desk's long v13 / short v9 (2026-12-10): ATR600U for setups A and C, B unchanged - and
+// long v14 / short v10 (same day): the break and way 1's re-break need the whole 1-minute candle past
+// the level, close and wick (uWickClear).
 //
 //   node scripts/test-atr600u-live.mjs
 //
@@ -7,8 +9,9 @@
 //   - sizing, the 600 ladder, the move to cost at +900 and its "breakeven" exit; B's ladder as before
 //   - the real order: 0.3R of the new risk as entry room, the exchange stop at the ATR stop
 //   - the signal machine: way 1, way 2 with "a real pullback first", no kill, the cutoff, C mirrored
-//   - parity: the same random 1-minute paths through this machine and the backtest's
-//     (signals.py) give the same entries, minute for minute - A, B and C
+//   - the wick rule: a close past the level with the wick still on it is neither the break nor the re-break
+//   - parity: the same random 1-minute candles (close, low, high) through this machine and the
+//     backtest's (signals.py) give the same entries, minute for minute - A, B and C
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { writeFileSync, mkdtempSync } from "node:fs";
@@ -35,7 +38,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
 
 // ---------------- the registry ----------------
 const LONG = R.BREAKOUT_RETRACE_21EMA, SHORT = R.BREAKDOWN_RETRACE_21EMA;
-check("live is long v13 / short v9", [LONG.version, SHORT.version], [13, 9]);
+check("live is long v14 / short v10", [LONG.version, SHORT.version], [14, 10]);
 check("A and C carry the ATR stop, B does not", [Object.keys(LONG.legRisk), Object.keys(SHORT.legRisk)], [["A"], ["C"]]);
 const A = P.riskFor(LONG, "A"), B = P.riskFor(LONG, "B"), C = P.riskFor(SHORT, "C");
 check("B: the 550 exactly as before", B, LONG.risk);
@@ -45,8 +48,9 @@ check("A: ATR stop, full ATR, cap 1,000, 600 ladder, cost at 1.5 units",
   ["atr", 14, 5, 1, 1000, "fixed", 600, 1.5]);
 check("A keeps the 1:2 then +1R ladder shape", [A.rewardMultiple, A.trailStartMultiple, A.trailLockMultiple, A.trail, A.lots], [2, 2, 1, "ladder", 1]);
 check("C the same as A", C, A);
-check("entry params on both", [LONG.params.uEntry, LONG.params.uZonePct, LONG.params.uPullbackFirst, SHORT.params.uEntry,
-  SHORT.params.uZonePct, SHORT.params.uPullbackFirst], [true, 0.15, true, true, 0.15, true]);
+check("entry params on both", [LONG.params.uEntry, LONG.params.uZonePct, LONG.params.uPullbackFirst, LONG.params.uWickClear,
+  SHORT.params.uEntry, SHORT.params.uZonePct, SHORT.params.uPullbackFirst, SHORT.params.uWickClear],
+  [true, 0.15, true, true, true, 0.15, true, true]);
 check("still minute closes, liquid top-100, 13:00 cutoff, 1 a stock", [LONG.params.signalOn, LONG.params.liquidUniverseOnly,
   LONG.params.entryCutoffIst, LONG.params.maxTradesPerSymbolPerDay], ["minute-close", true, "13:00", 1]);
 
@@ -109,13 +113,13 @@ const plan = { symbol: "T", name: "T", sector: "X", close: 995, sessionDate: "20
 const T0 = Date.UTC(2026, 11, 10, 3, 45);              // 09:15 IST
 const MIN = 60000;
 
-/** [[close, ema, entriesOpen?], ...] one per minute -> [[index, setup, path], ...]. */
+/** [[close, ema, entriesOpen?, low?, high?], ...] one per minute -> [[index, setup, path], ...]. */
 function drive(rule, setups, rows, p = plan) {
   const state = S.initialState(p);
   const out = [];
-  rows.forEach(([ltp, ema, open = true], i) => {
-    const sig = S.evaluateSymbol({ plan: p, state, params: rule.params, ltp, ema, lastBarClose: i ? rows[i - 1][0] : null,
-      at: T0 + i * MIN, entriesOpen: open, setups: new Set(setups) });
+  rows.forEach(([ltp, ema, open = true, low = null, high = null], i) => {
+    const sig = S.evaluateSymbol({ plan: p, state, params: rule.params, ltp, low, high, ema,
+      lastBarClose: i ? rows[i - 1][0] : null, at: T0 + i * MIN, entriesOpen: open, setups: new Set(setups) });
     if (sig) {
       state.tradesToday += 1;
       out.push([i, sig.setup, sig.path ?? null]);
@@ -165,6 +169,31 @@ for (const [name, rows, want] of cases) {
   check(`C mirror - ${name}`, drive(SHORT, ["C"], shifted, splan), want);
 }
 
+// ---------------- the wick rule (v14 / v10) ----------------
+// [close, ema, open, low, high]. A on R1 = 1,000: the 1,004 close with its low at 999 is not the break.
+const V13 = { ...LONG, params: { ...LONG.params, uWickClear: false } };
+const WICK_A = [[995, 990], [1004, 992, true, 999, 1005], [1004, 993, true, 1001, 1005], [998, 997],
+  [1001, 998, true, 999.5, 1002], [1001, 998, true, 1000.5, 1002]];
+check("A: wicky break waits, the next whole candle breaks; wicky re-break waits, the whole one enters",
+  drive(LONG, ["A"], WICK_A), [[5, "A", "re-break"]]);
+check("without the rule (v13) the wicky re-break at 4 entered", drive(V13, ["A"], WICK_A), [[4, "A", "re-break"]]);
+check("a low exactly on the level touches it: no entry",
+  drive(LONG, ["A"], [...WICK_A.slice(0, 4), [1001, 998, true, 1000, 1002]]), []);
+check("a break made only of wicky candles never arms",
+  drive(LONG, ["A"], [[995, 990], [1004, 992, true, 999, 1005], [998, 997], [1001, 998, true, 999, 1002]]), []);
+check("way 2 does not read the wick",
+  drive(LONG, ["A"], [[995, 990], [1010, 1002, true, 1001, 1011], [1005, 1005, true, 990, 1006]]), [[2, "A", "ema-close"]]);
+check("B does not read it: crosses R1 with its low under it and enters",
+  drive(LONG, ["B"], [[995, 990], [1004, 992, true, 990, 1005]]), drive(V13, ["B"], [[995, 990], [1004, 992, true, 990, 1005]]));
+// C on S1 = 980: the mirror - the candle's high.
+const WICK_C = [[990, 995], [976, 990, true, 975, 981], [976, 989, true, 975, 979], [982, 983],
+  [979, 982, true, 978, 980.5], [979, 982, true, 978, 979.5]];
+const splanW = { ...plan, close: 990, majorResistance: lvl("R1", "resistance", 1100), marked: [S1] };
+check("C: the mirror - waits for a whole candle under S1 to break and to re-break",
+  drive(SHORT, ["C"], WICK_C, splanW), [[5, "C", "re-break"]]);
+check("without the rule (v9) the wicky re-break at 4 entered",
+  drive({ ...SHORT, params: { ...SHORT.params, uWickClear: false } }, ["C"], WICK_C, splanW), [[4, "C", "re-break"]]);
+
 // ---------------- parity with the backtest's machine ----------------
 // The same random paths (closes and EMAs, with the cutoff partway) through signals.ts and signals.py.
 let seed = 20261210;
@@ -177,7 +206,8 @@ for (let n = 0; n < 300; n++) {
   for (let i = 0; i < 120; i++) {
     price = Math.max(940, Math.min(1060, price + (rnd() - 0.5) * 6 + (rnd() < 0.05 ? (rnd() - 0.5) * 20 : 0)));
     ema = ema + (price - ema) * (0.05 + rnd() * 0.1);
-    rows.push([r2(price), r2(ema), i < cut]);
+    // Wicks of up to 4 either side, so candles keep closing past a level with the wick still on it.
+    rows.push([r2(price), r2(ema), i < cut, r2(price - rnd() * 4), r2(price + rnd() * 4)]);
   }
   scenarios.push({ close: r2(980 + rnd() * 30), rows });
 }
@@ -202,9 +232,9 @@ t0 = dt.datetime(2026, 12, 10, 9, 15, tzinfo=dt.timezone(dt.timedelta(hours=5, m
 def drive(rule, setups, rows, close):
     plan = SymbolPlan("T", close, 250, 10.0, R1, S1, [S1, R1, R2])
     state, out = initial_state(plan), []
-    for i, (ltp, ema, open_) in enumerate(rows):
+    for i, (ltp, ema, open_, low, high) in enumerate(rows):
         sig = evaluate_symbol(plan, state, rule["params"], ltp, ema, rows[i - 1][0] if i else None,
-                              t0 + dt.timedelta(minutes=i), open_, set(setups))
+                              t0 + dt.timedelta(minutes=i), open_, set(setups), low=low, high=high)
         if sig is not None:
             state.trades_today += 1
             out.append([i, sig.setup, (sig.retracement or {}).get("path")])
@@ -224,9 +254,9 @@ if (run.error || run.status !== 0) {
   failed.push(`python parity run failed (${pyCmd}): ${run.error ? run.error.message : (run.stderr ?? "").slice(-800)}`);
 } else {
   const out = JSON.parse(run.stdout);
-  check("both read the same entry params", out.paramsMatch, [true, true, true]);
+  check("both read the same entry params", out.paramsMatch, [true, true, true, true]);
   const differ = ts.map((t, i) => (JSON.stringify(t) === JSON.stringify(out.res[i]) ? null : i)).filter((i) => i != null);
-  check("300 random sessions: the same entries, minute for minute, in both machines", differ.slice(0, 5), []);
+  check("300 random sessions with wicks: the same entries, minute for minute, in both machines", differ.slice(0, 5), []);
   const counts = { A: 0, B: 0, C: 0, "re-break": 0, "ema-close": 0 };
   for (const t of ts) for (const [, setup, p] of [...t.long, ...t.short]) { counts[setup] += 1; if (p) counts[p] += 1; }
   check("and the paths exercise every leg and both ways", [counts.A > 20, counts.B > 20, counts.C > 20,
