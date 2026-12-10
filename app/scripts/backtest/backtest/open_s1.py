@@ -8,13 +8,19 @@ S1-0930 takes entries until 09:30, S1-0945 until 09:45. Each is run on its own.
      plain pivots, as he set it.
   2. The stock must OPEN below P and above S1 - the open of its 09:15 1-minute bar. A stock that
      opens at or above P, or at or below S1 (a gap under S1), does not trade that day (his answer).
-  3. Entry: the first 1-minute candle that CLOSES below S1, if that candle starts before the
-     cutoff (09:30 / 09:45 - the 09:29 / 09:44 candle is the last one). The ATM put of the stock,
-     1 lot, at that minute's close - the same fill every other stock rule here uses.
-  4. One trade a stock a day: the first close below S1 spends the stock, taken or turned away.
+  3. Entry: the first 1-minute candle from 09:16 on that CLOSES below S1, if that candle starts
+     before the cutoff (09:30 / 09:45 - the 09:29 / 09:44 candle is the last one). The 09:15 candle
+     never enters: if it closes below S1, the rule waits for a 09:16-or-later close below S1 (v2,
+     his answer). The ATM put of the stock, 1 lot, at that minute's close - the same fill every
+     other stock rule here uses.
+  4. One trade a stock a day: the first close below S1 from 09:16 spends the stock, taken or turned away.
   5. Stop = Rs 600 a lot under the fill, in premium (600 / qty points). Then 1:1 trailing, no
      fixed target: at +600 the stop moves to cost, at +1,200 to +600, at +1,800 to +1,200, and so on
      every +600 (his answer "SL 600, 1:1 trail"). Running trades keep trailing after the cutoff.
+     v2: no trade loses more than Rs 600 a lot, INCLUDING the run's spread ticks (his answer) - a
+     minute that gaps through the stop, the spread, or a square-off/out-of-band exit can push the
+     booked loss past 600; it is then booked at exactly -600 a lot (context.lossCapped records the
+     price it would have had). Charges are separate, as on every rule.
   6. No limit on trades open at once (his answer); only the run's capital ledger, when it has one,
      can turn a signal away.
 
@@ -43,12 +49,13 @@ def _notes():
             "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
 
 
-def find_signal(bars, p, s1, cutoff):
+def find_signal(bars, p, s1, cutoff, first=None):
     """The day's entry candle, or (None, why).
 
     `bars` is one stock's 1-minute bars for the day, oldest first. The day's open is the 09:15
     bar's open; without that bar the open is unknown and the stock is skipped. Returns the first
-    bar that closes below S1 and starts before `cutoff`; a close exactly on S1 has not closed below.
+    bar that closes below S1, starts at or after `first` (09:16) and before `cutoff`; a close
+    exactly on S1 has not closed below. A close below S1 before `first` is ignored, not a skip.
     """
     if not bars or bars[0]["at"].time() != ist_time("09:15"):
         return None, "no 09:15 bar - open unknown"
@@ -60,6 +67,8 @@ def find_signal(bars, p, s1, cutoff):
     for bar in bars:
         if bar["at"].time() >= cutoff:
             return None, "no 1-min close below S1 before the cutoff"
+        if first is not None and bar["at"].time() < first:
+            continue
         if bar["close"] < s1:
             return bar, None
     return None, "no 1-min close below S1 before the cutoff"
@@ -73,6 +82,16 @@ def apply_ladder(position, bar, risk, at):
             and abs(position.stop - position.entry) < 1e-9):
         position.context["breakeven"] = {"at": at, "atR": 1}
     return verdict
+
+
+def cap_loss(position, rupees):
+    """Books a closed trade's loss at no more than `rupees` (Rs 600 a lot), spread included: the
+    exit price is raised to entry - rupees / qty when it would lose more. Returns the position."""
+    if position.profit is not None and position.profit < -rupees - 1e-9:
+        position.context["lossCapped"] = {"exitPrice": position.exit_price,
+                                          "profit": round(position.profit, 2)}
+        position.exit_price = position.entry - rupees / position.qty
+    return position
 
 
 def _open(conn, day, prev, strategy, symbol, signal_bar, levels, lot_size, floors,
@@ -177,10 +196,11 @@ def replay_session(conn, day, strategy, floors, log=None, ledger=None):
     # Each stock's entry candle is known from its own prices alone, so it is found up front;
     # whether it becomes a trade is decided minute by minute below, with the ledger as it stands.
     cutoff = ist_time(params["entryCutoffIst"])
+    first = ist_time(params["firstEntryIst"])
     signals = defaultdict(list)                      # minute -> [(symbol, bar, levels)]
     for symbol in symbols:
         piv = pivots[symbol]
-        bar, why = find_signal(bars[symbol], piv["P"], piv["S1"], cutoff)
+        bar, why = find_signal(bars[symbol], piv["P"], piv["S1"], cutoff, first)
         if bar is None:
             notes["skipped"][f"stock-days {why}"] += 1
             continue
@@ -191,10 +211,14 @@ def replay_session(conn, day, strategy, floors, log=None, ledger=None):
     option_cache = {}
     open_positions, closed = [], []
 
+    def max_loss(position):
+        return risk["maxLossRupees"] * position.context.get("lots", 1)
+
     def step(position, minute):
         _, by_strike, band = option_cache[position.symbol]
-        return step_position(position, by_strike, band, minute, flatten,
+        done = step_position(position, by_strike, band, minute, flatten,
                              scale_risk(risk, position.context.get("lots", 1)), apply_ladder)
+        return None if done is None else cap_loss(done, max_loss(position))
 
     for minute in minutes:
         # The open book first: a trade closing this minute frees its money for this minute's signals.
@@ -226,6 +250,7 @@ def replay_session(conn, day, strategy, floors, log=None, ledger=None):
     # Anything still open at the end of the data is flattened on its last price.
     for position in open_positions:
         close_position(position, position.last_price, position.last_at, "eod-flatten")
+        cap_loss(position, max_loss(position))
         closed.append(position)
         if ledger is not None:
             ledger.close(position)

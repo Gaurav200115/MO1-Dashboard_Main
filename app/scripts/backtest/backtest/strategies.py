@@ -1260,6 +1260,8 @@ PIVOT_CONT_RULES = (_pivot_cont(1), _pivot_cont(2))
 # cost, +1,200 -> +600, then every +600. One trade a stock a day, no limit on trades open at once
 # (the capital ledger decides), square-off 15:15. Two versions, each run alone: entries till 09:30
 # (S1-0930) or till 09:45 (S1-0945); running trades keep trailing after the cutoff.
+# v2 (2026-12-10, his changes): entries only from the 09:16 candle (a 09:15 close below S1 is
+# ignored, the next one counts); no trade books more than -Rs 600 a lot, spread included.
 OPEN_S1_TAG = "Open < P, 1-min close < S1, SL 600, 1:1 trail"
 
 
@@ -1268,7 +1270,7 @@ def _open_s1(cutoff):
     setup = f"S1-{hhmm}"
     return {
         "id": f"open-below-p-s1-break-{hhmm}",
-        "version": 1,
+        "version": 2,
         "name": f"Opened below P -> 1-min close below S1 (Short), entries till {cutoff} [{OPEN_S1_TAG}]",
         "backtestOnly": True,
         "standalone": True,
@@ -1283,6 +1285,7 @@ def _open_s1(cutoff):
             "openAbove": "S1",
             "breakLevel": "S1",
             "breakOn": "1-minute close",
+            "firstEntryIst": "09:16",        # the first candle that may enter (09:15's is ignored)
             "entryCutoffIst": cutoff,        # exclusive: the candle starting the minute before is the last
             "flattenIst": "15:15",
             "maxOpenTrades": None,
@@ -1291,6 +1294,7 @@ def _open_s1(cutoff):
         },
         "risk": {
             "rupeesPerTrade": 600,
+            "maxLossRupees": 600,            # v2: the booked loss never passes Rs 600 a lot, spread included
             "lots": 1,
             "moneyness": "ATM",
             # 1:1 ladder: first rung at +1R puts the stop at cost (lock 0), then one rung behind.
