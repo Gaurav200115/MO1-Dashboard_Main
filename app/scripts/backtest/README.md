@@ -713,6 +713,7 @@ python tests/test_c_rebreak.py    C-RB mirror + A-RBF / C-RBF (full-ATR stop, mo
 python tests/test_atr600u.py      ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
 python tests/test_desk_v13.py     the desk's v13 / v9: ATR600U on A and C (+ real pullback first), B unchanged
 python tests/test_desk_v14.py     the desk's v14 / v10: the wick rule on A's and C's break and re-break
+python tests/test_candles.py      run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_atr_full.py     A/B/C-ATRF: ATR600 with SL = the full 5-min ATR
 python tests/test_budget_cap.py  -CAP / -35K: 3 a day across setups, 10:30 cut-off, the Rs 35k budget
 ```
