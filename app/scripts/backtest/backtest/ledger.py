@@ -37,11 +37,22 @@ later month, before that day's first trade. Lots grown off the balance (above) c
 fixed capital, what trades may use is everything paid in so far. A top-up is not profit: the
 peak moves up with it, so the deepest fall and the days below a high measure trading only, and
 the report shows the money paid in and the profit on it (final - paid in).
+
+The account holds twice what trades use (2026-12-11, Gaurav's rule, for every backtest, the paper
+desk and live): the capital is the money in the trading account, and trades may use only half of
+it - the other half stays in the account untouched, as the reserve for the day's M2M. So a trade
+fits only if its premium (a cash trade's margin) fits in half the balance (half of what was paid
+in, with fixed capital) less what open trades already hold, and lots that grow buy 1 lot per
+Rs 35,000 of that usable half - 1 lot per Rs 70,000 in the account. The balance, its peak and its
+falls are still the whole account's.
 """
 from . import charges
 
-# The balance that buys one more lot, when a run asks for lots to grow.
+# The balance that buys one more lot, when a run asks for lots to grow - of the usable half.
 LOT_STEP_RUPEES = 35000
+
+# The account holds this many times what trades may use: half for trades, half as the M2M reserve.
+ACCOUNT_MULTIPLE = 2
 
 # Risk amounts quoted per lot, scaled with the lot count.
 _PER_LOT_RUPEES = ("rupeesPerTrade", "minRiskRupees", "maxRiskRupees", "atrMaxRiskRupees")
@@ -107,11 +118,11 @@ class Ledger:
     def _lots_for(self, balance):
         if self.lot_step is None:
             return 1
-        return max(1, int(balance // self.lot_step))
+        return max(1, int(balance / ACCOUNT_MULTIPLE // self.lot_step))
 
     def lots_now(self):
-        """The lots the next trade is sized at: one per lot step of the balance,
-        never fewer than already reached. Always 1 without a lot step."""
+        """The lots the next trade is sized at: one per lot step of the usable half of the
+        balance, never fewer than already reached. Always 1 without a lot step."""
         self.lots = max(self.lots, self._lots_for(self.balance))
         return self.lots
 
@@ -142,9 +153,13 @@ class Ledger:
         self._day = None
 
     # ---- trades ----
-    def trading_capital(self):
-        """The money trades may use: the balance, or with fixed capital no more than was paid in."""
+    def account(self):
+        """The money in the account: the balance, or with fixed capital no more than was paid in."""
         return min(self.balance, self.capital + self.deposited) if self.fixed else self.balance
+
+    def trading_capital(self):
+        """The money trades may use: half the account - the other half is the M2M reserve."""
+        return self.account() / ACCOUNT_MULTIPLE
 
     def free(self, open_positions):
         """What a new trade can use: the trading capital less the premium in open trades."""
@@ -189,6 +204,7 @@ class Ledger:
             longest = max(longest, run)
         out = {
             "capital": round(self.capital, 2),
+            "accountMultiple": ACCOUNT_MULTIPLE,
             "final": round(self.balance, 2),
             "peak": round(self.peak, 2),
             "low": round(self.low, 2),

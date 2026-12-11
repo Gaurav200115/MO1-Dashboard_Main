@@ -50,21 +50,21 @@ class Closed:
 
 # ---------------- the count ----------------
 check("the lot step is Rs 35,000", LOT_STEP_RUPEES, 35000)
-check("1 lot per Rs 35,000 at the start",
-      [Ledger(c, 35000).lots_now() for c in (35000, 50000, 69999, 70000, 104999, 105000)],
+check("1 lot per Rs 35,000 of the usable half = per Rs 70,000 in the account",
+      [Ledger(c, 35000).lots_now() for c in (70000, 100000, 139999, 140000, 209999, 210000)],
       [1, 1, 1, 2, 2, 3])
-check("never under 1 lot, even below Rs 35,000", Ledger(20000, 35000).lots_now(), 1)
+check("never under 1 lot, even below Rs 70,000", Ledger(20000, 35000).lots_now(), 1)
 check("without a lot step: 1 lot whatever the balance",
       [Ledger(c).lots_now() for c in (35000, 70000, 350000)], [1, 1, 1])
 
-lg = Ledger(35000, 35000)
+lg = Ledger(70000, 35000)
 lg.start_day(DAY)
-lg.balance = 70500            # profit booked
-check("Rs 70,500 of balance: 2 lots", lg.lots_now(), 2)
-lg.balance = 52000            # then a loss
-check("a loss back to Rs 52,000 keeps 2 lots (never down)", lg.lots_now(), 2)
-lg.balance = 106000
-check("Rs 1,06,000: 3 lots", lg.lots_now(), 3)
+lg.balance = 141000           # profit booked
+check("Rs 1,41,000 of balance: 2 lots", lg.lots_now(), 2)
+lg.balance = 104000           # then a loss
+check("a loss back to Rs 1,04,000 keeps 2 lots (never down)", lg.lots_now(), 2)
+lg.balance = 212000
+check("Rs 2,12,000: 3 lots", lg.lots_now(), 3)
 lg.end_day()
 rep = lg.report()
 check("the day row and the report carry the lots",
@@ -111,10 +111,10 @@ def opening(t):
 
 
 one, _ = run(("A-NATR2",))
-two_ledger = Ledger(70000, 35000)
+two_ledger = Ledger(140000, 35000)
 two, _ = run(("A-NATR2",), ledger=two_ledger)
 check("no ledger: 1 lot (65)", [t.qty for t in one], [65, 65])
-check("Rs 70,000 with lots growing: 2 lots (130) a trade", [t.qty for t in two], [130, 130])
+check("Rs 1,40,000 with lots growing: 2 lots (130) a trade", [t.qty for t in two], [130, 130])
 check("the trades record their lots", [t.context.get("lots") for t in two], [2, 2])
 check("same entries, same opening stop and target in premium points",
       [(t.entry_at, t.entry, opening(t)) for t in two], [(t.entry_at, t.entry, opening(t)) for t in one])
@@ -127,28 +127,28 @@ check("same exits, profit doubles",
       [(t.exit_at, t.exit_price, t.exit_reason, round(t.profit, 6)) for t in two],
       [(t.exit_at, t.exit_price, t.exit_reason, round(2 * t.profit, 6)) for t in one])
 
-flat, _ = run(("A-NATR2",), ledger=Ledger(70000))
-check("Rs 70,000 without lots growing: still 1 lot", [t.qty for t in flat], [65, 65])
+flat, _ = run(("A-NATR2",), ledger=Ledger(140000))
+check("Rs 1,40,000 without lots growing: still 1 lot", [t.qty for t in flat], [65, 65])
 
 fixed_one, _ = run(("A-NIFTY",))
-fixed_two, _ = run(("A-NIFTY",), ledger=Ledger(70000, 35000))
+fixed_two, _ = run(("A-NIFTY",), ledger=Ledger(140000, 35000))
 check("R 650 rule: Rs 650 a lot - 2 lots risk Rs 1,300, stop still 10 points",
       [(t.qty, round(t.risk_per_unit, 6), round(t.risk_per_unit * t.qty, 2)) for t in fixed_two],
       [(130, 10.0, 1300.0)])
 check("R 650 rule: same exit as at 1 lot",
       [(t.exit_at, t.exit_reason) for t in fixed_two], [(t.exit_at, t.exit_reason) for t in fixed_one])
 
-dear, notes_d = run(("A-NATR2",), ledger=Ledger(70000, 35000), premium=600.0)
-check("premium 600 x 130 = Rs 78,000 does not fit Rs 70,000: skipped, not taken at 1 lot",
+dear, notes_d = run(("A-NATR2",), ledger=Ledger(140000, 35000), premium=600.0)
+check("premium 600 x 130 = Rs 78,000 does not fit the usable Rs 70,000: skipped, not taken at 1 lot",
       (dear, dict(notes_d["rejected"]).get("not enough capital (ledger)")), ([], 2))
 
 
 # ---------------- the run id ----------------
 legs = ["C-ATR600", "A-ATR600", "B-ATR600"]
 check("without a lot step: the id is the capital-only id (unchanged)",
-      run_key(legs, "2025-10-23", "2026-11-12", 35000), "b86d9a756ff9f5d5")
+      run_key(legs, "2025-10-23", "2026-11-12", 35000), "95f5d65b743a32a7")
 check("with the Rs 35,000 lot step: its own id (key.ts pins the same)",
-      run_key(legs, "2025-10-23", "2026-11-12", 35000, 35000), "01713965bad6fbc4")
+      run_key(legs, "2025-10-23", "2026-11-12", 35000, 35000), "57530115f08b2164")
 
 
 print(f"{passed} passed, {len(failed)} failed")

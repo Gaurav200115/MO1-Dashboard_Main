@@ -79,22 +79,22 @@ check("deepest fall is the trading loss, not hidden by the deposits",
       round(rep["maxDrawdown"], 2), round(after_loss - 35000, 2))
 check("days below a high counted on trading (balance less deposits): all 5", rep["longestUnderwaterDays"], 5)
 
-# Growing lots: Rs 70,000 after the second month's deposit = 2 lots.
-grow = Ledger(35000, lot_step=35000, top_up=35000)
+# Growing lots: Rs 1,40,000 after the second month's deposit = 2 lots (1 per Rs 35,000 of the usable half).
+grow = Ledger(70000, lot_step=35000, top_up=70000)
 grow.start_day(dt.date(2026, 1, 30))
 check("1 lot in the first month", grow.lots_now(), 1)
 grow.end_day()
 grow.start_day(dt.date(2026, 2, 2))
-check("2 lots once 70,000 is in", grow.lots_now(), 2)
+check("2 lots once 1,40,000 is in", grow.lots_now(), 2)
 
 # Fixed capital: what trades may use is everything paid in, never the profits.
 fx = Ledger(35000, fixed=True, top_up=35000)
 fx.start_day(dt.date(2026, 1, 30))
 fx.close(pos(10000))
-check("fixed, first month: 35,000 usable despite the profit", fx.trading_capital(), 35000.0)
+check("fixed, first month: half of 35,000 usable despite the profit", fx.trading_capital(), 17500.0)
 fx.end_day()
 fx.start_day(dt.date(2026, 2, 2))
-check("fixed, second month: 70,000 usable", fx.trading_capital(), 70000.0)
+check("fixed, second month: half of 70,000 usable", fx.trading_capital(), 35000.0)
 
 plain = Ledger(35000)
 plain.start_day(dt.date(2026, 1, 30)); plain.end_day(); plain.start_day(dt.date(2026, 2, 2))

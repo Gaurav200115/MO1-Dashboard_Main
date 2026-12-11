@@ -431,9 +431,9 @@ function Ask({
 
         <label
           className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] text-muted"
-          title="Capital ledger: the run starts with this many rupees and a trade is only taken if its premium fits in what is left. Leave empty to run without a ledger."
+          title="Capital ledger: the money in the trading account. Trades may use only half of it - the other half stays in the account as the M2M reserve (the 2x account rule). A trade is taken only if its premium fits in that half less what open trades hold. Leave empty to run without a ledger."
         >
-          Capital ₹
+          Account ₹ (half used)
           <input
             type="number"
             min={1000}
@@ -447,7 +447,7 @@ function Ask({
 
         <label
           className={`flex items-center gap-1.5 self-end pb-1 text-[11.5px] ${capital.trim() === "" ? "text-faint" : "text-ink2"}`}
-          title="1 lot per ₹35,000 of balance (₹70,000 = 2 lots, ₹105,000 = 3 ...), read at each entry. Never comes down after a loss. Stop and ladder stay the same per lot (₹600 ladder = ₹600 a lot). Needs a capital."
+          title="1 lot per ₹35,000 of the usable half - ₹70,000 in the account (₹1,40,000 = 2 lots, ₹2,10,000 = 3 ...), read at each entry. Never comes down after a loss. Stop and ladder stay the same per lot (₹600 ladder = ₹600 a lot). Needs a capital."
         >
           <input
             type="checkbox"
@@ -455,12 +455,12 @@ function Ask({
             disabled={capital.trim() === ""}
             onChange={(e) => onGrowLots(e.target.checked)}
           />
-          Lots grow with balance (1 per ₹35k)
+          Lots grow with balance (1 per ₹70k account)
         </label>
 
         <label
           className={`flex items-center gap-1.5 self-end pb-1 text-[11.5px] ${capital.trim() === "" ? "text-faint" : "text-ink2"}`}
-          title="Profits are not traded with: a trade may use the starting capital at most, however high the balance has run. A loss still shrinks what is available."
+          title="Profits are not traded with: trades may use half the starting capital at most, however high the balance has run. A loss still shrinks what is available."
         >
           <input
             type="checkbox"

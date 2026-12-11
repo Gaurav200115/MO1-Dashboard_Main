@@ -18,8 +18,11 @@ import { createHash } from "node:crypto";
  * had picked the job up. What the key leaves out is recorded on the run instead
  * (`dataRevision`, `gateFloors`, the rule versions) and shown beside it.
  */
-/** The balance that buys one more lot when a run's lots grow (backtest/ledger.py LOT_STEP_RUPEES). */
+/** The balance that buys one more lot when a run's lots grow - of the usable half (backtest/ledger.py LOT_STEP_RUPEES). */
 export const LOT_STEP_RUPEES = 35000;
+
+/** The account holds twice what trades use (backtest/ledger.py ACCOUNT_MULTIPLE): half trades, half M2M reserve. */
+export const ACCOUNT_MULTIPLE = 2;
 
 export function runKey(
   setupIds: string[],
@@ -34,6 +37,9 @@ export function runKey(
   // A run with a capital ledger is its own run: the capital joins the id, and
   // only when set, so every run made before the ledger keeps its id.
   if (capital) base += `|capital=${Math.round(capital)}`;
+  // The 2x account rule (backtest/ledger.py, 2026-12-11): a ledger run trades half its capital, so it is
+  // a different run from every one made before the rule - those keep their ids and results.
+  if (capital) base += "|account=2x";
   // Lots growing with the balance: its own run, the same way (runner.run_key).
   if (lotStep) base += `|lotstep=${Math.round(lotStep)}`;
   // Realistic costs (backtest/costs.py) and fixed capital: their own runs, the same way.

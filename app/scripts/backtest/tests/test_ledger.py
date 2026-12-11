@@ -1,7 +1,8 @@
 """The capital ledger (backtest/ledger.py).
 
   - the balance: capital plus every closed trade's profit less charges
-  - a trade is taken only if its premium fits in the balance left after open trades
+  - the 2x account rule: trades use half the balance, the other half is the M2M reserve
+  - a trade is taken only if its premium fits in that half less what open trades hold
   - peak, low, deepest fall, longest stretch under a peak; one row a day
   - whole sessions: a second trade that does not fit is skipped and counted
   - the run id changes with a capital, and is unchanged without one
@@ -63,7 +64,14 @@ check("a day row", {k: lg.days[0][k] for k in ("date", "open", "trades", "skippe
 check("its P&L is before charges, its charges beside it",
       (lg.days[0]["pnl"], lg.days[0]["charges"]), (-400.0, round(cost_a + charges.of_position(b), 2)))
 
-fit = Ledger(10_000)
+# The 2x account rule (2026-12-11): Rs 20,000 in the account -> Rs 10,000 for trades.
+fit = Ledger(20_000)
+check("the account holds twice what trades use", (fit.account(), fit.trading_capital(), fit.free([])),
+      (20_000.0, 10_000.0, 10_000.0))
+check("a 10,000 premium fits a 20,000 account, 10,000.01 does not",
+      (fit.fits([], types.SimpleNamespace(entry=40, qty=250)), fit.fits([], types.SimpleNamespace(entry=40.00004, qty=250))),
+      (True, False))
+check("the report says 2x", fit.report()["accountMultiple"], 2)
 open_now = [types.SimpleNamespace(entry=30, qty=250)]            # 7,500 in an open trade
 check("a 2,500 premium fits beside a 7,500 open trade", fit.fits(open_now, types.SimpleNamespace(entry=10, qty=250)), True)
 check("2,500.01 does not", fit.fits(open_now, types.SimpleNamespace(entry=10.0001, qty=250)), False)
@@ -124,27 +132,30 @@ def session(stocks, capital):
 two = [stock("ALPHA", premium()), stock("BETA", premium())]
 free, _, _ = session(two, None)
 check("no ledger: both trades", len(free), 2)
-tight, notes, lg = session(two, 10_000)
-check("Rs 10,000: the first 7,500 fits, the second does not", len(tight), 1)
+half, half_notes, _ = session(two, 10_000)
+check("Rs 10,000 in the account: Rs 5,000 usable, not even the first 7,500 fits",
+      (len(half), half_notes["rejected"].get("not enough capital (ledger)")), (0, 2))
+tight, notes, lg = session(two, 20_000)
+check("Rs 20,000 (Rs 10,000 usable): the first 7,500 fits, the second does not", len(tight), 1)
 check("counted as its own rejection", notes["rejected"].get("not enough capital (ledger)"), 1)
 check("and in the ledger", (lg.skipped, lg.days[0]["skipped"]), (1, 1))
-roomy, _, lg2 = session(two, 20_000)
-check("Rs 20,000: both fit", len(roomy), 2)
+roomy, _, lg2 = session(two, 40_000)
+check("Rs 40,000 (Rs 20,000 usable): both fit", len(roomy), 2)
 check("both booked at the end of the data", lg2.days[0]["trades"], 2)
 check("the balance is the capital plus their net",
-      round(lg2.balance, 2), round(20_000 + sum(p.profit - charges.of_position(p) for p in roomy), 2))
+      round(lg2.balance, 2), round(40_000 + sum(p.profit - charges.of_position(p) for p in roomy), 2))
 
 # A stop frees its premium: ALPHA stopped at 09:40 -> its 7,500 is back (less the loss)
 # for anything after. Booked the minute it closed.
-stopped, _, lg3 = session([stock("ALPHA", premium(stop_at=40))], 10_000)
+stopped, _, lg3 = session([stock("ALPHA", premium(stop_at=40))], 20_000)
 check("a stop is booked the minute it closes", stopped[0].context["ledger"]["balanceAfter"],
-      round(10_000 + stopped[0].profit - charges.of_position(stopped[0]), 2))
+      round(20_000 + stopped[0].profit - charges.of_position(stopped[0]), 2))
 
 # run_range: the ledger report on the run.
 strategy_ids, _ = selection(["A-ATR600"])
-_, report = run_range(FakeArchive(DAY, two), ["A-ATR600"], DAY, DAY, GATE_FLOORS, capital=10_000)
+_, report = run_range(FakeArchive(DAY, two), ["A-ATR600"], DAY, DAY, GATE_FLOORS, capital=20_000)
 check("run_range reports the ledger", sorted(report["ledger"]),
-      sorted(["capital", "final", "peak", "low", "maxDrawdown", "maxDrawdownPct", "longestUnderwaterDays",
+      sorted(["capital", "accountMultiple", "final", "peak", "low", "maxDrawdown", "maxDrawdownPct", "longestUnderwaterDays",
               "skipped", "fixedCapital", "lotStepRupees", "lots", "days"]))
 check("no lot step asked: none reported, 1 lot", (report["ledger"]["lotStepRupees"], report["ledger"]["lots"]),
       (None, 1))
@@ -157,11 +168,11 @@ base = "A-ATR600,B-ATR600,C-ATR600|2025-10-23|2026-11-12"
 check("without a capital the id is what it always was",
       run_key(["C-ATR600", "A-ATR600", "B-ATR600"], "2025-10-23", "2026-11-12"),
       hashlib.sha1(base.encode()).hexdigest()[:16])
-check("a capital is part of the id",
+check("a capital is part of the id, with the 2x account rule",
       run_key(["A-ATR600", "B-ATR600", "C-ATR600"], "2025-10-23", "2026-11-12", 35000),
-      hashlib.sha1((base + "|capital=35000").encode()).hexdigest()[:16])
+      hashlib.sha1((base + "|capital=35000|account=2x").encode()).hexdigest()[:16])
 check("the pinned id the dashboard must produce (scripts/test-ledger-ts.mjs)",
-      run_key(["A-ATR600", "B-ATR600", "C-ATR600"], "2025-10-23", "2026-11-12", 35000), "b86d9a756ff9f5d5")
+      run_key(["A-ATR600", "B-ATR600", "C-ATR600"], "2025-10-23", "2026-11-12", 35000), "95f5d65b743a32a7")
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:

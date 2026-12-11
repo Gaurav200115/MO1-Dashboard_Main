@@ -24,6 +24,7 @@ import {
   sizeTrade,
 } from "./position";
 import { assessBook, describeRejection } from "./tradeable";
+import { accountOf, checkCapital, describeAccount, describeCapital } from "./capital";
 import { activeStrategies, MAX_OPEN_POSITIONS } from "./registry";
 import { usesAdr } from "./ruler";
 import { evaluateSymbol, initialState, type Signal, type SymbolState } from "./signals";
@@ -87,7 +88,8 @@ const NO_SESSION = "no Kite session";
  * there is room, and both open the fourth.
  */
 class PositionBook {
-  private readonly open = new Map<string, string>();
+  /** Open paper trades: trade id -> its strategy and the premium it holds (entry x qty). */
+  private readonly open = new Map<string, { strategyId: string; premium: number }>();
   private readonly pending = new Set<string>();
 
   constructor(private readonly cap: number) {}
@@ -116,8 +118,15 @@ class PositionBook {
   }
 
   /** Keyed on trade id, so re-adopting the same position twice cannot double-count. */
-  add(tradeId: string, strategyId: string): void {
-    this.open.set(tradeId, strategyId);
+  add(tradeId: string, strategyId: string, premium: number): void {
+    this.open.set(tradeId, { strategyId, premium });
+  }
+
+  /** Premium held in open paper trades, desk-wide - what the 2x account rule counts (capital.ts). */
+  heldPremium(): number {
+    let sum = 0;
+    for (const t of this.open.values()) sum += t.premium;
+    return sum;
   }
 
   remove(tradeId: string): void {
@@ -528,7 +537,7 @@ export class StrategyEngine {
           continue;
         }
         this.open.set(trade._id, trade);
-        book().add(trade._id, this.strategy.id);
+        book().add(trade._id, this.strategy.id, trade.buy.price * trade.qty);
         this.openedToday += 1;
         const state = this.states.get(trade.symbol);
         if (state) {
@@ -771,6 +780,21 @@ export class StrategyEngine {
       const sizing = atrStop
         ? sizeAtrTrade(entry, instrument.lotSize, risk, atrStop)
         : sizeTrade(entry, instrument.lotSize, risk);
+
+      /*
+       * The 2x account rule (capital.ts): the premium in open paper trades, desk-wide, plus this
+       * one must fit in half the paper account - the other half is the M2M reserve. Checked here,
+       * after the last await and right before the trade is taken into the book, so two engines
+       * cannot both spend the same room. Skipped means skipped: the setup is spent, as for any
+       * refusal, and no live order goes out (live mirrors paper trades only).
+       */
+      const capital = checkCapital(accountOf("paper"), book().heldPremium(), entry * sizing.qty);
+      if (!capital.ok) {
+        this.rejected.set("capital", (this.rejected.get("capital") ?? 0) + 1);
+        this.note(`${symbol}: not taken - ${describeCapital(capital)}`);
+        return;
+      }
+
       const state = this.states.get(symbol);
       const at = Date.now();
 
@@ -834,7 +858,7 @@ export class StrategyEngine {
        * the write that follows.
        */
       this.open.set(trade._id, trade);
-      book().add(trade._id, this.strategy.id);
+      book().add(trade._id, this.strategy.id, entry * sizing.qty);
       this.openedToday += 1;
       this.lastSignalAt = at;
       if (state) state.tradesToday += 1;
@@ -1103,6 +1127,10 @@ interface Runtime {
 const globalRef = globalThis as typeof globalThis & { __strategyRuntime?: Runtime };
 
 function runtime(): Runtime {
+  if (!globalRef.__strategyRuntime) {
+    // Once a process: the paper account the 2x account rule is read against.
+    console.log(`[strategy] ${describeAccount(accountOf("paper"))}`);
+  }
   globalRef.__strategyRuntime ??= {
     engines: new Map(),
     bars: new Map(),

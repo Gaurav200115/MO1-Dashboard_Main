@@ -244,10 +244,10 @@ check("the gate still applies: no volume at the entry minute -> rejected",
       ([], {"never-traded": 1}))
 
 # ---------------- the capital ledger ----------------
-ledger = Ledger(15000)
+ledger = Ledger(30000)
 ledger.start_day(DAY)
 closed, notes = run([stock(s, DROP) for s in ("AAA", "BBB", "CCC")], ledger=ledger)
-check("Rs 15,000: two puts at 6,250 fit, the third is refused",
+check("Rs 30,000 (Rs 15,000 usable): two puts at 6,250 fit, the third is refused",
       (len(closed), notes["rejected"].get("not enough capital (ledger)")), (2, 1))
 
 # ---------------- the stored trade ----------------

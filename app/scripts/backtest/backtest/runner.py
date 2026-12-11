@@ -31,7 +31,7 @@ from collections import defaultdict
 from . import (atr_stop, cash, charges, costs, db, oi_levels, open_s1, orb, orb30, pivot_continuation, pullback_stop,
                relvol, voltrail, what_if)
 from .adr import adr_pct
-from .ledger import Ledger, scale_risk, scale_strategy
+from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
 from .fills import step_position
 from .gate import CLEAR, assess, contract_tick, fill_price, step_too_costly
@@ -894,6 +894,9 @@ def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, 
     # before the ledger keeps its id. `lib/backtest/key.ts` does the same.
     if capital:
         base += f"|capital={int(round(capital))}"
+        # The 2x account rule (ledger.py, 2026-12-11): a ledger run now trades half its capital, so it
+        # is a different run from every one made before the rule - those keep their ids and results.
+        base += "|account=2x"
     # Lots growing with the balance: its own run, the same way.
     if lot_step:
         base += f"|lotstep={int(round(lot_step))}"
@@ -921,6 +924,8 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_
         "dataRevision": data_revision,
         "capitalRupees": capital or None,
     }
+    if capital:
+        payload["accountMultiple"] = ACCOUNT_MULTIPLE
     if lot_step:
         payload["lotStepRupees"] = lot_step
     if spread_ticks:
