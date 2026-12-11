@@ -28,7 +28,8 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, cash, charges, costs, db, oi_levels, open_s1, orb, orb30, pivot_continuation, pullback_stop, what_if
+from . import (atr_stop, cash, charges, costs, db, oi_levels, open_s1, orb, orb30, pivot_continuation, pullback_stop,
+               relvol, voltrail, what_if)
 from .adr import adr_pct
 from .ledger import Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -322,6 +323,14 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # ATR-stop variant only: each stock's 5-minute ATR, read at the entry minute.
     atr_spec = atr_stop.in_run(strategies)
     atrs = _seed_atr(conn, day, prev, symbols, *atr_spec) if atr_spec else {}
+    # -RV / -RVX / -RVR: relative volume at the signal minute (relvol.py). One book a run, so one spec.
+    rv_spec = next((st["params"]["relVol"] for st in strategies if st["params"].get("relVol")), None)
+    relvols = relvol.RelVol(conn, day, rv_spec["sessions"]) if rv_spec else None
+    # -RVR: high-volume trades stopped out, waiting for the stock to come back past their entry.
+    # [{"strategy", "symbol", "state", "signal", "spot", "sign", "after", "until", "of"}]
+    reentries = []
+    # -RVR: positions that may come back once, {id(position): {"strategy", "symbol", "state", "signal", "side"}}
+    may_return = {}
     # -BB5 / -BB15: the Bollinger middle band (a 21 EMA here, as Gaurav set it) on its own
     # timeframe, one clock per stock, seeded like the EMA. {interval: {symbol: SymbolClock}}.
     bands = {}
@@ -382,6 +391,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         # The pullback-stop variant's stop is on the stock, so its minute bar
         # is looked at before the option's. No-op for every other rule.
         pullback_stop.watch_stock(position, bar_at[position.symbol].get(minute), minute)
+        # -RVX: a high-volume trade's stop is on the stock, trailed by its 5-min ATR (voltrail.py).
+        if voltrail.applies(position):
+            voltrail.watch(position, bar_at[position.symbol].get(minute), minute,
+                           atrs[position.symbol].value if position.symbol in atrs else None)
         # A trade sized above its rule's lots (the ledger's growing lots) reads its
         # rule's risk at that size, as it was opened.
         risk, apply = pullback_stop.exit_rule(
@@ -391,6 +404,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         risk = atr_stop.ladder_risk(position, risk)
         if extra is not None:
             risk = what_if.risk_for(risk, extra)
+        if voltrail.applies(position):
+            apply = voltrail.apply_trail_bar
         return step_position(position, by_strike, band, minute, flatten, risk, apply)
 
     # The daily loss limit, on the -DL variant only: the day's net P&L on closed
@@ -415,6 +430,17 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
             (closed if done is not None else still_open).append(done or position)
             if done is not None:
                 _rearm_a_after_close(done, states)
+                # -RVR: a high-volume trade stopped out may come back once (take() marked it).
+                wait = may_return.pop(id(done), None)
+                if wait is not None and done.exit_reason in REENTRY_AFTER:
+                    side = wait["side"]
+                    reentries.append(dict(wait, spot=done.context["spotAtEntry"],
+                                          sign=1 if side == "LONG" else -1, after=done.exit_at,
+                                          until=done.exit_at + dt.timedelta(minutes=rv_spec["reentryMinutes"]),
+                                          of={"entryAtMs": int(done.entry_at.timestamp() * 1000),
+                                              "exitAtMs": int(done.exit_at.timestamp() * 1000),
+                                              "exitReason": done.exit_reason,
+                                              "profit": round(done.profit, 2) if done.profit is not None else None}))
                 # The ledger books it now, so its money is free for this minute's signals.
                 if ledger is not None:
                     ledger.close(done)
@@ -448,9 +474,19 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 for band_clocks in bands.values():
                     band_clocks[symbol].push_minute(bar)
 
-        def take(strategy, symbol, state, signal):
+        def take(strategy, symbol, state, signal, reentry=None):
             """The checks every signal meets before it becomes a trade, and the trade itself."""
             sid = strategy["id"]
+            # -RV / -RVX / -RVR: the stock's volume so far today against its last 10 sessions'.
+            rv = strategy["params"].get("relVol")
+            ratio = relvols.at(symbol, bar_at[symbol], minute) if rv else None
+            if rv and rv["mode"] == "filter" and reentry is None:
+                if ratio is None:
+                    notes["rejected"]["no relative-volume history"] += 1
+                    return None
+                if ratio < rv["min"]:
+                    notes["rejected"][f"relative volume under {rv['min']:g}x"] += 1
+                    return None
             # Checked first, so a signal turned away by it is counted against
             # the limit rather than against whatever else was also true.
             if loss_limit is not None and day_net(closed) <= -loss_limit:
@@ -499,15 +535,59 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 ledger.skip()
                 return None
 
+            if rv:
+                high = ratio is not None and ratio >= rv["min"]
+                position.context["relVol"] = {"ratio": None if ratio is None else round(ratio, 3),
+                                              "min": rv["min"], "sessions": rv["sessions"], "mode": rv["mode"],
+                                              "high": high}
+                side = strategy["sides"][signal.setup]
+                if rv["mode"] == "exit" and high:
+                    atr = atrs[symbol].value if symbol in atrs else None
+                    if atr:
+                        voltrail.arm(position, side, signal.spot, atr, rv["exit"], lots)
+                    else:
+                        position.context["relVol"]["note"] = "no 5-min ATR - desk exit kept"
+                if rv["mode"] == "reentry" and high and reentry is None:
+                    may_return[id(position)] = {"strategy": strategy, "symbol": symbol, "state": state,
+                                                "signal": signal, "side": side}
+                if reentry is not None:
+                    position.context["reentry"] = dict(reentry)
+
             state.trades_today += 1
             if leg_of(strategy, signal.setup) == "A":
                 state.a_trades += 1
             taken[sid] += 1
             open_positions.append(position)
-            # The what-if exits replay option premiums; a cash trade has none to replay.
-            if not cash.applies(strategy):
+            # The what-if exits replay option premiums; a cash trade has none to replay. A stock-trail
+            # trade (-RVX) has no premium ladder for them to replay either.
+            if not cash.applies(strategy) and not voltrail.applies(position):
                 shadows.extend(what_if.open_shadows(position))
             return position
+
+        # -RVR: one re-entry. A high-volume trade (>= 2x) closed on its stop, trailing stop or cost,
+        # and within reentryMinutes of the exit the stock closes back past that trade's entry spot
+        # (above for a long, below for a short): the same setup is taken again at that close - ATM
+        # then, the desk's own stop and ladder, every usual check (slots, gate, 13:00). Once only:
+        # a re-entry never waits for another, and a waiting stock that does not come back is dropped.
+        still_waiting = []
+        for wait in reentries:
+            if minute <= wait["after"]:
+                still_waiting.append(wait)
+                continue
+            if minute > wait["until"] or not entries_open:
+                notes["skipped"]["re-entry: not back past the entry in time"] += 1
+                continue
+            bar = bar_at[wait["symbol"]].get(minute)
+            if bar is None or (bar["close"] - wait["spot"]) * wait["sign"] <= 0:
+                still_waiting.append(wait)
+                continue
+            again = copy.copy(wait["signal"])
+            again.at, again.spot, again.ema = minute, bar["close"], clocks[wait["symbol"]].value
+            took = take(wait["strategy"], wait["symbol"], wait["state"], again,
+                        reentry=dict(wait["of"], afterExitMinutes=int((minute - wait["after"]).total_seconds() // 60),
+                                     spotBack=bar["close"], entrySpot=wait["spot"]))
+            notes["skipped"]["re-entries taken" if took is not None else "re-entries refused (slots / gate)"] += 1
+        reentries = still_waiting
 
         # -BB5 / -BB15: a signal waiting for the middle band. The first minute the stock trades
         # through it (above for a long, below for a short) within the wait, the signal is taken at
@@ -613,6 +693,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         log(f"{day}  {len(symbols)} stocks, {notes['signals']} signals, "
             f"{len(closed)} trades")
     return closed, notes
+
+
+# -RVR: the exits after which a high-volume trade may come back.
+REENTRY_AFTER = {"stop", "trail-stop", "breakeven"}
 
 
 def _rearm_a_after_close(position, states):

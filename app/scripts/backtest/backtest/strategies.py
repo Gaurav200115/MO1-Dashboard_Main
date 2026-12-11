@@ -13,6 +13,7 @@ runs the rule the live desk ran. Two consequences worth stating plainly:
     and a new entry here - never an edit in place. Stored backtest trades name
     the version they were produced under, exactly as live trades do.
 """
+import copy
 import re
 from pathlib import Path
 
@@ -1309,6 +1310,60 @@ def _open_s1(cutoff):
 OPEN_S1_0930 = _open_s1("09:30")
 OPEN_S1_0945 = _open_s1("09:45")
 
+# Relative-volume variants (2026-12-11, Gaurav: "build all three as backtest variants"), from the
+# trend-day study of the forward test (trend_study.py): trades taken when the stock had already traded
+# >= 2x its usual volume (09:15 to the signal minute, against the same window over the 10 sessions
+# before - relvol.py) were trend days about four times as often (25% vs 6%). Each variant is the
+# desk's own rule as it stands at long v14 / short v10 - A and C ATR600U with the wick rule, B on
+# its Rs 550 ladder - copied here and frozen at version 1, with one change:
+#
+#   -RV   filter: a signal is taken only at relative volume >= 2x. Under it - or with no volume
+#         history for the stock - it is turned away (and, like any refusal, spends the setup).
+#   -RVX  exit: a trade at >= 2x gets the stock trail of voltrail.py instead of the desk's stop and
+#         ladder - stop 2 x the 5-min ATR from the entry spot on 1-minute closes, trailed 2 x ATR
+#         behind the best price since entry, premium backstop Rs 2,000 a lot. Under 2x: the desk's.
+#   -RVR  re-entry: a trade at >= 2x closed by its stop / trailing stop / cost, whose stock closes
+#         back past that trade's entry spot within 15 minutes, is taken once more at that close, on
+#         the desk's own stop and ladder. Everything under 2x: the desk's.
+#
+# All three keep every other rule: levels, skews, entries, gate, 3 open, 1 a stock a day (the
+# re-entry is the one exception, by design), 13:00 for entries, 15:15 flatten.
+RV_TAG = "volume >= 2x only"
+RVX_TAG = "volume >= 2x: SL 2x ATR on the stock, trailed"
+RVR_TAG = "volume >= 2x: one re-entry within 15 min"
+RV_BASE = {"min": 2.0, "sessions": 10}
+RV_EXIT = {"atrMultiple": 2.0, "backstopRupees": 2000}
+RV_REENTRY_MINUTES = 15
+
+
+def _rv_variant(base, suffix, book, tag, relvol_spec):
+    """The desk rule `base` (long or short), copied and frozen at version 1, with `relVol` added."""
+    base = copy.deepcopy(base)
+    setups = [f"{s}-{suffix}" for s in base["setups"]]
+    return {
+        "id": f"{base['id']}-{suffix.lower()}",
+        "version": 1,
+        "name": f"{base['name']} [{tag}]",
+        "backtestOnly": True,
+        "book": book,
+        "setups": setups,
+        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
+        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
+        "legs": {f"{s}-{suffix}": s for s in base["setups"]},
+        "params": dict(base["params"], relVol=dict(relvol_spec)),
+        "risk": base["risk"],
+        "legRisk": base["legRisk"],
+    }
+
+
+_RV_SPECS = (("RV", "desk-rv", RV_TAG, dict(RV_BASE, mode="filter")),
+             ("RVX", "desk-rvx", RVX_TAG, dict(RV_BASE, mode="exit", exit=dict(RV_EXIT))),
+             ("RVR", "desk-rvr", RVR_TAG, dict(RV_BASE, mode="reentry", reentryMinutes=RV_REENTRY_MINUTES)))
+RV_VARIANTS = tuple(_rv_variant(base, suffix, book, tag, spec)
+                    for suffix, book, tag, spec in _RV_SPECS
+                    for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA))
+
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M,
                   BREAKOUT_RETRACE_21EMA_ADR, BREAKDOWN_RETRACE_21EMA_ADR,
                   BREAKOUT_RETRACE_21EMA_PB, BREAKDOWN_RETRACE_21EMA_PB,
@@ -1335,7 +1390,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA, NIFTY_ORB_15M
                       BREAKOUT_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_ATRF, BREAKDOWN_RETRACE_21EMA_ATRF,
                       BREAKDOWN_RETRACE_21EMA_RB, BREAKOUT_RETRACE_21EMA_RBF, BREAKDOWN_RETRACE_21EMA_RBF,
                       BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                      OPEN_S1_0930, OPEN_S1_0945)
+                      OPEN_S1_0930, OPEN_S1_0945) + RV_VARIANTS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -1438,7 +1493,7 @@ def selection(setup_ids):
     # The variants (ADR, pullback stop, daily loss limit, pivot skew) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF, -ATR600U) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
+        raise SystemExit("A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF, -ATR600U, -RV, -RVX, -RVR) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

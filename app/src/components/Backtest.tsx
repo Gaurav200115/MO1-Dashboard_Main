@@ -239,6 +239,9 @@ const PINNED_BOOKS = [
   "atr600-rebreak-full",
   "atr600-u",
   "open-s1",
+  "desk-rv",
+  "desk-rvx",
+  "desk-rvr",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
