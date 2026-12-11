@@ -170,19 +170,19 @@ tight, tn = run([alpha(), shorty()], ["A-EQ", "C-EQ"])
 check("Rs 20,000: SHORTY's C at 09:26 takes ~Rs 99k of stock (all the margin); ALPHA's A at 09:28 "
       "cannot buy 1 share",
       ([p.setup for p in tight], dict(tn["rejected"]).get("not enough margin for 1 share")), (["C-EQ"], 1))
-roomy = Ledger(150000)
+roomy = Ledger(300000)
 both, _ = run([alpha(), shorty()], ["A-EQ", "C-EQ"], ledger=roomy)
 first, second = sorted(both, key=lambda p: p.entry_at)[:2]
-check("Rs 1.5 lakh: C is sized by its Rs 650 risk, A gets the margin C left",
+check("Rs 3 lakh (Rs 1.5 lakh usable): C is sized by its Rs 650 risk, A gets the margin C left",
       (first.setup, first.context["cash"]["sizedBy"], second.setup, first.exit_at > second.entry_at,
        round(second.context["cash"]["freeMarginAtEntry"], 2)),
       ("C-EQ", "risk", "A-EQ", True, round(150000 - first.context["cash"]["entryValue"] / 5, 2)))
 check("margin of a cash trade = its value / 5 (also what the ledger holds back)",
       (round(cash.margin(first), 4), round(premium_of(first), 4)),
       (round(first.context["cash"]["entryValue"] / 5, 4),) * 2)
-lg = Ledger(50000)
+lg = Ledger(100000)
 big, _ = run([alpha()], ["A-EQ"], ledger=lg)
-check("a run with a ledger sizes on its balance (Rs 50,000 -> Rs 2.5 lakh at 5x)",
+check("a run with a ledger sizes on half its balance (Rs 1 lakh -> Rs 50,000 usable -> Rs 2.5 lakh at 5x)",
       big[0].context["cash"]["freeMarginAtEntry"], 50000.0)
 
 # ---------------- equity intraday charges ----------------

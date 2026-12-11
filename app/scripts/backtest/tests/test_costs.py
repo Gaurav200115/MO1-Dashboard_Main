@@ -152,30 +152,30 @@ check("the step-cost gate on an ATR rule, on its own ATR risk: off cost-free, on
       (1, 7.3, [], 1))
 check("at the desk's 20% the same trade passes in a realistic run", len(paid), 1)
 
-# ---------------- fixed capital ----------------
+# ---------------- fixed capital (and the 2x account rule: trades use half) ----------------
 lg = Ledger(35000, fixed=True)
 lg.balance = 90000
-check("fixed: a balance of 90k still trades with 35k", (lg.trading_capital(), lg.free([])), (35000.0, 35000.0))
+check("fixed: a balance of 90k still trades with half of 35k", (lg.trading_capital(), lg.free([])), (17500.0, 17500.0))
 lg.balance = 20000
-check("fixed: after losses the smaller balance", lg.trading_capital(), 20000.0)
+check("fixed: after losses half the smaller balance", lg.trading_capital(), 10000.0)
 grow = Ledger(35000)
 grow.balance = 90000
-check("not fixed: the whole balance, as before", grow.trading_capital(), 90000.0)
+check("not fixed: half the whole balance", grow.trading_capital(), 45000.0)
 check("the ledger report says so", (Ledger(35000, fixed=True).report()["fixedCapital"],
                                     Ledger(35000).report()["fixedCapital"]), (True, False))
 held = SimpleNamespace(entry=100.0, qty=300, context={})          # Rs 30,000 of premium
-rich = Ledger(35000, fixed=True)
-rich.balance = 90000
-check("fixed: 30k fits in 35k at a 90k balance; with 10k already open it does not",
+rich = Ledger(70000, fixed=True)
+rich.balance = 150000
+check("fixed: 30k fits in half of 70k at a 150k balance; with 10k already open it does not",
       (rich.fits([], held), rich.fits([SimpleNamespace(entry=100.0, qty=100, context={})], held)), (True, False))
 
 # ---------------- the run id ----------------
 legs = ["C-ATR600", "A-ATR600", "B-ATR600"]
-check("no spread, not fixed: the old ids", (run_key(legs, "2025-10-23", "2026-11-12", 35000),
-                                            run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 0, False)),
-      ("b86d9a756ff9f5d5", "b86d9a756ff9f5d5"))
+check("no spread, not fixed: the capital-only id", (run_key(legs, "2025-10-23", "2026-11-12", 35000),
+                                                     run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 0, False)),
+      ("95f5d65b743a32a7", "95f5d65b743a32a7"))
 check("spread 1 + fixed: its own id (key.ts pins the same)",
-      run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True), "72bfb16fbd16f649")
+      run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True), "53b0c9b66fae9e3b")
 check("fixed without a capital means nothing", run_key(legs, "2025-10-23", "2026-11-12", None, None, 0, True),
       run_key(legs, "2025-10-23", "2026-11-12"))
 check("costs are off after each run", costs.spread_ticks(), 0)

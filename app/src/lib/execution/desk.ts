@@ -6,6 +6,7 @@ import { kiteBroker } from "./broker";
 import { readDay, saveDay } from "./journal";
 import { liveAllowed, liveEntriesOn, liveMaxOpen, readMode, writeMode, type ExecutionMode } from "./mode";
 import { DEFAULT_TICK, entryLimit, exitPrice, limitUnder, orderTag, stopPrices, tickDown } from "./orderMath";
+import { accountOf, checkCapital, describeAccount, describeCapital, type Account } from "@/lib/strategy/capital";
 import {
   BrokerError,
   type AlertLevel,
@@ -79,6 +80,8 @@ export interface DeskDeps {
   persist: (tradingDate: string, positions: LivePosition[], changed?: LivePosition) => Promise<void>;
   entriesOn: () => Promise<boolean>;
   maxOpen: () => number;
+  /** The real account the 2x account rule is read against (capital.ts) - LIVE_ACCOUNT_RUPEES. */
+  account: () => Account;
   /** Starts the background loop. Tests pass a no-op and call `tick()` themselves. */
   schedule: (fn: () => void, ms: number) => (() => void) | null;
 }
@@ -137,8 +140,23 @@ export class LiveDesk {
       return;
     }
 
-    const now = this.deps.now();
     const tick = trade.instrument.tickSize ?? DEFAULT_TICK;
+    const limit = entryLimit(quote.ask, trade.riskPerUnit, tick);
+
+    // The 2x account rule (capital.ts): the most this buy can cost, plus what live positions
+    // already hold, must fit in half the account - the other half is the M2M reserve. Not sent
+    // otherwise; paper keeps the trade, as it does for any refusal.
+    const capital = checkCapital(this.deps.account(), this.heldPremium(), limit * trade.qty);
+    if (!capital.ok) {
+      this.log(`${trade.symbol}: not sent - ${describeCapital(capital)}`);
+      this.deps.alert(
+        "info",
+        `BUY ${trade.instrument.tradingsymbol} not sent: ${describeCapital(capital)}. Paper keeps the trade.`
+      );
+      return;
+    }
+
+    const now = this.deps.now();
     const position: LivePosition = {
       tradeId: trade._id,
       tradingDate: this.loadedFor ?? this.deps.today(),
@@ -154,7 +172,7 @@ export class LiveDesk {
         tag: this.nextTag("E", trade.symbol),
         orderId: null,
         ask: quote.ask,
-        price: entryLimit(quote.ask, trade.riskPerUnit, tick),
+        price: limit,
         status: "sending",
         reason: null,
         filledQty: 0,
@@ -360,7 +378,7 @@ export class LiveDesk {
       state.halted ? "warning" : "info",
       state.halted
         ? `Live orders are HALTED (${state.halted}). Switch them off and on again at the desk to resume.`
-        : `Live orders ON today: max ${this.deps.maxOpen()} open, entries one IOC at the ask + 0.3R (no chase), contracts under 500 lots of OI skipped, MIS, exchange stop on every fill.`
+        : `Live orders ON today: max ${this.deps.maxOpen()} open, entries one IOC at the ask + 0.3R (no chase), contracts under 500 lots of OI skipped, MIS, exchange stop on every fill; ${describeAccount(this.deps.account())}.`
     );
     this.ensureLoop();
   }
@@ -804,6 +822,20 @@ export class LiveDesk {
     return this.positions.filter((p) => ACTIVE.has(p.state)).length;
   }
 
+  /**
+   * Premium the live positions hold: a filled entry at its fill, one still in flight at its limit
+   * (the most it can cost) - the 2x account rule's "already open".
+   */
+  private heldPremium(): number {
+    let sum = 0;
+    for (const p of this.positions) {
+      if (!ACTIVE.has(p.state)) continue;
+      const qty = p.entry.filledQty > 0 ? p.entry.filledQty : p.qty;
+      sum += (p.entry.fillPrice ?? p.entry.price) * qty;
+    }
+    return sum;
+  }
+
   private remember(tradingsymbol: string, quote: PremiumQuote): void {
     this.quotes.set(tradingsymbol, quote);
   }
@@ -894,6 +926,7 @@ export function liveDesk(): LiveDesk {
     persist: saveDay,
     entriesOn: liveEntriesOn,
     maxOpen: liveMaxOpen,
+    account: () => accountOf("live"),
     schedule: (fn, ms) => {
       const timer = setInterval(fn, ms);
       timer.unref();

@@ -484,11 +484,15 @@ def cmd_now(args):
         print(f"  ledger: Rs {lg['capital']:,.0f} -> Rs {lg['final']:,.0f}  (low Rs {lg['low']:,.0f}, "
               f"peak Rs {lg['peak']:,.0f}, deepest fall {_money(lg['maxDrawdown'])} / {lg['maxDrawdownPct']:.1f}%, "
               f"{lg['skipped']} trades skipped for capital)")
+        if lg.get("accountMultiple"):
+            print(f"  2x account rule: trades used at most 1/{lg['accountMultiple']} of the account "
+                  f"(Rs {lg['capital'] / lg['accountMultiple']:,.0f} at the start), the rest was the M2M reserve")
         if lg.get("monthlyTopUpRupees"):
             print(f"  top-up: Rs {lg['monthlyTopUpRupees']:,.0f} a month, paid in Rs {lg['paidIn']:,.0f} in all, "
                   f"profit on it {_money(lg['profit'])}")
         if lg.get("lotStepRupees"):
-            print(f"  lots: 1 per Rs {lg['lotStepRupees']:,.0f} of balance, ended at {lg['lots']}")
+            print(f"  lots: 1 per Rs {lg['lotStepRupees'] * (lg.get('accountMultiple') or 1):,.0f} in the account, "
+                  f"ended at {lg['lots']}")
     if report["incompleteStockDays"]:
         print(f"  stock-days with incomplete option data: {report['incompleteStockDays']}")
     return 0
@@ -557,17 +561,18 @@ def main():
         p.add_argument("--to", dest="end", type=_date, required=True)
         p.add_argument("--setups", nargs="+", default=DEFAULT_SETUPS, choices=ALL_SETUPS)
         p.add_argument("--capital", type=float, default=None,
-                       help="start a capital ledger with this many rupees (e.g. 35000): a trade is "
-                            "taken only if its premium fits in what is left")
+                       help="start a capital ledger with this many rupees in the account (e.g. 40000): "
+                            "trades may use only half of it (2x account rule, the rest is the M2M reserve) - "
+                            "a trade is taken only if its premium fits in that half less what is open")
         p.add_argument("--spread-ticks", type=int, default=0, choices=(0, 1, 2),
                        help="realistic costs: pay this many ticks (0.05) over the last price on entry and "
                             "get as many under it on exit, plus the desk's step-cost gate on every option rule")
         p.add_argument("--fixed-capital", action="store_true",
-                       help="with --capital: profits are not traded with - trades may use the starting "
-                            "capital at most")
+                       help="with --capital: profits are not traded with - trades may use half the "
+                            "starting capital at most")
         p.add_argument("--grow-lots", action="store_true",
-                       help="with --capital: 1 lot per Rs 35,000 of balance (70,000 = 2 lots ...), "
-                            "never coming down")
+                       help="with --capital: 1 lot per Rs 35,000 of the usable half - Rs 70,000 in the "
+                            "account (140,000 = 2 lots ...), never coming down")
         if name == "now":
             p.add_argument("--force", action="store_true")
         p.set_defaults(fn=fn)

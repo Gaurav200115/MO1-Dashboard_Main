@@ -132,6 +132,15 @@ def trade_document(position, run_id):
     # -BB5 / -BB15: the middle band at entry, when the signal came, and how long it waited for the cross.
     if context.get("bollinger"):
         trigger["bollinger"] = dict(context["bollinger"])
+    # -RV / -RVX / -RVR: the relative volume at the signal; the stock trail (-RVX, voltrail.py) and the
+    # trade a re-entry came back for (-RVR).
+    if context.get("relVol"):
+        trigger["relVol"] = dict(context["relVol"])
+    if context.get("volTrail"):
+        from .voltrail import record
+        trigger["volTrail"] = record(context["volTrail"])
+    if context.get("reentry"):
+        trigger["reentry"] = dict(context["reentry"])
     # Cash trades only (A/B/C-EQ): the side, the stop per share and what set it, the limit that
     # bound the size, the margin, and the rupees a full stop costs.
     if cash:

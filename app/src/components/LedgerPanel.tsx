@@ -16,6 +16,9 @@ import type { LedgerDay, LedgerReport } from "@/lib/backtest/store";
 export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
   const [openMonth, setOpenMonth] = useState<string | null>(null);
   const grows = !!ledger.lotStepRupees;
+  // The 2x account rule: trades used 1/multiple of the account. Runs made before it used all of it.
+  const multiple = ledger.accountMultiple ?? 1;
+  const lotAccount = (ledger.lotStepRupees ?? 0) * multiple;
 
   const months = useMemo(() => {
     const byMonth = new Map<string, LedgerDay[]>();
@@ -50,10 +53,12 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
       <div className="flex flex-wrap items-baseline gap-2 border-b border-line px-4 py-2.5">
         <h3 className="text-[11px] font-bold uppercase tracking-[0.13em] text-muted">Capital ledger</h3>
         <span className="text-[10.5px] text-faint">
-          Whole run, after charges. A trade was taken only if its premium fitted in the balance left
-          after open trades;{" "}
+          Whole run, after charges.{" "}
+          {multiple > 1
+            ? `The balance is the whole account; trades could use only 1/${multiple} of it (the rest is the M2M reserve), so a trade was taken only if its premium fitted in that share less what open trades held;`
+            : "A trade was taken only if its premium fitted in the balance left after open trades (run made before the 2x account rule);"}{" "}
           {grows
-            ? `lots grew with the balance, 1 per ${rupees(ledger.lotStepRupees ?? 0)}, never coming down.`
+            ? `lots grew with the balance, 1 per ${rupees(lotAccount)} in the account, never coming down.`
             : "1 lot always."}{" "}
           {topUp ? `${rupees(topUp)} paid in on the first trading day of every month after the first. ` : ""}
           The filters above do not apply here.
@@ -61,7 +66,11 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
       </div>
 
       <div className={`grid gap-2 px-4 py-3 sm:grid-cols-3 ${(grows ? 1 : 0) + (topUp ? 1 : 0) === 2 ? "xl:grid-cols-9" : grows || topUp ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}>
-        <Stat label="Started with" value={rupees(ledger.capital)} />
+        <Stat
+          label="Started with"
+          value={rupees(ledger.capital)}
+          hint={multiple > 1 ? `${rupees(ledger.capital / multiple)} usable, rest reserve` : undefined}
+        />
         {topUp ? (
           <Stat label="Paid in, total" value={rupees(paidIn)} hint={`+${rupees(topUp)} a month`} />
         ) : null}
@@ -77,7 +86,7 @@ export default function LedgerPanel({ ledger }: { ledger: LedgerReport }) {
         <Stat label="Longest below a high" value={`${ledger.longestUnderwaterDays} days`} />
         <Stat label="Skipped, no capital" value={String(ledger.skipped)} hint="signals that did not fit" />
         {grows ? (
-          <Stat label="Lots at the end" value={String(ledger.lots ?? 1)} hint={`1 per ${rupees(ledger.lotStepRupees ?? 0)}`} />
+          <Stat label="Lots at the end" value={String(ledger.lots ?? 1)} hint={`1 per ${rupees(lotAccount)} in the account`} />
         ) : null}
       </div>
 

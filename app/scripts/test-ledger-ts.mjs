@@ -19,18 +19,18 @@ function check(name, got, want) {
   else failed.push(`${name}\n      got  ${got}\n      want ${want}`);
 }
 const legs = ["C-ATR600", "A-ATR600", "B-ATR600"];
-check("with Rs 35,000: the id the Python side pins", runKey(legs, "2025-10-23", "2026-11-12", 35000), "b86d9a756ff9f5d5");
+check("with Rs 35,000 (2x account rule): the id the Python side pins", runKey(legs, "2025-10-23", "2026-11-12", 35000), "95f5d65b743a32a7");
 check("without a capital: unchanged from before the ledger",
   runKey(legs, "2025-10-23", "2026-11-12"), runKey(legs, "2025-10-23", "2026-11-12", null));
 check("a different capital is a different run",
   runKey(legs, "2025-10-23", "2026-11-12", 50000) !== runKey(legs, "2025-10-23", "2026-11-12", 35000), true);
 check("lots growing (Rs 35,000 a lot): the id the Python side pins (test_lot_growth.py)",
-  runKey(legs, "2025-10-23", "2026-11-12", 35000, 35000), "01713965bad6fbc4");
-check("no lot step: the capital-only id", runKey(legs, "2025-10-23", "2026-11-12", 35000, null), "b86d9a756ff9f5d5");
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, 35000), "57530115f08b2164");
+check("no lot step: the capital-only id", runKey(legs, "2025-10-23", "2026-11-12", 35000, null), "95f5d65b743a32a7");
 check("realistic costs + fixed capital: the id the Python side pins (test_costs.py)",
-  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true), "72bfb16fbd16f649");
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true), "53b0c9b66fae9e3b");
 check("spread 0 / fixed without capital: unchanged ids",
-  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 0, false), "b86d9a756ff9f5d5");
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 0, false), "95f5d65b743a32a7");
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
 process.exit(failed.length ? 1 : 0);

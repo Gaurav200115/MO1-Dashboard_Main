@@ -27,6 +27,7 @@ const { BrokerError } = await jiti.import(path.join(src, "lib/execution/types.ts
 const math = await jiti.import(path.join(src, "lib/execution/orderMath.ts"));
 const journal = await jiti.import(path.join(src, "lib/execution/journal.ts"));
 const mode = await jiti.import(path.join(src, "lib/execution/mode.ts"));
+const capitalRule = await jiti.import(path.join(src, "lib/strategy/capital.ts"));
 
 let passed = 0;
 const failed = [];
@@ -171,6 +172,8 @@ function makeDesk(kite, opts = {}) {
     persist: journal.saveDay,
     entriesOn: opts.entriesOn ?? (async () => true),
     maxOpen: () => opts.maxOpen ?? 1,
+    // A large account unless a test sets one, so the 2x account rule stays out of every other test.
+    account: () => capitalRule.accountOf("live", { LIVE_ACCOUNT_RUPEES: String(opts.account ?? 10_000_000) }),
     schedule: () => () => {},
   });
   return { desk, alerts };
@@ -548,6 +551,45 @@ fresh("cap");
   check("max 1 open: the second signal stays paper only",
         kite.calls.filter((c) => c[0] === "place" && c[1].transactionType === "BUY").map((c) => c[1].tradingsymbol),
         ["ALPHA26NOV2900CE"]);
+}
+
+fresh("capital");
+{
+  // The 2x account rule: Rs 40,000 in the account -> live positions may hold Rs 20,000.
+  const kite = new FakeKite();
+  const { desk, alerts } = makeDesk(kite, { maxOpen: 3, account: 40_000 });
+  const limit = math.entryLimit(30, 2.2, 0.05);
+  await desk.onEntry(trade("ALPHA"), quote(30, 29.9, 30));
+  await desk.onEntry(trade("BRAVO"), quote(30, 29.9, 30));
+  await desk.onEntry(trade("CHARLIE"), quote(30, 29.9, 30));
+  check("Rs 40,000: two buys of ~Rs 7,600 fit in Rs 20,000, the third does not",
+        kite.calls.filter((c) => c[0] === "place" && c[1].transactionType === "BUY").map((c) => c[1].tradingsymbol),
+        ["ALPHA26NOV2900CE", "BRAVO26NOV2900CE"]);
+  check("the premium checked is the limit sent x qty", Math.round(limit * 250) < 10_000 && Math.round(2 * limit * 250) <= 20_000 && 3 * limit * 250 > 20_000, true);
+  check("the refusal is told, and paper keeps the trade",
+        alerts.some(([l, x]) => l === "info" && x.includes("BUY CHARLIE26NOV2900CE not sent") && x.includes("half the ₹40,000 account") && x.includes("Paper keeps the trade")),
+        true);
+  check("no position is journaled for it", (await desk.status()).positions.map((p) => p.symbol), ["ALPHA", "BRAVO"]);
+}
+
+fresh("capital-small");
+{
+  const kite = new FakeKite();
+  const { desk } = makeDesk(kite, { maxOpen: 3, account: 15_000 });
+  await desk.onEntry(trade("ALPHA"), quote(30, 29.9, 30));
+  check("Rs 15,000 (Rs 7,500 usable): a ~Rs 7,600 buy is not sent at all",
+        kite.count("place", (c) => c[1].transactionType === "BUY"), 0);
+}
+
+{
+  const unset = capitalRule.accountOf("live", {});
+  const set = capitalRule.accountOf("paper", { PAPER_ACCOUNT_RUPEES: "60,000" });
+  check("account unset: the Rs 40,000 default, flagged", [unset.rupees, unset.usable, unset.set], [40_000, 20_000, false]);
+  const paperUnset = capitalRule.accountOf("paper", {});
+  check("paper unset: the Rs 70,000 default, Rs 35,000 usable", [paperUnset.rupees, paperUnset.usable, paperUnset.set], [70_000, 35_000, false]);
+  check("account set (commas allowed): half usable", [set.rupees, set.usable, set.set], [60_000, 30_000, true]);
+  check("exactly half fits, a rupee over does not",
+        [capitalRule.checkCapital(set, 20_000, 10_000).ok, capitalRule.checkCapital(set, 20_000, 10_001).ok], [true, false]);
 }
 
 fresh("reconcile");

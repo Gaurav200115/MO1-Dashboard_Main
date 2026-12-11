@@ -109,6 +109,11 @@ export interface LedgerDay {
 
 export interface LedgerReport {
   capital: number;
+  /**
+   * The 2x account rule (2026-12-11): the capital is the account, trades used 1/this of it and the
+   * rest was the M2M reserve. Absent on runs made before the rule (they traded the whole balance).
+   */
+  accountMultiple?: number | null;
   final: number;
   peak: number;
   low: number;

@@ -1815,6 +1815,142 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "open-s1",
     tag: "Open < P · S1 close till 09:45 · SL 600 · 1:1 trail",
   },
+
+  /*
+   * Relative-volume variants (2026-12-11, from the trend-day study of the forward test): the desk's
+   * rule as it stands (long v14 / short v10), frozen at v1, plus one change at relative volume >= 2x
+   * (09:15 to the signal minute vs the same window over the last 10 sessions). -RV filters, -RVX
+   * trails the stock by 2 x its 5-min ATR, -RVR re-enters once within 15 minutes.
+   *
+   * Python: `RV_VARIANTS` in backtest/strategies.py, backtest/relvol.py, backtest/voltrail.py;
+   * tests/test_relvol.py checks these entries match.
+   */
+  {
+    setup: "A-RV",
+    strategy: "breakout-retrace-21ema-rv",
+    strategyName: "Level Break → 21 EMA Retrace [volume >= 2x only]",
+    version: 1,
+    label: "Break & retrace (Vol ≥ 2x)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "The desk's rule (long v14 / short v10), taken only when the stock's volume from 09:15 to the signal minute is at least 2x the same window's average over the last 10 sessions.",
+    backtestOnly: true,
+    book: "desk-rv",
+    tag: "Vol ≥ 2x",
+  },
+  {
+    setup: "B-RV",
+    strategy: "breakout-retrace-21ema-rv",
+    strategyName: "Level Break → 21 EMA Retrace [volume >= 2x only]",
+    version: 1,
+    label: "Support hold & level cross (Vol ≥ 2x)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "The desk's rule (long v14 / short v10), taken only when the stock's volume from 09:15 to the signal minute is at least 2x the same window's average over the last 10 sessions.",
+    backtestOnly: true,
+    book: "desk-rv",
+    tag: "Vol ≥ 2x",
+  },
+  {
+    setup: "C-RV",
+    strategy: "breakdown-retrace-21ema-rv",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [volume >= 2x only]",
+    version: 1,
+    label: "Breakdown & retrace (Vol ≥ 2x)",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "The desk's rule (long v14 / short v10), taken only when the stock's volume from 09:15 to the signal minute is at least 2x the same window's average over the last 10 sessions.",
+    backtestOnly: true,
+    book: "desk-rv",
+    tag: "Vol ≥ 2x",
+  },
+  {
+    setup: "A-RVX",
+    strategy: "breakout-retrace-21ema-rvx",
+    strategyName: "Level Break → 21 EMA Retrace [volume >= 2x: SL 2x ATR on the stock, trailed]",
+    version: 1,
+    label: "Break & retrace (Vol ≥ 2x · stock ATR trail)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "The desk's rule (long v14 / short v10). At volume ≥ 2x: stop on the stock, 2 x 5-min ATR from the entry on 1-min closes, trailed 2 x ATR behind the best price, no ladder, premium backstop ₹2,000 a lot, flat 15:15. Under 2x: the desk's exit.",
+    backtestOnly: true,
+    book: "desk-rvx",
+    tag: "Vol ≥ 2x · stock ATR trail",
+  },
+  {
+    setup: "B-RVX",
+    strategy: "breakout-retrace-21ema-rvx",
+    strategyName: "Level Break → 21 EMA Retrace [volume >= 2x: SL 2x ATR on the stock, trailed]",
+    version: 1,
+    label: "Support hold & level cross (Vol ≥ 2x · stock ATR trail)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "The desk's rule (long v14 / short v10). At volume ≥ 2x: stop on the stock, 2 x 5-min ATR from the entry on 1-min closes, trailed 2 x ATR behind the best price, no ladder, premium backstop ₹2,000 a lot, flat 15:15. Under 2x: the desk's exit.",
+    backtestOnly: true,
+    book: "desk-rvx",
+    tag: "Vol ≥ 2x · stock ATR trail",
+  },
+  {
+    setup: "C-RVX",
+    strategy: "breakdown-retrace-21ema-rvx",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [volume >= 2x: SL 2x ATR on the stock, trailed]",
+    version: 1,
+    label: "Breakdown & retrace (Vol ≥ 2x · stock ATR trail)",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "The desk's rule (long v14 / short v10). At volume ≥ 2x: stop on the stock, 2 x 5-min ATR from the entry on 1-min closes, trailed 2 x ATR behind the best price, no ladder, premium backstop ₹2,000 a lot, flat 15:15. Under 2x: the desk's exit.",
+    backtestOnly: true,
+    book: "desk-rvx",
+    tag: "Vol ≥ 2x · stock ATR trail",
+  },
+  {
+    setup: "A-RVR",
+    strategy: "breakout-retrace-21ema-rvr",
+    strategyName: "Level Break → 21 EMA Retrace [volume >= 2x: one re-entry within 15 min]",
+    version: 1,
+    label: "Break & retrace (Vol ≥ 2x · re-entry)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "The desk's rule (long v14 / short v10). A trade at volume ≥ 2x stopped out (stop, trail or cost) is taken once more if the stock closes back past its entry within 15 minutes; desk exit. Under 2x: the desk's.",
+    backtestOnly: true,
+    book: "desk-rvr",
+    tag: "Vol ≥ 2x · re-entry",
+  },
+  {
+    setup: "B-RVR",
+    strategy: "breakout-retrace-21ema-rvr",
+    strategyName: "Level Break → 21 EMA Retrace [volume >= 2x: one re-entry within 15 min]",
+    version: 1,
+    label: "Support hold & level cross (Vol ≥ 2x · re-entry)",
+    side: "LONG",
+    option: "CE",
+    description:
+      "The desk's rule (long v14 / short v10). A trade at volume ≥ 2x stopped out (stop, trail or cost) is taken once more if the stock closes back past its entry within 15 minutes; desk exit. Under 2x: the desk's.",
+    backtestOnly: true,
+    book: "desk-rvr",
+    tag: "Vol ≥ 2x · re-entry",
+  },
+  {
+    setup: "C-RVR",
+    strategy: "breakdown-retrace-21ema-rvr",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [volume >= 2x: one re-entry within 15 min]",
+    version: 1,
+    label: "Breakdown & retrace (Vol ≥ 2x · re-entry)",
+    side: "SHORT",
+    option: "PE",
+    description:
+      "The desk's rule (long v14 / short v10). A trade at volume ≥ 2x stopped out (stop, trail or cost) is taken once more if the stock closes back past its entry within 15 minutes; desk exit. Under 2x: the desk's.",
+    backtestOnly: true,
+    book: "desk-rvr",
+    tag: "Vol ≥ 2x · re-entry",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -1849,7 +1985,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF, -ATR600U) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C, its variants (-ADR, -PB, -DL, -SK, -CAP, -35K, -ATR, -ATR600, -2X, -OEMA, -ATR2, -ATR1, -F, -FA, -EQ, -BB5, -BB15, -RB, -ATRF, -RBF, -ATR600U, -RV, -RVX, -RVR) and the NIFTY legs (-NIFTY, -NATR2, -NATR1, -NLVL2, -NLVL1) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }
