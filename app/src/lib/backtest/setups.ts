@@ -1776,6 +1776,7 @@ const BACKTEST_ONLY: SetupOption[] = [
    * S1 only. Opens below P and above S1 (a gap under S1 = no trade); the first 1-min close below S1
    * buys the ATM put, 1 lot. SL ₹600 a lot; 1:1 trail with no fixed target (+600 -> cost, +1,200 ->
    * +600, every +600). One a stock a day, no open-trade limit, flat 15:15. Entries till 09:30 or 09:45.
+   * v2: entries only from the 09:16 candle; no trade books more than -₹600 a lot, spread included.
    *
    * Python: `OPEN_S1_0930` / `OPEN_S1_0945` in backtest/strategies.py, replay in backtest/open_s1.py;
    * tests/test_open_s1.py checks these entries match.
@@ -1784,14 +1785,14 @@ const BACKTEST_ONLY: SetupOption[] = [
     setup: "S1-0930",
     strategy: "open-below-p-s1-break-0930",
     strategyName: "Opened below P -> 1-min close below S1 (Short), entries till 09:30 [Open < P, 1-min close < S1, SL 600, 1:1 trail]",
-    version: 1,
+    version: 2,
     label: "Open below P, S1 break till 09:30",
     side: "SHORT",
     option: "PE",
     description:
-      "Stock opens below its daily Fibonacci P and above S1. The first 1-min close below S1 (candles up to 09:29) " +
-      "buys the ATM put, 1 lot. SL ₹600; at +600 to cost, +1,200 to +600, then every +600. One a stock a day, " +
-      "no open-trade limit, flat 15:15.",
+      "Stock opens below its daily Fibonacci P and above S1. The first 1-min close below S1 (candles 09:16 to 09:29; " +
+      "09:15 ignored) buys the ATM put, 1 lot. SL ₹600, never more (spread included); at +600 to cost, +1,200 to +600, " +
+      "then every +600. One a stock a day, no open-trade limit, flat 15:15.",
     backtestOnly: true,
     standalone: true,
     book: "open-s1",
@@ -1801,14 +1802,14 @@ const BACKTEST_ONLY: SetupOption[] = [
     setup: "S1-0945",
     strategy: "open-below-p-s1-break-0945",
     strategyName: "Opened below P -> 1-min close below S1 (Short), entries till 09:45 [Open < P, 1-min close < S1, SL 600, 1:1 trail]",
-    version: 1,
+    version: 2,
     label: "Open below P, S1 break till 09:45",
     side: "SHORT",
     option: "PE",
     description:
-      "Stock opens below its daily Fibonacci P and above S1. The first 1-min close below S1 (candles up to 09:44) " +
-      "buys the ATM put, 1 lot. SL ₹600; at +600 to cost, +1,200 to +600, then every +600. One a stock a day, " +
-      "no open-trade limit, flat 15:15.",
+      "Stock opens below its daily Fibonacci P and above S1. The first 1-min close below S1 (candles 09:16 to 09:44; " +
+      "09:15 ignored) buys the ATM put, 1 lot. SL ₹600, never more (spread included); at +600 to cost, +1,200 to +600, " +
+      "then every +600. One a stock a day, no open-trade limit, flat 15:15.",
     backtestOnly: true,
     standalone: true,
     book: "open-s1",

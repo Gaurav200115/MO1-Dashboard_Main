@@ -4,7 +4,8 @@ What this file pins down:
 
   - daily Fibonacci P and S1 from the previous session; the 09:15 open must be below P and above S1
   - the first 1-minute CLOSE below S1 buys the ATM put, 1 lot, at that minute's close; candles
-    starting before 09:30 (S1-0930) / 09:45 (S1-0945) only
+    from 09:16 (v2) starting before 09:30 (S1-0930) / 09:45 (S1-0945) only
+  - v2: no trade books more than -600 a lot, gap or spread included
   - stop Rs 600; +600 -> cost, +1,200 -> +600, every +600 more; no fixed target; trails after the cutoff
   - one trade a stock a day; no limit on trades open at once; flat 15:15; ledger can refuse
   - each version runs alone; the dashboard lists the same setups
@@ -102,11 +103,12 @@ def trades(stocks, rule=R930, ledger=None):
 
 # ---------------- the definition ----------------
 check("pivots: P 1,000, S1 977.08", (round(PIV["P"], 2), round(PIV["S1"], 2)), (1000.0, 977.08))
-check("two versions: setups, cutoffs, flat 15:15, ATM put, 1 lot",
-      [(r["setups"], r["sides"], r["params"]["entryCutoffIst"], r["params"]["flattenIst"],
-        r["risk"]["moneyness"], r["risk"]["lots"]) for r in (R930, R945)],
-      [(["S1-0930"], {"S1-0930": "SHORT"}, "09:30", "15:15", "ATM", 1),
-       (["S1-0945"], {"S1-0945": "SHORT"}, "09:45", "15:15", "ATM", 1)])
+check("two versions (v2): setups, 09:16 start, cutoffs, flat 15:15, ATM put, 1 lot, max loss 600",
+      [(r["version"], r["setups"], r["sides"], r["params"]["firstEntryIst"], r["params"]["entryCutoffIst"],
+        r["params"]["flattenIst"], r["risk"]["moneyness"], r["risk"]["lots"], r["risk"]["maxLossRupees"])
+       for r in (R930, R945)],
+      [(2, ["S1-0930"], {"S1-0930": "SHORT"}, "09:16", "09:30", "15:15", "ATM", 1, 600),
+       (2, ["S1-0945"], {"S1-0945": "SHORT"}, "09:16", "09:45", "15:15", "ATM", 1, 600)])
 check("risk: Rs 600, ladder 1:1 from +1R to cost", {k: R930["risk"][k] for k in
       ("rupeesPerTrade", "rewardMultiple", "trailStartMultiple", "trailLockMultiple", "trail")},
       {"rupeesPerTrade": 600, "rewardMultiple": 1, "trailStartMultiple": 1, "trailLockMultiple": 0,
@@ -139,8 +141,12 @@ check("open exactly at P: no trade", open_s1.find_signal([bar(9, 15, 1000, 970)]
       (None, "opened at or above P"))
 check("no 09:15 bar: open unknown", open_s1.find_signal([bar(9, 16, 990, 970)], 1000, 980, cut),
       (None, "no 09:15 bar - open unknown"))
-check("the 09:15 candle itself can be the entry", open_s1.find_signal([bar(9, 15, 990, 975)], 1000, 980, cut)[0]["at"],
-      at(9, 15))
+first = ist_time("09:16")
+check("v2: the 09:15 candle never enters", open_s1.find_signal([bar(9, 15, 990, 975)], 1000, 980, cut, first),
+      (None, "no 1-min close below S1 before the cutoff"))
+check("v2: 09:15 closes below S1 -> the next close below S1 from 09:16 enters",
+      open_s1.find_signal([bar(9, 15, 990, 975), bar(9, 16, 975, 985), bar(9, 17, 985, 978)], 1000, 980, cut,
+                          first)[0]["at"], at(9, 17))
 
 
 # ---------------- whole sessions: who trades ----------------
@@ -153,6 +159,8 @@ check("fill = the put's close that minute (ATM 970 at spot 975), qty 1 lot, stop
 check("opens at 1,005 (above P): no trade", trades([stock("ALPHA", [(9, 15, 1005), (9, 20, 975)])]), [])
 check("opens at 975 (gap under S1): no trade, even though it closes under S1",
       trades([stock("ALPHA", [(9, 15, 975), (9, 20, 970)])]), [])
+check("v2: whole session - first close under S1 at 09:16: entry 09:16",
+      trades([stock("ALPHA", [(9, 15, 990), (9, 16, 975)])]), [("ALPHA", "PE", "09:16", "eod-flatten", 0)])
 check("never closes under S1: no trade", trades([stock("ALPHA", [(9, 15, 990), (9, 20, 978)])]), [])
 
 LATE = [(9, 15, 990), (9, 35, 975)]
@@ -196,6 +204,28 @@ check("the trail keeps working after the cutoff (rungs at 11:00, out at 12:00)",
 check("still open at 15:15: squared off on the last price",
       [(p.exit_reason, p.exit_at.strftime("%H:%M"), round(p.profit)) for p in
        run([stock("ALPHA", DROP, [(9, 15, 25), (14, 0, 26)])])[0]], [("eod-flatten", "15:14", 250)])
+# v2: never more than -600 a lot booked.
+GAP = premium([(9, 15, 25)])
+for h, m in [(9, 40 + i) for i in range(20)] + [(10, i) for i in range(60)]:
+    GAP[at(h, m)] = (20.0, 20.0, 20.0, 20.0)                 # 09:40 OPENS at 20, under the 22.60 stop
+gap = stock("ALPHA", DROP)
+gap.premium = GAP
+p = run([gap])[0][0]
+check("v2: a minute that gaps through the stop (opens 20) is booked at -600, not -1,250",
+      (p.exit_reason, round(p.exit_price, 2), round(p.profit, 2), p.context["lossCapped"]),
+      ("stop", 22.6, -600.0, {"exitPrice": 20.0, "profit": -1250.0}))
+from backtest import costs
+costs.configure(1)
+big = run([stock("ALPHA", DROP, [(9, 15, 25), (9, 40, 22)], lot=1250)])[0][0]
+flat = run([stock("ALPHA", DROP, [(9, 15, 25), (9, 40, 24.6)], lot=1250)])[0][0]
+win = run([stock("ALPHA", DROP, [(9, 15, 25), (9, 30, 29.8), (9, 50, 26)])])[0][0]
+costs.configure(0)
+check("v2: with 1 tick of spread, lot 1,250 - a stop is still -600 (spread would make it -725)",
+      (big.exit_reason, round(big.profit, 2), big.context["lossCapped"]["profit"]), ("stop", -600.0, -725.0))
+check("v2: a 15:15 square-off losing more than 600 after the spread is capped too",
+      (flat.exit_reason, round(flat.profit, 2)), ("eod-flatten", -600.0))
+check("v2: the cap never touches a winner (spread still paid: +600 -> +575)",
+      (round(win.profit, 2), "lossCapped" in win.context), (575.0, False))
 check("lot 1,250: stop 0.48 points under", round(run([stock("ALPHA", DROP, lot=1250)])[0][0].stop, 2), 24.52)
 
 # ---------------- one a stock, no limit across stocks ----------------
@@ -233,7 +263,7 @@ for r in (R930, R945):
     setup = r["setups"][0]
     body = text.split(f'setup: "{setup}"', 1)
     body = body[1].split("}", 1)[0] if len(body) == 2 else ""
-    check(f"setups.ts lists {setup}", (f'strategy: "{r["id"]}"' in body, "version: 1," in body,
+    check(f"setups.ts lists {setup}", (f'strategy: "{r["id"]}"' in body, "version: 2," in body,
                                        "standalone: true" in body, 'book: "open-s1"' in body,
                                        'side: "SHORT"' in body), (True, True, True, True, True))
 picker = (root / "src" / "components" / "Backtest.tsx").read_text(encoding="utf-8")

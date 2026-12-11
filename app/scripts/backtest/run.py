@@ -101,7 +101,12 @@ Every command that replays takes --setups, defaulting to all of them:
                       ATR600U (or --setups) replayed on just those - saved in Mongo
                       day_checks
 
-`levels` and `session` print and store nothing. `now`, `queue` and `daycheck` write to Mongo.
+    candles --day D   the stocks the desk traded on D: their whole 1-minute day (OHLC,
+                      volume, 21 EMA, ATR) and each trade's option minutes - saved in
+                      Mongo trade_candles, read-only on the archive
+
+`levels` and `session` print and store nothing. `now`, `queue`, `daycheck` and `candles` write to
+Mongo.
 """
 import argparse
 import datetime as dt
@@ -345,6 +350,46 @@ def cmd_daycheck(args):
     return 0
 
 
+# ---------------- the trend-day study ----------------
+
+def cmd_trendstudy(args):
+    """Desk paper trades stopped out on a day that kept going our way, and what they had in common
+    at entry (trend_study.py). Writes LOGS/trend-study-<from>_<to>/ and, unless --no-mongo, Mongo
+    `trend_study`."""
+    from backtest import trend_study
+    results = _results()
+    end = args.end or dt.date.today()
+    mongo = results.client()
+    try:
+        mdb = results.database(mongo)
+        with archive.connect() as conn:
+            rows, skipped, total = trend_study.run(conn, mdb, args.start, end)
+        text = trend_study.report(rows, skipped, total, args.start, end)
+        folder = trend_study.save(rows, text, args.start, end, None if args.no_mongo else mdb)
+    finally:
+        mongo.close()
+    print(text)
+    print(f"\nsaved: {folder}/trades.csv and report.txt"
+          + ("" if args.no_mongo else f"; Mongo trend_study id {args.start}_{end}"))
+    return 0
+
+
+def cmd_candles(args):
+    """The stocks the desk traded on --day: their whole 1-minute day and each trade's option
+    minutes, from the archive. Saved in Mongo `trade_candles` (candles.py)."""
+    from backtest import candles
+    results = _results()
+    mongo = results.client()
+    try:
+        with archive.connect() as conn:
+            doc = candles.run(conn, results.database(mongo), args.day, args.symbols)
+    finally:
+        mongo.close()
+    print("\n".join(candles.summary_lines(doc)))
+    print("\nsaved in Mongo trade_candles, id " + doc["_id"])
+    return 0
+
+
 # ---------------- a range ----------------
 
 def _lot_step(args):
@@ -494,6 +539,18 @@ def main():
                    help="default: the stocks the desk traded that day")
     p.set_defaults(fn=cmd_daycheck)
 
+    p = sub.add_parser("candles")
+    p.add_argument("--day", type=_date, required=True)
+    p.add_argument("--symbols", nargs="+", default=None,
+                   help="default: the stocks the desk traded that day")
+    p.set_defaults(fn=cmd_candles)
+
+    p = sub.add_parser("trendstudy")
+    p.add_argument("--from", dest="start", type=_date, required=True)
+    p.add_argument("--to", dest="end", type=_date, default=None, help="default: today")
+    p.add_argument("--no-mongo", action="store_true", help="files only, nothing written to Mongo")
+    p.set_defaults(fn=cmd_trendstudy)
+
     for name, fn in (("queue", cmd_queue), ("now", cmd_now)):
         p = sub.add_parser(name)
         p.add_argument("--from", dest="start", type=_date, required=True)
@@ -516,6 +573,8 @@ def main():
         p.set_defaults(fn=fn)
 
     args = parser.parse_args()
+    if getattr(args, "start", None) and args.end is None:          # trendstudy: to today
+        args.end = dt.date.today()
     if getattr(args, "start", None) and args.start > args.end:
         parser.error("--from is after --to")
     if getattr(args, "start", None) and (args.end - args.start).days > S.MAX_RANGE_DAYS:
