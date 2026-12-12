@@ -96,6 +96,10 @@ def trade_document(position, run_id):
     # rupee unit the ladder stepped in (this trade's own R, or the fixed 600).
     if context.get("atrStop"):
         trigger["atrStop"] = dict(context["atrStop"])
+    # A run with a spread (costs.py): the ticks paid, the contract's tick and the last prices before
+    # them - the Trade analytics engine (analysis.py) replays exits from the unpaid entry.
+    if context.get("spread"):
+        trigger["spread"] = dict(context["spread"])
 
     # Opened below P, S1 break (open_s1.py): the day's open, P, S1, the signal close and the cutoff.
     if context.get("openS1"):

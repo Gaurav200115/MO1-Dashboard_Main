@@ -437,11 +437,43 @@ RV_VARIANTS = tuple(_rv_variant(base, suffix, book, tag, spec)
                     for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA))
 
 
+# Frozen copy of the desk's rule (2026-12-11, Gaurav: "frozen copy"): A-U14 / B-U14 / C-U14 are the
+# desk exactly as it trades at long v14 / short v10 - A and C ATR600U with the wick rule, B on its
+# Rs 550 ladder - copied here and frozen at version 1. Plain A / B / C follow the desk whenever it
+# changes; these never do, so today's rule can be re-run on new data and compared with a later one.
+# `mirrors` names the desk rule and version each copies - the Trade analytics engine
+# (analysis.py) matches their trades against the desk's paper trades of that version.
+U14_TAG = "frozen: desk long v14 / short v10"
+
+
+def _frozen(base, suffix, book, tag):
+    """The desk rule `base`, copied and frozen at version 1 - nothing else changes."""
+    base = copy.deepcopy(base)
+    return {
+        "id": f"{base['id']}-{suffix.lower()}",
+        "version": 1,
+        "name": f"{base['name']} [{tag}]",
+        "backtestOnly": True,
+        "book": book,
+        "mirrors": {"id": base["id"], "version": base["version"]},
+        "setups": [f"{s}-{suffix}" for s in base["setups"]],
+        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
+        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
+        "legs": {f"{s}-{suffix}": s for s in base["setups"]},
+        "params": base["params"],
+        "risk": base["risk"],
+        "legRisk": base["legRisk"],
+    }
+
+
+U14_VARIANTS = (_frozen(BREAKOUT_RETRACE_21EMA, "U14", "desk-u14", U14_TAG),
+                _frozen(BREAKDOWN_RETRACE_21EMA, "U14", "desk-u14", U14_TAG))
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
-                  OPEN_S1_0930, OPEN_S1_0945) + RV_VARIANTS
+                  OPEN_S1_0930, OPEN_S1_0945) + RV_VARIANTS + U14_VARIANTS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -544,7 +576,7 @@ def selection(setup_ids):
     # The variants (ATR600, ATR600U, relative volume) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR) and the NIFTY legs (-NATR2) are alternatives, not "
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR, -U14) and the NIFTY legs (-NATR2) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

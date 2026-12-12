@@ -17,6 +17,7 @@ import sys
 import time
 import traceback
 
+from . import analysis
 from . import db as archive
 from . import results
 from .config import LOGS, S
@@ -122,12 +123,14 @@ def main():
     mongo = results.client()
     db = results.database(mongo)
     results.ensure_indexes(db)
+    # One worker: an analysis left "running" was cut off by a restart - queue it again.
+    db[analysis.ANALYSIS].update_many({"status": "running"}, {"$set": {"status": "queued"}})
 
     with archive.connect() as conn:
         publish_coverage(conn, db)
 
         if args.once:
-            if not poll_once(conn, db):
+            if not poll_once(conn, db) and not analysis.poll_once(conn, db, log):
                 log("nothing queued")
             return 0
 
@@ -138,6 +141,8 @@ def main():
                 if poll_once(conn, db):
                     publish_coverage(conn, db)     # a run may have been waiting on new data
                     idle = 0
+                elif analysis.poll_once(conn, db, log):
+                    idle = 0                       # Trade analytics: only when no run is waiting
                 else:
                     idle += 1
                     # The archive only changes overnight, so once an hour is

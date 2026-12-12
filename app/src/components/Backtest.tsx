@@ -47,7 +47,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   // The capital ledger's starting amount. Empty runs without a ledger, as before.
-  const [capital, setCapital] = useState("35000");
+  // ₹70,000 in the account = ₹35,000 usable under the 2x account rule (his default, 2026-12-11).
+  const [capital, setCapital] = useState("70000");
   // Lots grow with the balance: 1 lot per ₹35,000 (₹70,000 = 2 ...), never down.
   const [growLots, setGrowLots] = useState(false);
   // Realistic costs (backtest/costs.py): ticks of spread each way - 1 by default since the audit of
@@ -230,6 +231,7 @@ const PINNED_BOOKS = [
   "desk-rv",
   "desk-rvx",
   "desk-rvr",
+  "desk-u14",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

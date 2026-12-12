@@ -59,6 +59,10 @@ export function instrumentOf(s: SetupOption): Instrument {
  * here instead. The Python side defines the same rules in
  * `backtest/strategies.py`; the id, setup and version must match.
  */
+/** A-U14 / B-U14 / C-U14 (2026-12-11): the desk's rule as it trades today, frozen (backtest/strategies.py U14). */
+const U14_DESCRIPTION =
+  "The desk's rule exactly as it trades on 11 Dec 2026 (long v14 / short v10: A and C ATR600U with the wick rule, B on its ₹550 ladder), frozen - plain A / B / C follow the desk when it changes, these never do.";
+
 const BACKTEST_ONLY: SetupOption[] = [
   /*
    * The ATR600 exit (2026-11-25). Entries: the ADR retrace with the per-pivot skew
@@ -396,6 +400,45 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "desk-rvr",
     tag: "Vol ≥ 2x · re-entry",
   },
+  {
+    setup: "A-U14",
+    strategy: "breakout-retrace-21ema-u14",
+    strategyName: "Level Break → 21 EMA Retrace [frozen: desk long v14 / short v10]",
+    version: 1,
+    label: "Break & retrace (frozen v14)",
+    side: "LONG",
+    option: "CE",
+    description: U14_DESCRIPTION,
+    backtestOnly: true,
+    book: "desk-u14",
+    tag: "Frozen v14/v10",
+  },
+  {
+    setup: "B-U14",
+    strategy: "breakout-retrace-21ema-u14",
+    strategyName: "Level Break → 21 EMA Retrace [frozen: desk long v14 / short v10]",
+    version: 1,
+    label: "Support hold & level cross (frozen v14)",
+    side: "LONG",
+    option: "CE",
+    description: U14_DESCRIPTION,
+    backtestOnly: true,
+    book: "desk-u14",
+    tag: "Frozen v14/v10",
+  },
+  {
+    setup: "C-U14",
+    strategy: "breakdown-retrace-21ema-u14",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [frozen: desk long v14 / short v10]",
+    version: 1,
+    label: "Breakdown & retrace (frozen v10)",
+    side: "SHORT",
+    option: "PE",
+    description: U14_DESCRIPTION,
+    backtestOnly: true,
+    book: "desk-u14",
+    tag: "Frozen v14/v10",
+  },
 ];
 
 export function listSetups(): SetupOption[] {
@@ -430,7 +473,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (books.size > 1) {
-    return "A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR) and the NIFTY legs (-NATR2) are alternatives, not additions — replay each set in a run of its own";
+    return "A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR, -U14) and the NIFTY legs (-NATR2) are alternatives, not additions — replay each set in a run of its own";
   }
   return null;
 }

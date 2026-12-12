@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import type { FloatTable } from "@/lib/float";
@@ -31,6 +32,7 @@ import SectorRail, {
   DOWNLOAD,
   HIST_MONTHS,
   HIST_VIX,
+  OPTIMIZE,
   ROTATION,
   SPECIAL,
   TRADES,
@@ -41,6 +43,12 @@ import TodaysSpecial from "./TodaysSpecial";
 import Backtest from "./Backtest";
 import TradeAnalysis from "./TradeAnalysis";
 import TradeBlotter from "./TradeBlotter";
+
+// Loaded only when its tab is opened, so the desk itself stays as light as it was.
+const TradeEngine = dynamic(() => import("./TradeEngine"), {
+  ssr: false,
+  loading: () => <p className="text-[12.5px] text-muted">Loading…</p>,
+});
 
 export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatTable }) {
   const [sector, setSector] = useState<string>(ALL);
@@ -150,6 +158,7 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
       next === ARCHIVE ||
       next === TRADES ||
       next === ANALYSIS ||
+      next === OPTIMIZE ||
       next === DOWNLOAD ||
       next === HIST_MONTHS ||
       next === HIST_VIX ||
@@ -280,6 +289,8 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
                 setSector(ANALYSIS);
               }}
             />
+          ) : sector === OPTIMIZE ? (
+            <TradeEngine />
           ) : sector === DOWNLOAD ? (
             <DataDownload />
           ) : sector === HIST_MONTHS ? (

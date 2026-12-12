@@ -1,4 +1,4 @@
-import type { Collection } from "mongodb";
+import type { Collection, Document } from "mongodb";
 import { getDb, isConfigured } from "@/lib/mongo";
 import type { StrategyTrade } from "@/lib/strategy/types";
 
@@ -181,16 +181,17 @@ async function trades(): Promise<Collection<BacktestTrade> | null> {
   return db ? db.collection<BacktestTrade>(TRADES) : null;
 }
 
-export async function listRuns(limit = 50): Promise<BacktestRun[]> {
+/** `projection` reads only those fields (the Trade analytics run picker). */
+export async function listRuns(limit = 50, projection?: Document): Promise<BacktestRun[]> {
   const collection = await runs();
   if (!collection) return [];
-  return collection.find({}).sort({ queuedAt: -1 }).limit(limit).toArray();
+  return collection.find({}, projection ? { projection } : {}).sort({ queuedAt: -1 }).limit(limit).toArray();
 }
 
-export async function getRun(id: string): Promise<BacktestRun | null> {
+export async function getRun(id: string, projection?: Document): Promise<BacktestRun | null> {
   const collection = await runs();
   if (!collection) return null;
-  return collection.findOne({ _id: id });
+  return collection.findOne({ _id: id }, projection ? { projection } : {});
 }
 
 export async function runTrades(runId: string): Promise<BacktestTrade[]> {
