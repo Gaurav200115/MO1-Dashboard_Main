@@ -469,11 +469,49 @@ def _frozen(base, suffix, book, tag):
 U14_VARIANTS = (_frozen(BREAKOUT_RETRACE_21EMA, "U14", "desk-u14", U14_TAG),
                 _frozen(BREAKDOWN_RETRACE_21EMA, "U14", "desk-u14", U14_TAG))
 
+# 0.5% band (2026-12-12, Gaurav: "lower the 0.8 to 0.5%... it would use the latest ATR600U"). A-U05 and
+# C-U05 are the desk's A and C exactly as they trade at long v14 / short v10 - ATR600U entry with the
+# wick rule and real pullback first, SL the 5-min ATR capped Rs 1,000, the Rs 600 ladder, cost at
+# +900 - copied and frozen at version 1 (no B: B is not ATR600U), with the desk's 0.8% made 0.5% in
+# both places it is used:
+#
+#   levels   the night scan confirms a pivot only when its OI strike is within 0.5% of it (was 0.8%)
+#            - fewer, tighter levels (`levelBandPct`, levels.confirm_levels);
+#   current  the Current Special band: the break of the level counts only on a candle that trades
+#            within 0.5% of it (`nearLevelPct`, signals._near_level_a / _c). A stock that gaps or
+#            jumps more than 0.5% past the level is taken as broken once it trades back within 0.5%.
+#
+# Its own book (desk-u05). Everything else is the desk's: skews, 13:00, 3 open, 1 a stock a day.
+U05_TAG = "0.5% band: levels and Current Special"
+U05_BAND = {"levelBandPct": 0.5, "nearLevelPct": 0.5}
+
+
+def _u05(base, legs):
+    """The desk rule `base`, its ATR600U legs only, frozen at version 1, with the 0.5% band."""
+    base = copy.deepcopy(base)
+    return {
+        "id": f"{base['id']}-u05",
+        "version": 1,
+        "name": f"{base['name']} [{U05_TAG}]",
+        "backtestOnly": True,
+        "book": "desk-u05",
+        "setups": [f"{s}-U05" for s in legs],
+        "setupLabels": {f"{s}-U05": f"{base['setupLabels'][s]} [{U05_TAG}]" for s in legs},
+        "sides": {f"{s}-U05": base["sides"][s] for s in legs},
+        "legs": {f"{s}-U05": s for s in legs},
+        "params": dict(base["params"], **U05_BAND),
+        "risk": base["risk"],
+        "legRisk": {s: base["legRisk"][s] for s in legs},
+    }
+
+
+U05_VARIANTS = (_u05(BREAKOUT_RETRACE_21EMA, ["A"]), _u05(BREAKDOWN_RETRACE_21EMA, ["C"]))
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
-                  OPEN_S1_0930, OPEN_S1_0945) + RV_VARIANTS + U14_VARIANTS
+                  OPEN_S1_0930, OPEN_S1_0945) + RV_VARIANTS + U14_VARIANTS + U05_VARIANTS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -576,7 +614,7 @@ def selection(setup_ids):
     # The variants (ATR600, ATR600U, relative volume) are other
     # versions of the desk's legs, so no two of those books ever share a run.
     if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR, -U14) and the NIFTY legs (-NATR2) are alternatives, not "
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR, -U14, -U05) and the NIFTY legs (-NATR2) are alternatives, not "
                          "additions - replay each set in a run of its own")
     return sorted(chosen), chosen
 

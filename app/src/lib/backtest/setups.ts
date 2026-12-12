@@ -33,7 +33,7 @@ export interface SetupOption {
   /**
    * Which book the leg trades on. A run holds exactly one: the desk's own legs
    * ("desk"), a variant of them ("atr-stop-600", "atr600-u", "desk-rv", "desk-rvx",
-   * "desk-rvr"), NIFTY's ("nifty-atr2"), or a standalone rule ("open-s1").
+   * "desk-rvr", "desk-u14", "desk-u05"), NIFTY's ("nifty-atr2"), or a standalone rule ("open-s1").
    * Mirrors `book_of` in backtest/strategies.py.
    */
   book: string;
@@ -62,6 +62,10 @@ export function instrumentOf(s: SetupOption): Instrument {
 /** A-U14 / B-U14 / C-U14 (2026-12-11): the desk's rule as it trades today, frozen (backtest/strategies.py U14). */
 const U14_DESCRIPTION =
   "The desk's rule exactly as it trades on 11 Dec 2026 (long v14 / short v10: A and C ATR600U with the wick rule, B on its ₹550 ladder), frozen - plain A / B / C follow the desk when it changes, these never do.";
+
+/** A-U05 / C-U05 (2026-12-12): the desk's ATR600U A and C with the 0.8% band made 0.5% (backtest/strategies.py U05). */
+const U05_DESCRIPTION =
+  "The desk's A / C as they trade at long v14 / short v10 (ATR600U entry with the wick rule, SL the 5-min ATR capped ₹1,000, ₹600 ladder, cost at +900), frozen, with the 0.8% band made 0.5% twice: a level is confirmed only when its OI strike is within 0.5% of the pivot, and the break counts only on a candle trading within 0.5% of the level (Current Special at 0.5%). Backtest only.";
 
 const BACKTEST_ONLY: SetupOption[] = [
   /*
@@ -438,6 +442,32 @@ const BACKTEST_ONLY: SetupOption[] = [
     backtestOnly: true,
     book: "desk-u14",
     tag: "Frozen v14/v10",
+  },
+  {
+    setup: "A-U05",
+    strategy: "breakout-retrace-21ema-u05",
+    strategyName: "Level Break → 21 EMA Retrace [0.5% band: levels and Current Special]",
+    version: 1,
+    label: "Break & retrace (0.5% band)",
+    side: "LONG",
+    option: "CE",
+    description: U05_DESCRIPTION,
+    backtestOnly: true,
+    book: "desk-u05",
+    tag: "0.5% band",
+  },
+  {
+    setup: "C-U05",
+    strategy: "breakdown-retrace-21ema-u05",
+    strategyName: "Support Break → 21 EMA Retrace (Short) [0.5% band: levels and Current Special]",
+    version: 1,
+    label: "Breakdown & retrace (0.5% band)",
+    side: "SHORT",
+    option: "PE",
+    description: U05_DESCRIPTION,
+    backtestOnly: true,
+    book: "desk-u05",
+    tag: "0.5% band",
   },
 ];
 
