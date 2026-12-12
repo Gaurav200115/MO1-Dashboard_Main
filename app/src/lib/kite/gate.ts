@@ -9,13 +9,19 @@
  * mid-scan would sit behind all of them for a minute. Foreground drains first;
  * background only moves when nothing interactive is waiting.
  *
+ * A third tier above both, `urgent` (2026-12-12): the quote an entry is priced from. Open
+ * positions are re-quoted every 2 s per engine, so an entry quote used to queue behind those
+ * and could wait a second or two; now it takes the next slot. It still waits for that slot -
+ * the 1 req/sec limit is Kite's, not ours.
+ *
  * Only the *starts* are spaced — the limit is on request rate, not concurrency,
  * so a slow response never delays the next slot.
  */
 
 type Task = () => void;
 
-class Gate {
+export class Gate {
+  private urgent: Task[] = [];
   private foreground: Task[] = [];
   private background: Task[] = [];
   private last = 0;
@@ -23,12 +29,17 @@ class Gate {
 
   constructor(private readonly minGapMs: number) {}
 
-  run<T>(work: () => Promise<T>, opts?: { background?: boolean }): Promise<T> {
+  run<T>(work: () => Promise<T>, opts?: { background?: boolean; urgent?: boolean }): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const task = () => {
-        work().then(resolve, reject);
+        try {
+          work().then(resolve, reject);
+        } catch (err) {
+          reject(err);
+        }
       };
-      if (opts?.background) this.background.push(task);
+      if (opts?.urgent) this.urgent.push(task);
+      else if (opts?.background) this.background.push(task);
       else this.foreground.push(task);
       this.pump();
     });
@@ -36,23 +47,34 @@ class Gate {
 
   /** Queue depth, so a caller can report progress without reaching inside. */
   pending(): number {
-    return this.foreground.length + this.background.length;
+    return this.urgent.length + this.foreground.length + this.background.length;
   }
 
   private pump(): void {
     if (this.timer) return;
-    if (this.foreground.length === 0 && this.background.length === 0) return;
+    if (this.pending() === 0) return;
 
+    // A free slot is taken now, not on the next timer turn (2026-12-12) - an order sent with
+    // the gate idle leaves at once.
     const wait = Math.max(0, this.last + this.minGapMs - Date.now());
+    if (wait === 0) {
+      this.next();
+      this.pump();
+      return;
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
-      const task = this.foreground.shift() ?? this.background.shift();
-      if (task) {
-        this.last = Date.now();
-        task();
-      }
+      this.next();
       this.pump();
     }, wait);
+  }
+
+  private next(): void {
+    const task = this.urgent.shift() ?? this.foreground.shift() ?? this.background.shift();
+    if (task) {
+      this.last = Date.now();
+      task();
+    }
   }
 }
 

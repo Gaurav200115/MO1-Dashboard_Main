@@ -30,23 +30,38 @@ export function nextTokenExpiry(now = Date.now()): number {
   return target - IST_OFFSET_MS;
 }
 
+/**
+ * The session as last read or written by this process (2026-12-12). Every order, quote and
+ * history call asks for the session; reading the file each time put a disk read in front of every
+ * real order. Only this process writes the file (writeSession / clearSession keep this in step),
+ * and on globalThis so every module copy Next builds shares the one value. A missing file is not
+ * cached - the next call looks again.
+ */
+const globalRef = globalThis as typeof globalThis & { __kiteSession?: KiteSession };
+
 /** Null whenever there is no usable token — missing file, bad JSON, or past 06:00. */
 export async function readSession(): Promise<KiteSession | null> {
-  try {
-    const session = JSON.parse(await readFile(sessionFile(), "utf8")) as KiteSession;
-    if (!session.accessToken || Date.now() >= session.expiresAt) return null;
-    return session;
-  } catch {
-    return null;
+  let session = globalRef.__kiteSession;
+  if (!session) {
+    try {
+      session = JSON.parse(await readFile(sessionFile(), "utf8")) as KiteSession;
+    } catch {
+      return null;
+    }
+    if (session.accessToken) globalRef.__kiteSession = session;
   }
+  if (!session.accessToken || Date.now() >= session.expiresAt) return null;
+  return session;
 }
 
 export async function writeSession(session: KiteSession): Promise<void> {
   await mkdir(path.dirname(sessionFile()), { recursive: true });
   await writeFile(sessionFile(), JSON.stringify(session, null, 2), { mode: 0o600 });
+  globalRef.__kiteSession = session;
 }
 
 export async function clearSession(): Promise<void> {
+  globalRef.__kiteSession = undefined;
   try {
     await unlink(sessionFile());
   } catch {

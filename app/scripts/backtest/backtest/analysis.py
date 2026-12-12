@@ -537,8 +537,11 @@ def _now():
     return dt.datetime.now(dt.timezone.utc)
 
 
-def poll_once(conn, mdb, log):
-    """Claims and analyses one queued run. Returns True if one was found."""
+def poll_once(conn, mdb, log, pause=None):
+    """Claims and analyses one queued run. Returns True if one was found.
+
+    `pause` (the worker's market-hours wait) is called at every progress write.
+    """
     from pymongo import ReturnDocument
     job = mdb[ANALYSIS].find_one_and_update(
         {"status": "queued"}, {"$set": {"status": "running", "startedAt": _now(), "progress": None}},
@@ -554,6 +557,8 @@ def poll_once(conn, mdb, log):
 
         def progress(done, total):
             mdb[ANALYSIS].update_one({"_id": run_id}, {"$set": {"progress": {"done": done, "total": total}}})
+            if pause:
+                pause()
 
         result = analyse(conn, mdb, run, progress)
         mdb[ANALYSIS].update_one({"_id": run_id}, {"$set": {

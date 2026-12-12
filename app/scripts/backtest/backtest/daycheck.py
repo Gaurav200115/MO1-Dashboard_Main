@@ -3,7 +3,8 @@
     python run.py daycheck --day 2026-12-09
 
 For the day given it reads, from Mongo, what the desk did (`strategy_trades`, its ATR600 shadows
-`paper_shadows`, real orders `live_orders`), and then, from the archive:
+`paper_shadows` - retired 2026-12-12, so days after that have none - real orders `live_orders`),
+and then, from the archive:
 
   1. checks the desk's numbers against the archive's own minute data, trade by trade: the stock's
      price at the signal minute, the 21 EMA (5-min), the 5-min ATR(14), the level, and the option's

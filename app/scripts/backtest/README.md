@@ -306,9 +306,11 @@ python tests/test_relvol.py      A/B/C-RV / -RVX / -RVR: relative volume filter,
 python tests/test_daycheck.py    run.py daycheck: the desk's day against the archive
 python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
+python tests/test_analysis.py    Trade analytics: the per-trade review and the what-if groups
+python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-725 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (76), `node scripts/test-levels-ts.mjs` (20) and `node scripts/test-feed.mjs` (26 - the Kite feed and the 09:00 reminder). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+767 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.
@@ -327,6 +329,12 @@ Creates `/opt/backtest` with a venv and logs, copies `DATABASE_URL` across from 
 own `.env` where it can, and installs `backtest-worker.service`. The worker is a separate service
 from the downloader on purpose: a three-month backtest must not delay the nightly download, and a
 download failure must not stop a backtest.
+
+Market hours are the desk's (2026-12-12): Monday to Friday, 09:15-15:15 IST, the worker claims
+no new run or analysis, and one already going pauses between two days (an analysis between two
+batches) and carries on at 15:15 - the log says `paused till 15:15` and `carrying on`. Queue runs
+whenever you like; they start after the close. `python -m backtest.worker --once` is a manual
+command and is not held back.
 
 ```
 sudo journalctl -u backtest-worker -f

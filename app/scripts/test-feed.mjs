@@ -171,6 +171,26 @@ check("through every drop, still nothing that could exit the process",
   check("still live through all of it", feed.state().status, "live");
 }
 
+// ------------------------------------------------------------ onTick(): the engine's 1-minute candles
+// Every changed desk price, as it arrives, with its arrival time - not the 500 ms batch.
+{
+  const DESK = 738561;
+  const got = [];
+  const off = feed.onTick((q, arrivedAt) => got.push([q.symbol, q.ltp, arrivedAt]));
+  const bad = feed.onTick(() => { throw new Error("boom"); });
+  const t0 = Date.now();
+  fake.emit("ticks", [{ instrument_token: DESK, last_price: 1601, ohlc: { open: 1490, high: 1610, low: 1480, close: 1495 } }]);
+  check("a desk tick reaches onTick at once, stamped with its arrival", got, [["RELIANCE", 1601, t0]]);
+  fake.emit("ticks", [{ instrument_token: DESK, last_price: 1601, ohlc: { open: 1490, high: 1610, low: 1480, close: 1495 } }]);
+  check("an unchanged re-send is not passed on", got.length, 1);
+  fake.emit("ticks", [{ instrument_token: 15_000_009, last_price: 5 }]);
+  check("a token the desk does not trade never reaches it", got.length, 1);
+  off();
+  bad();
+  fake.emit("ticks", [{ instrument_token: DESK, last_price: 1602, ohlc: { open: 1490, high: 1610, low: 1480, close: 1495 } }]);
+  check("after unsubscribing nothing more arrives, and a throwing listener cost nothing", got.length, 1);
+}
+
 // The token dies at 06:00 IST. The socket may stay up past it; the desk must not.
 const sockets = fake.state.tickers.length;
 mock.timers.tick(session.nextTokenExpiry(start) - Date.now() + 61_000);

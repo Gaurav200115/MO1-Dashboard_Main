@@ -11,9 +11,9 @@ import { readCoverage } from "@/lib/backtest/store";
 import { BarEngine } from "./bars";
 import { istClock, istDate, istMinutes, parseIstTime } from "./ist";
 import { buildWatchPlan, toTriggerLevel, type SymbolPlan, type WatchPlan } from "./levels";
-import { fetchPremiums, fillPrice, quoteKey, resolveAtm, type PremiumQuote } from "./options";
+import { fetchPremiums, fillPrice, preloadOptionUniverse, quoteKey, resolveAtm, type PremiumQuote } from "./options";
 import { recordSignal } from "./signalTape";
-import { atrOf, openShadow, openShadows, saveShadow, stepShadow, type ShadowTrade } from "./shadowAtr";
+import { atrOf } from "./atr";
 import {
   breakevenStop,
   evaluateTrade,
@@ -74,6 +74,14 @@ const TRACK_MS = 2_000;
  */
 const REWARM_MS = 30_000;
 const NO_SESSION = "no Kite session";
+
+/**
+ * Minute-close rules decide this long after each minute boundary (2026-12-12). Until then a
+ * timer swept every second, so a minute was decided anywhere up to 1 s late - on top of the 500 ms
+ * browser batch the ticks used to come in on. 50 ms leaves room for a timer that fires a touch
+ * early; a tick arriving after the boundary belongs to the next minute by its arrival time anyway.
+ */
+const MINUTE_CLOSE_LAG_MS = 50;
 
 /**
  * The desk's open positions, shared by every engine.
@@ -144,12 +152,6 @@ export class StrategyEngine {
   private readonly states = new Map<string, SymbolState>();
   private readonly plans = new Map<string, SymbolPlan>();
   private readonly open = new Map<string, StrategyTrade>();
-  /**
-   * The ATR600 exit run in paper beside each paper trade (shadowAtr.ts). Holds
-   * no slot and touches neither the paper trade nor the live desk; may outlive
-   * its paper trade, so it is quoted until its own exit.
-   */
-  private readonly shadows = new Map<string, ShadowTrade>();
   /** Symbols with an entry in flight, so one signal cannot open two positions. */
   private readonly opening = new Set<string>();
 
@@ -290,7 +292,6 @@ export class StrategyEngine {
     // yesterday's positions and count must not survive into today.
     for (const id of this.open.keys()) book().remove(id);
     this.open.clear();
-    this.shadows.clear();
     this.openedToday = 0;
 
     const today = istDate();
@@ -361,19 +362,24 @@ export class StrategyEngine {
 
     this.bars.start();
     if (!this.unsubscribe) {
-      this.unsubscribe = getFeed().subscribe((event) => {
-        if (event.type !== "quotes") return;
-        for (const quote of event.quotes) this.onTick(quote.symbol, quote.ltp);
-      });
+      /*
+       * Minute-close rules (v12 / v8 on) read every tick as it arrives, stamped with its arrival
+       * time: all a tick does is update its stock's open 1-minute candle (O(1)), and the signal
+       * is still decided once a minute per stock. Tick rules keep the 500 ms batch.
+       */
+      this.unsubscribe =
+        this.strategy.params.signalOn === "minute-close"
+          ? getFeed().onTick((quote, arrivedAt) => this.minute.tick(quote.symbol, quote.ltp, arrivedAt))
+          : getFeed().subscribe((event) => {
+              if (event.type !== "quotes") return;
+              for (const quote of event.quotes) this.decide(quote.symbol, quote.ltp, Date.now());
+            });
     }
     if (!this.tracker) {
       this.tracker = setInterval(() => void this.track(), TRACK_MS);
       this.tracker.unref();
     }
-    if (this.strategy.params.signalOn === "minute-close" && !this.minuteTimer) {
-      this.minuteTimer = setInterval(() => this.minute.sweep(Date.now()), 1_000);
-      this.minuteTimer.unref();
-    }
+    if (this.strategy.params.signalOn === "minute-close" && !this.minuteTimer) this.scheduleMinuteClose();
     if (!this.rewarmer) {
       this.rewarmer = setInterval(() => void this.rewarmIfSignedIn(), REWARM_MS);
       this.rewarmer.unref();
@@ -549,13 +555,6 @@ export class StrategyEngine {
       }
       if (existing.length > 0) this.note(`resumed ${this.open.size} open trades`);
 
-      // Today's ATR600 shadows still running, so a restart does not orphan them.
-      if (this.tradingDate) {
-        for (const shadow of await openShadows(this.tradingDate, this.strategy.id)) {
-          this.shadows.set(shadow._id, shadow);
-        }
-      }
-
       // Trades already closed today still count against the daily cap and still
       // spend their setup. Without this a mid-session reboot would reset both and
       // could re-enter a stock the rule has already traded and exited today.
@@ -591,7 +590,7 @@ export class StrategyEngine {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
-    if (this.minuteTimer) clearInterval(this.minuteTimer);
+    if (this.minuteTimer) clearTimeout(this.minuteTimer);
     this.minuteTimer = null;
     this.minute.clear();
     if (this.tracker) clearInterval(this.tracker);
@@ -623,16 +622,23 @@ export class StrategyEngine {
   }
 
   /**
-   * Every tick lands here. Up to v11 / v7 it was evaluated straight away; from v12 / v8
-   * (`signalOn: "minute-close"`) it only updates the stock's open 1-minute candle, and the signal is
-   * decided once that minute has ended - on the first tick of the next minute or by the sweep.
+   * Closes every stock's 1-minute candle just after the minute ends, then re-arms for the next
+   * boundary. A stock that ticked into the new minute already closed its candle on that tick;
+   * this catches the rest, so every stock is decided within MINUTE_CLOSE_LAG_MS of the close.
    */
-  private onTick(symbol: string, ltp: number): void {
-    if (this.strategy.params.signalOn !== "minute-close") {
-      this.decide(symbol, ltp, Date.now());
-      return;
-    }
-    this.minute.tick(symbol, ltp, Date.now());
+  private scheduleMinuteClose(): void {
+    const now = Date.now();
+    const wait = Math.floor(now / 60_000) * 60_000 + 60_000 + MINUTE_CLOSE_LAG_MS - now;
+    this.minuteTimer = setTimeout(() => {
+      this.minuteTimer = null;
+      if (this.status !== "running") return;
+      try {
+        this.minute.sweep(Date.now());
+      } finally {
+        this.scheduleMinuteClose();
+      }
+    }, wait);
+    this.minuteTimer.unref();
   }
 
   /**
@@ -685,7 +691,7 @@ export class StrategyEngine {
 
     /*
      * The ATR stop reads the stock's 5-min ATR at the signal, from the same closed bars the 21 EMA
-     * is built on (and the ATR600 shadow reads) - before any await, so it is the ATR as of the
+     * is built on - before any await, so it is the ATR as of the
      * moment the rule fired. No ATR yet (under 14 closed bars) and the signal is turned away: the
      * setup is spent, exactly as the backtest leaves it.
      */
@@ -721,7 +727,8 @@ export class StrategyEngine {
       const instrument = await resolveAtm(symbol, signal.spot, side === "SHORT" ? "PE" : "CE", expiry);
 
       const key = quoteKey(instrument);
-      const quotes = await fetchPremiums([key]);
+      // The entry's own quote goes ahead of the open positions' re-quotes (gate.ts).
+      const quotes = await fetchPremiums([key], { urgent: true });
       const quote = quotes.get(key);
       if (!quote) {
         this.note(`${symbol}: no premium quote for ${instrument.tradingsymbol}, entry skipped`);
@@ -864,21 +871,22 @@ export class StrategyEngine {
       if (state) state.tradesToday += 1;
 
       /*
-       * The real order goes out next, ahead of the paper record, so the ask it
-       * is priced from is as fresh as it can be - the Mongo write used to sit in
-       * front of it. Not awaited: the live desk journals its own order to disk
-       * before sending, and reports its own outcome.
+       * The real order goes out next, ahead of every piece of bookkeeping (2026-12-12): the
+       * paper record, its journal and the tick tape all wait until the live desk has handed the
+       * buy to Kite - or has decided not to send one (paper mode, a cap, a refusal), which
+       * settles this at once. Only the sending is waited for, never the fill: the desk works the
+       * fill, the stop and its alerts on its own.
        */
-      void liveDesk()
-        .onEntry(trade, quote)
-        .catch((err) => this.note(`${symbol}: live entry failed — ${message(err)}`));
+      await new Promise<void>((sent) => {
+        void liveDesk()
+          .onEntry(trade, quote, sent)
+          .catch((err) => this.note(`${symbol}: live entry failed — ${message(err)}`))
+          .finally(sent);
+      });
 
       // The next 60 seconds of this option, tick by tick, for choosing a TTL
       // order's cancel levels later. Read-only, on the websocket, never throws.
       recordSignal(trade, quote.ask);
-
-      // The ATR600 exit in paper beside it. Measurement only; never throws.
-      this.startShadow(trade, at);
 
       try {
         await insertTrade(trade);
@@ -919,7 +927,7 @@ export class StrategyEngine {
    */
   private async track(): Promise<void> {
     if (this.trackingNow) return;
-    if (this.open.size === 0 && this.shadows.size === 0) return;
+    if (this.open.size === 0) return;
     this.trackingNow = true;
     try {
       await this.trackOnce();
@@ -934,11 +942,7 @@ export class StrategyEngine {
 
     let quotes: Map<string, PremiumQuote>;
     try {
-      // The ATR600 shadows ride on the same batched call - one more key each at
-      // most, and only while a shadow outlives its paper trade.
-      const keys = new Set([...this.open.values()].map(quoteKeyOf));
-      for (const shadow of this.shadows.values()) keys.add(quoteKey(shadow.instrument));
-      quotes = await fetchPremiums([...keys]);
+      quotes = await fetchPremiums([...new Set([...this.open.values()].map(quoteKeyOf))]);
     } catch (err) {
       this.note(`tracking quote failed: ${message(err)}`);
       return;
@@ -1017,35 +1021,6 @@ export class StrategyEngine {
         await updateTrade(trade, patch);
       } catch (err) {
         this.note(`${trade.symbol}: update failed — ${mongoMessage(err)}`);
-      }
-    }
-
-    this.trackShadows(quotes, flatten);
-  }
-
-  /** Starts the ATR600 shadow for a paper trade just opened. Never throws. */
-  private startShadow(trade: StrategyTrade, at: number): void {
-    try {
-      const shadow = openShadow(trade, this.bars.get(trade.symbol)?.closed ?? null, at);
-      if (shadow.status === "open") this.shadows.set(shadow._id, shadow);
-      void saveShadow(shadow);
-    } catch (err) {
-      this.note(`${trade.symbol}: ATR600 shadow not started — ${message(err)}`);
-    }
-  }
-
-  /** Applies this pass's quotes to the ATR600 shadows. Never throws, never awaits the store. */
-  private trackShadows(quotes: Map<string, PremiumQuote>, flatten: boolean): void {
-    for (const shadow of [...this.shadows.values()]) {
-      try {
-        const quote = quotes.get(quoteKey(shadow.instrument));
-        if (!quote) continue;
-        if (!stepShadow(shadow, quote, this.strategy.risk, flatten)) continue;
-        if (shadow.status !== "open") this.shadows.delete(shadow._id);
-        void saveShadow(shadow);
-      } catch (err) {
-        this.note(`${shadow.symbol}: ATR600 shadow failed — ${message(err)}`);
-        this.shadows.delete(shadow._id);
       }
     }
   }
@@ -1198,6 +1173,10 @@ export async function startStrategies(): Promise<EngineSnapshot[]> {
     }
     snapshots.push(await engine.start());
   }
+
+  // The NFO contract list, loaded now rather than on the first signal - only when an engine is
+  // actually watching, and only once a day (options.ts caches it per date).
+  if (snapshots.some((s) => s.status === "running")) void preloadOptionUniverse();
 
   // Says on the phone whether real orders are on today, once a morning, and
   // restarts the live desk's loop for any position a restart left behind.

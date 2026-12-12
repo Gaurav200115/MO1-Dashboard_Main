@@ -57,6 +57,13 @@ const ENTRY_WAIT_MS = 10_000;
 const STOP_WAIT_MS = 3_000;
 const EXIT_WAIT_MS = 3_000;
 const POLL_MS = 500;
+/**
+ * The first 2 s of any wait on an order poll every 150 ms (2026-12-12): an IOC or a stop settles
+ * in well under a second, and 500 ms between looks was up to half a second of not knowing. After
+ * that it falls back to POLL_MS. 150 ms stays under Kite's 10 a second with the order gate.
+ */
+const FAST_POLL_MS = 150;
+const FAST_POLL_FOR_MS = 2_000;
 const LOOKUP_TRIES = 3;
 const LOOKUP_GAP_MS = 2_000;
 const LOOP_MS = 5_000;
@@ -113,8 +120,14 @@ export class LiveDesk {
 
   // ---------------------------------------------------------------- events
 
-  /** A paper entry just opened. Mirrors it with a real IOC buy if live entries are on. */
-  async onEntry(trade: StrategyTrade, quote: PremiumQuote): Promise<void> {
+  /**
+   * A paper entry just opened. Mirrors it with a real IOC buy if live entries are on.
+   *
+   * `onSent` is called the moment the buy has been handed to Kite, so the engine can hold its
+   * own bookkeeping (paper record, journal, tick tape) until the order is out. It is not called
+   * when no order goes out - the caller treats this promise settling as the same signal.
+   */
+  async onEntry(trade: StrategyTrade, quote: PremiumQuote, onSent?: () => void): Promise<void> {
     await this.ensureDay();
     this.remember(trade.instrument.tradingsymbol, quote);
     if (!(await this.deps.entriesOn())) return;
@@ -188,20 +201,19 @@ export class LiveDesk {
       profit: null,
       updatedAt: now,
     };
-    // On disk before it is sent, so a lost reply can always be looked up by its
-    // tag. The disk write is local and quick; the Mongo copy follows on its own
-    // and never holds the order back.
+    // In memory first - the tag a lost reply is looked up by lives here - then the order, then
+    // the disk journal (2026-12-12: it used to be written before the order was sent). The
+    // journal write starts in the same moment, so the gap is a few milliseconds.
     this.positions.push(position);
-    await this.save(position);
     this.ensureLoop();
-    await this.sendEntry(position);
+    await this.sendEntry(position, onSent);
   }
 
   /** Sends the entry IOC held in `position.entry` and settles it. The only buy an entry sends. */
-  private async sendEntry(position: LivePosition): Promise<void> {
+  private async sendEntry(position: LivePosition, onSent?: () => void): Promise<void> {
     try {
       position.entry.placedAt = this.deps.now();
-      position.entry.orderId = await this.deps.broker.placeOrder({
+      const placing = this.deps.broker.placeOrder({
         tradingsymbol: position.tradingsymbol,
         transactionType: "BUY",
         quantity: position.qty,
@@ -210,6 +222,14 @@ export class LiveDesk {
         validity: "IOC",
         tag: position.entry.tag,
       });
+      onSent?.();
+      // Bookkeeping after the order is out, never in front of it.
+      const journalled = this.saveAfterSend(position);
+      try {
+        position.entry.orderId = await placing;
+      } finally {
+        await journalled;
+      }
       position.entry.ackAt = this.deps.now();
       await this.save(position);
     } catch (err) {
@@ -480,7 +500,8 @@ export class LiveDesk {
       position.entry.doneAt = this.deps.now();
       position.entry.reason = order.status === "COMPLETE" ? null : `partly filled, then ${order.status}`;
       position.state = "open";
-      await this.save(position);
+      // The fill is journalled by placeStop, right after the stop order goes out (2026-12-12:
+      // nothing is written in front of the stop). The alert does not wait on Telegram.
       this.deps.alert(
         "info",
         `BUY filled ${position.tradingsymbol} x${position.entry.filledQty} @ ${position.entry.fillPrice} (ask ${position.entry.ask}, limit ${position.entry.price}). Placing the exchange stop.`
@@ -568,11 +589,11 @@ export class LiveDesk {
         placedAt: this.deps.now(),
         modifications: 0,
       };
-      await this.save(position);
 
       let orderId: string | null = null;
       try {
-        orderId = await this.deps.broker.placeOrder({
+        // The stop order first, its journal line straight after (2026-12-12).
+        const placing = this.deps.broker.placeOrder({
           tradingsymbol: position.tradingsymbol,
           transactionType: "SELL",
           quantity: position.entry.filledQty,
@@ -582,6 +603,12 @@ export class LiveDesk {
           validity: "DAY",
           tag,
         });
+        const journalled = this.saveAfterSend(position);
+        try {
+          orderId = await placing;
+        } finally {
+          await journalled;
+        }
       } catch (err) {
         const e = asBrokerError(err);
         lastError = `${e.kind}: ${e.message}`;
@@ -858,6 +885,18 @@ export class LiveDesk {
     await this.deps.persist(position.tradingDate, this.positions, position);
   }
 
+  /**
+   * The journal write that follows an order already sent. A failure is logged, never thrown:
+   * the order is at Zerodha whatever the disk did, and the fill must still be handled.
+   */
+  private async saveAfterSend(position: LivePosition): Promise<void> {
+    try {
+      await this.save(position);
+    } catch (err) {
+      this.log(`${position.tradingsymbol}: journal write failed after sending - ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private async withLock(position: LivePosition, work: () => Promise<void>): Promise<void> {
     if (this.busy.has(position.tradeId)) return;
     this.busy.add(position.tradeId);
@@ -880,12 +919,14 @@ export class LiveDesk {
 
   /** Polls an order until its status is one of `until`, or the time runs out (null). */
   private async waitFor(orderId: string, timeoutMs: number, until: ReadonlySet<string>): Promise<BrokerOrder | null> {
-    const deadline = this.deps.now() + timeoutMs;
+    const started = this.deps.now();
+    const deadline = started + timeoutMs;
     for (;;) {
       const last = await this.lastOrder(orderId).catch(() => null);
       if (last && until.has(last.status)) return last;
-      if (this.deps.now() >= deadline) return null;
-      await this.deps.sleep(POLL_MS);
+      const now = this.deps.now();
+      if (now >= deadline) return null;
+      await this.deps.sleep(now - started < FAST_POLL_FOR_MS ? FAST_POLL_MS : POLL_MS);
     }
   }
 

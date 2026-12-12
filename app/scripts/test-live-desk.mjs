@@ -648,6 +648,82 @@ fresh("resume");
   check("and tags keep counting, never reused", new Set(tags).size === tags.length && tags.at(-2).includes("E003"), true);
 }
 
+// ------------------------------------------------------------ order first, books after (2026-12-12)
+
+fresh("order-first");
+{
+  const kite = new FakeKite();
+  const events = [];
+  const { desk } = makeDesk(kite);
+  // The same desk, with the journal and the sends watched in order.
+  const realPlace = kite.placeOrder.bind(kite);
+  kite.placeOrder = (o) => { events.push(`place ${o.transactionType}${o.orderType === "SL" ? " SL" : ""}`); return realPlace(o); };
+  desk.deps.persist = async (d, positions, changed) => {
+    events.push(`journal ${changed?.state}/${changed?.entry.status}${changed?.stop ? `/stop ${changed.stop.status}` : ""}`);
+    return journal.saveDay(d, positions, changed);
+  };
+  let sentAt = null;
+  await desk.onEntry(trade(), quote(30, 29.9, 30), () => { sentAt = events.length; });
+  check("the BUY goes out before anything is journalled", events[0], "place BUY");
+  check("onSent fires the moment the BUY is handed over - before any journal line", sentAt, 1);
+  const stopAt = events.indexOf("place SELL SL");
+  const filledAt = events.findIndex((e) => e.startsWith("journal open/filled"));
+  check("on the fill the stop goes out before the fill is journalled", stopAt >= 0 && filledAt > stopAt, true);
+  const [p] = (await desk.status()).positions;
+  check("and the position still ends open with its stop resting, all on disk",
+        [p.state, p.stop.status, (await journal.readDay(DAY))[0].stop.status], ["open", "open", "open"]);
+}
+
+fresh("not-sent");
+{
+  const kite = new FakeKite();
+  const { desk } = makeDesk(kite, { entriesOn: async () => false });
+  let called = false;
+  await desk.onEntry(trade(), quote(30, 29.9, 30), () => { called = true; });
+  check("paper mode: nothing sent and onSent not called (the caller waits on the promise)", [kite.count("place"), called], [0, false]);
+}
+
+fresh("journal-fails");
+{
+  const kite = new FakeKite();
+  const { desk } = makeDesk(kite);
+  let failOnce = true;
+  desk.deps.persist = async (d, positions, changed) => {
+    if (failOnce) { failOnce = false; throw new Error("disk full"); }
+    return journal.saveDay(d, positions, changed);
+  };
+  await desk.onEntry(trade(), quote(30, 29.9, 30));
+  const [p] = (await desk.status()).positions;
+  check("a journal write failing after the BUY went out does not lose the fill or the stop",
+        [p.state, p.entry.status, p.stop?.status], ["open", "filled", "open"]);
+}
+
+fresh("fast-poll");
+{
+  const kite = new FakeKite();
+  // An IOC that Kite shows as OPEN for 3 s before it settles.
+  let settleAt = null;
+  kite.onPlace = (o) => (o.transactionType === "BUY" ? { status: "OPEN" } : {});
+  const realHistory = kite.orderHistory.bind(kite);
+  kite.orderHistory = async (id) => {
+    const row = kite.book.get(id);
+    if (row?.side === "BUY" && row.status === "OPEN") {
+      settleAt ??= clock + 3_000;
+      if (clock >= settleAt) Object.assign(row, { status: "COMPLETE", filledQty: row.quantity, averagePrice: 30 });
+    }
+    return realHistory(id);
+  };
+  const sleeps = [];
+  const { desk } = makeDesk(kite);
+  desk.deps.sleep = async (ms) => { sleeps.push(ms); clock += ms; };
+  await desk.onEntry(trade(), quote(30, 29.9, 30));
+  const buySleeps = sleeps.slice(0, sleeps.findIndex((ms) => ms === 500) + 2);
+  check("fill check: every 150 ms for the first 2 s", buySleeps.filter((ms) => ms === 150).length, 14);
+  check("then every 500 ms", buySleeps.slice(14, 16), [500, 500]);
+  const [p] = (await desk.status()).positions;
+  check("and the fill is still picked up", [p.state, p.entry.status], ["open", "filled"]);
+}
+
 rmSync(runtime, { recursive: true, force: true });
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
