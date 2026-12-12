@@ -19,6 +19,7 @@ import traceback
 
 from . import analysis
 from . import db as archive
+from . import market_hours
 from . import results
 from .config import LOGS, S
 from .runner import data_revision, fingerprint, run_range
@@ -70,6 +71,8 @@ def execute(run, conn, db):
 
     def on_progress(done, total, day):
         results.set_progress(db, run_id, done, total, day)
+        # Mon-Fri 09:15-15:15 IST the run waits here, between two days (market_hours.py).
+        market_hours.wait_out(log, f"run {run_id}", before_wait=conn.rollback)
 
     positions, report = run_range(conn, setup_ids, start, end,
                                   floors, log=None, on_progress=on_progress, capital=capital,
@@ -134,14 +137,17 @@ def main():
                 log("nothing queued")
             return 0
 
-        log(f"worker started - polling every {S.POLL_SECONDS}s")
+        log(f"worker started - polling every {S.POLL_SECONDS}s, idle Mon-Fri 09:15-15:15 IST")
         idle = 0
         while True:
             try:
+                # Nothing new is claimed in market hours; the queue waits till 15:15.
+                market_hours.wait_out(log, "queue", before_wait=conn.rollback)
                 if poll_once(conn, db):
                     publish_coverage(conn, db)     # a run may have been waiting on new data
                     idle = 0
-                elif analysis.poll_once(conn, db, log):
+                elif analysis.poll_once(conn, db, log, pause=lambda: market_hours.wait_out(
+                        log, "analysis", before_wait=conn.rollback)):
                     idle = 0                       # Trade analytics: only when no run is waiting
                 else:
                     idle += 1

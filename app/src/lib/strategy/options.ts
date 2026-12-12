@@ -1,6 +1,5 @@
-import { KiteConnect } from "kiteconnect";
 import { loadOptionUniverse, type OptionContract } from "@/lib/eod/chain";
-import { requireConfig } from "@/lib/kite/config";
+import { kiteClient } from "@/lib/kite/client";
 import { quoteGate } from "@/lib/kite/gate";
 import { readSession } from "@/lib/kite/session";
 import { tradeExpiry } from "./expiryRoll";
@@ -16,7 +15,6 @@ import type { OptionType, TradeInstrument } from "./types";
  * quoted for it right now.
  */
 
-const UNIVERSE_TTL_MS = 6 * 60 * 60 * 1000;
 /** Kite caps /quote at 500 instruments. Open positions never approach this. */
 const QUOTE_BATCH = 400;
 
@@ -42,9 +40,9 @@ const globalRef = globalThis as typeof globalThis & {
 async function universe(): Promise<UniverseCache> {
   const today = istDate();
   const cached = globalRef.__strategyOptionUniverse;
-  if (cached && cached.asOf === today && Date.now() - cached.loadedAt < UNIVERSE_TTL_MS) {
-    return cached;
-  }
+  // Keyed on the date alone (2026-12-12). A 6-hour TTL used to drop a 09:00 load at 15:00 and put
+  // the multi-MB download back in front of a late signal; a new login still resets it.
+  if (cached && cached.asOf === today) return cached;
   if (globalRef.__strategyUniverseInFlight) return globalRef.__strategyUniverseInFlight;
 
   const load = (async (): Promise<UniverseCache> => {
@@ -60,6 +58,21 @@ async function universe(): Promise<UniverseCache> {
 
   globalRef.__strategyUniverseInFlight = load;
   return load;
+}
+
+/**
+ * Loads today's NFO dump ahead of the first signal (2026-12-12), so no entry waits on a multi-MB
+ * download. Called when the engines start - boot, and after every Kite sign-in. Never throws: a
+ * failed preload only means the first signal loads it, as before.
+ */
+export async function preloadOptionUniverse(): Promise<void> {
+  try {
+    const started = Date.now();
+    const { byUnderlying } = await universe();
+    console.log(`[strategy] option contracts ready - ${byUnderlying.size} underlyings in ${Date.now() - started} ms`);
+  } catch (err) {
+    console.warn(`[strategy] option contracts not preloaded: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /** Discard the cache — used when a fresh login invalidates the old token. */
@@ -181,24 +194,26 @@ export interface PremiumQuote {
  *
  * Goes through the shared 1 req/sec quote gate at foreground priority: an open
  * position waiting on its stop is the most time-critical read the desk makes,
- * and it must not queue behind an EOD scan's background batches.
+ * and it must not queue behind an EOD scan's background batches. `urgent` is the entry's own
+ * quote: it goes ahead of the open positions' re-quotes as well (gate.ts).
  */
-export async function fetchPremiums(keys: string[]): Promise<Map<string, PremiumQuote>> {
+export async function fetchPremiums(
+  keys: string[],
+  opts?: { urgent?: boolean }
+): Promise<Map<string, PremiumQuote>> {
   const out = new Map<string, PremiumQuote>();
   if (keys.length === 0) return out;
 
   const session = await readSession();
   if (!session) throw new Error("No Kite session — cannot price options");
 
-  const { apiKey } = requireConfig();
-  const kc = new KiteConnect({ api_key: apiKey });
-  kc.setAccessToken(session.accessToken);
+  const kc = kiteClient(session.accessToken);
 
   const unique = [...new Set(keys)];
 
   for (let start = 0; start < unique.length; start += QUOTE_BATCH) {
     const batch = unique.slice(start, start + QUOTE_BATCH);
-    const quotes = await quoteGate.run(() => kc.getQuote(batch));
+    const quotes = await quoteGate.run(() => kc.getQuote(batch), { urgent: opts?.urgent });
     const at = Date.now();
 
     for (const [key, quote] of Object.entries(quotes)) {

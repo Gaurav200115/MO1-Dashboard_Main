@@ -1,5 +1,5 @@
-import { KiteConnect } from "kiteconnect";
-import { requireConfig } from "@/lib/kite/config";
+import type { KiteConnect } from "kiteconnect";
+import { kiteClient } from "@/lib/kite/client";
 import { orderGate } from "@/lib/kite/gate";
 import { readSession } from "@/lib/kite/session";
 import { BrokerError, type Broker, type BrokerOrder, type BrokerPosition } from "./types";
@@ -25,10 +25,7 @@ type Kite = InstanceType<typeof KiteConnect>;
 async function client(): Promise<Kite> {
   const session = await readSession();
   if (!session) throw new BrokerError("No Kite session - log in on the desk first", "NoSession", true);
-  const { apiKey } = requireConfig();
-  const kc = new KiteConnect({ api_key: apiKey });
-  kc.setAccessToken(session.accessToken);
-  return kc;
+  return kiteClient(session.accessToken);
 }
 
 /**

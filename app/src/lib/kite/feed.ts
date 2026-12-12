@@ -46,6 +46,8 @@ export type WireTick = Tick & {
 };
 
 export type TickWatcher = (tick: WireTick) => void;
+/** A desk price, and the local time its tick arrived on the socket. */
+export type TickListener = (quote: Quote, arrivedAt: number) => void;
 
 const PERSIST_MS = 30_000;
 
@@ -101,6 +103,13 @@ class KiteFeed {
   /** Symbols touched since the last flush — the only thing we send downstream. */
   private dirty = new Set<string>();
   private listeners = new Set<Listener>();
+  /**
+   * Per-tick listeners: the strategy engine's 1-minute candles (2026-12-12). Called inside the
+   * socket handler with the time the tick arrived, so a minute closes on the ticks that really
+   * arrived in it - not on the 500 ms browser batch, which could carry a 10:00:59.8 tick into
+   * 10:01. Each call must be O(1): it runs once per changed price.
+   */
+  private tickListeners = new Set<TickListener>();
 
   private tokenToSymbol = new Map<number, string>();
   private tokens: number[] = [];
@@ -148,6 +157,12 @@ class KiteFeed {
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** Every changed desk price as it arrives, with its arrival time. See `tickListeners`. */
+  onTick(listener: TickListener): () => void {
+    this.tickListeners.add(listener);
+    return () => this.tickListeners.delete(listener);
   }
 
   /**
@@ -348,6 +363,13 @@ class KiteFeed {
 
       this.quotes.set(symbol, quote);
       this.dirty.add(symbol);
+      for (const listener of this.tickListeners) {
+        try {
+          listener(quote, now);
+        } catch {
+          // one broken listener must not cost the desk its prices
+        }
+      }
     }
     this.lastTickAt = now;
     this.persistPending = true;
