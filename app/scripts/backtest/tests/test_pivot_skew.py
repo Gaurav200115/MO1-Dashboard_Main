@@ -1,39 +1,31 @@
-"""ADR with a skew threshold per pivot - A-SK, B-SK, C-SK. Backtest only.
+"""The skew threshold per pivot - the desk's major-level pick since long v10 / short v6.
 
-The live rule picks the major level as the closest-gap confirmed level whose
-skew clears 4x (resistance) or 5x (support). This variant gives each pivot its
-own bar: R1, R3, S1, S3 need 5x or more; R2, S2, P qualify at any skew. Closest
-gap still wins among those that qualify. What this file pins down:
+The pick used to be the closest-gap confirmed level whose skew clears 4x
+(resistance) or 5x (support). Per pivot: R1, R3, S1, S3 need 5x or more; R2, S2,
+P qualify at any skew. Closest gap still wins among those that qualify. Backtested
+first as A/B/C-SK (since deleted), then taken live unchanged. What this file pins down:
 
-  - the definition: the live ADR rule otherwise, the per-side bars dropped
+  - the definition: the desk's table, shared by both rules and the backtest variants
   - the pick: an R1 under 5x loses to an R2 at 2x; exactly 5.00x passes; S2 and P
     qualify at any skew; a lone R3 under 5x leaves no major at all
   - a real overnight plan: only the majors move, setup B's levels do not
-  - whole sessions against the ADR legs: an R1 at 4.5x is traded live and not
-    here; at 10x both take the same trade; all three legs run together
-  - that the -SK legs never share a run with A/B/C or another variant
-  - that a stored trade carries its tag, and the dashboard lists the same legs
 
     py -3.12 tests/test_pivot_skew.py
 """
-import datetime as dt
-import math
 import sys
-import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fake_archive import FakeArchive, Stock, at, flat_premium
-from settings import GATE_FLOORS
 from backtest import strategies as S
 from backtest.levels import ConfirmedLevel, pick_major, pick_major_per_pivot, plan_for_stock
-from backtest.runner import replay_session
-from backtest.strategies import selection
 
-DAY = dt.date(2026, 10, 15)
-SK_LONG, SK_SHORT = S.BREAKOUT_RETRACE_21EMA_SK, S.BREAKDOWN_RETRACE_21EMA_SK
-TABLE = SK_LONG["params"]["pivotMinSkew"]
+TABLE = S.PIVOT_MIN_SKEW
+LIVE = S.BREAKOUT_RETRACE_21EMA["params"]
+# The 4x / 5x pick (long v9 / short v5), for comparison: the frozen entry params with the per-side
+# bars in place of the table.
+OLD = dict({k: v for k, v in S.PIVOT_SKEW_PARAMS.items() if k != "pivotMinSkew"},
+           resistanceSkew=4, supportSkew=5)
 
 passed, failed = 0, []
 
@@ -50,34 +42,12 @@ def check(name, got, want):
 
 check("5x for R1, R3, S1, S3; any skew for R2, S2, P", TABLE,
       {"R1": 5, "R3": 5, "S1": 5, "S3": 5, "R2": 0, "S2": 0, "P": 0})
-check("the short reads the same table", SK_SHORT["params"]["pivotMinSkew"], TABLE)
+check("the long and the short read it", (LIVE["pivotMinSkew"], S.BREAKDOWN_RETRACE_21EMA["params"]["pivotMinSkew"]),
+      (TABLE, TABLE))
 check("the per-side 4x / 5x bars are not carried",
-      ("resistanceSkew" in SK_LONG["params"], "supportSkew" in SK_LONG["params"]), (False, False))
-check("everything else is the live ADR rule",
-      {k: v for k, v in SK_LONG["params"].items() if k != "pivotMinSkew"},
-      {k: v for k, v in S.ADR_PARAMS.items() if k not in ("resistanceSkew", "supportSkew")})
-check("the live stop and ladder, plus v2's break-even at 1.5R",
-      SK_LONG["risk"], dict(S.BREAKOUT_RETRACE_21EMA["risk"], breakevenAtR=1.5))
-check("its own book", (SK_LONG["book"], SK_SHORT["book"]), ("adr-pivot-skew", "adr-pivot-skew"))
-
-# Long v10 / short v6 went live as this rule, unchanged; v11 / v7 added only the
-# step-cost gate. If anything else moves, these fail: the live rule would no
-# longer be the rule this backtest justified.
-# The desk's rule up to long v12 / short v8 (frozen in strategies.DESK_V12_*): from v13 / v9 the
-# desk's A and C enter the ATR600U way (tests/test_desk_v13.py), so this file's controls - built
-# on the v12 entry - replay the frozen copy.
-for live_rule, sk_rule in ((S.DESK_V12_LONG, SK_LONG), (S.DESK_V12_SHORT, SK_SHORT)):
-    check(f"live {live_rule['id']} v{live_rule['version']} params are {sk_rule['id']}'s plus the step-cost gate",
-          {k: v for k, v in live_rule["params"].items() if k != "maxStepCostOfRiskPct"}, sk_rule["params"])
-    check(f"live {live_rule['id']} v{live_rule['version']}: step-cost gate at 20% of the risk",
-          live_rule["params"]["maxStepCostOfRiskPct"], 20)
-    check(f"live {live_rule['id']} v{live_rule['version']} risk is {sk_rule['id']}'s, less the backtest-only break-even",
-          live_rule["risk"], {k: v for k, v in sk_rule["risk"].items() if k != "breakevenAtR"})
-check("the frozen desk rule is long v12 / short v8, the live one v14 / v10",
-      (S.DESK_V12_LONG["version"], S.DESK_V12_SHORT["version"], S.BREAKOUT_RETRACE_21EMA["version"],
-       S.BREAKDOWN_RETRACE_21EMA["version"]), (12, 8, 14, 10))
-check("v13 / v9 keep the per-pivot skew", (S.BREAKOUT_RETRACE_21EMA["params"]["pivotMinSkew"],
-      S.BREAKDOWN_RETRACE_21EMA["params"]["pivotMinSkew"]), (SK_LONG["params"]["pivotMinSkew"],) * 2)
+      ("resistanceSkew" in LIVE, "supportSkew" in LIVE), (False, False))
+check("the frozen v12 desk and the ATR600 variants read the same table",
+      (S.DESK_V12_LONG["params"]["pivotMinSkew"], S.PIVOT_SKEW_PARAMS["pivotMinSkew"]), (TABLE, TABLE))
 
 
 # ---------------- the pick ----------------
@@ -146,148 +116,19 @@ def chain(call_put):
 
 SESSION = (1030.0, 970.0, 1000.0)
 two_resistances = chain({1020: (450.0, 100.0), 1040: (250.0, 100.0), 980: (100.0, 1000.0)})
-old = plan_for_stock("TEST", SESSION, two_resistances, 250, 10.0, S.ADR_PARAMS)
-sk = plan_for_stock("TEST", SESSION, two_resistances, 250, 10.0, SK_LONG["params"])
-check("4x / 5x plan (v9, A-ADR): R1 at 4.5x is the major resistance", picked(old.major_resistance), "R1")
+old = plan_for_stock("TEST", SESSION, two_resistances, 250, 10.0, OLD)
+sk = plan_for_stock("TEST", SESSION, two_resistances, 250, 10.0, LIVE)
+check("4x / 5x plan (v9): R1 at 4.5x is the major resistance", picked(old.major_resistance), "R1")
 check("per-pivot plan: R1 is out, R2 at 2.5x is the major resistance", picked(sk.major_resistance), "R2")
 check("S1 at 10x is the major support in both", (picked(old.major_support), picked(sk.major_support)),
       ("S1", "S1"))
 check("setup B's levels are the same in both plans",
       [lv.pivot for lv in sk.marked], [lv.pivot for lv in old.marked])
-live = plan_for_stock("TEST", SESSION, two_resistances, 250, 10.0, S.BREAKOUT_RETRACE_21EMA["params"])
-check("live v10 picks exactly as A-SK: R2", picked(live.major_resistance), "R2")
 
 weak_r1_only = chain({1020: (450.0, 100.0), 980: (100.0, 1000.0)})
-sk = plan_for_stock("TEST", SESSION, weak_r1_only, 250, 10.0, SK_LONG["params"])
+sk = plan_for_stock("TEST", SESSION, weak_r1_only, 250, 10.0, LIVE)
 check("R1 at 4.5x alone: no major resistance, the support still stands",
       (picked(sk.major_resistance), picked(sk.major_support)), (None, "S1"))
-
-
-# ---------------- whole sessions, through replay_session ----------------
-# The fixtures of test_adr.py: ALPHA breaks R1 at 09:20, pulls back to 1004.50 at
-# 09:27 and enters at 09:28. Only the 1020 strike's skew changes between runs.
-
-def chain_dict(r1_call):
-    return {
-        float(k): (r1_call, 100.0) if k == 1020 else (100.0, 1000.0) if k == 980 else (500.0, 500.0)
-        for k in range(900, 1121, 10)
-    }
-
-
-OHLC = (1030.0, 970.0, 1000.0)
-TWO_PCT = ((1010.0, 990.0, 1000.0),) * 14
-
-
-def minute(h, m):
-    return at(DAY, h, m)
-
-
-def prices(spec):
-    out = {}
-    for first, last, price in spec:
-        for m in range(first, last + 1):
-            out[minute(9, m)] = float(price)
-    return out
-
-
-A_PRICES = prices([(15, 19, 1000), (20, 24, 1024), (25, 25, 1005.5), (26, 26, 1008),
-                   (27, 27, 1004.5), (28, 59, 1006.5)])
-SHORT_PRICES = prices([(15, 19, 978), (20, 20, 972), (21, 24, 970), (25, 25, 974), (26, 59, 971)])
-
-
-def alpha(r1_call):
-    return Stock(symbol="ALPHA", ohlc=OHLC, chain=chain_dict(r1_call), prices=A_PRICES, seed=1000.0,
-                 atm=1020.0, premium=flat_premium(DAY, 30.0), history=TWO_PCT)
-
-
-def shorty():
-    return Stock(symbol="SHORTY", ohlc=OHLC, chain=chain_dict(1000.0), prices=SHORT_PRICES,
-                 seed=975.0, atm=970.0, premium=flat_premium(DAY, 25.0), history=TWO_PCT)
-
-
-def run(stocks, setups):
-    strategy_ids, chosen = selection(setups)
-    return replay_session(FakeArchive(DAY, stocks), DAY,
-                          [S.STRATEGIES[s] for s in strategy_ids], GATE_FLOORS, setups=chosen)
-
-
-def entries(trades):
-    return sorted((p.setup, p.symbol, p.entry_at.strftime("%H:%M")) for p in trades)
-
-
-adr, _ = run([alpha(450.0)], ["A-ADR"])
-sk, _ = run([alpha(450.0)], ["A-SK"])
-check("R1 at 4.5x: the live ADR rule trades the 09:28 break", entries(adr), [("A-ADR", "ALPHA", "09:28")])
-check("R1 at 4.5x: the per-pivot rule does not", sk, [])
-
-adr, _ = run([alpha(1000.0)], ["A-ADR"])
-sk, _ = run([alpha(1000.0)], ["A-SK"])
-check("R1 at 10x: both take the same trade",
-      [(p.symbol, p.entry_at, p.entry) for p in sk], [(p.symbol, p.entry_at, p.entry) for p in adr])
-check("under the -SK strategy", [(p.setup, p.strategy_id, p.strategy_version) for p in sk],
-      [("A-SK", "breakout-retrace-21ema-adr-pskew", 2)])
-
-together, _ = run([alpha(1000.0), shorty()], ["A-SK", "B-SK", "C-SK"])
-control, _ = run([alpha(1000.0), shorty()], ["A-ADR", "B-ADR", "C-ADR"])
-check("all three legs together take what the ADR legs take, when every skew clears 5x",
-      [(s.split("-")[0], sym, t) for s, sym, t in entries(together)],
-      [(s.split("-")[0], sym, t) for s, sym, t in entries(control)])
-check("which is B on ALPHA and C on SHORTY", entries(together),
-      [("B-SK", "ALPHA", "09:20"), ("C-SK", "SHORTY", "09:26")])
-check("C-SK buys a put under its own strategy",
-      [(p.option_type, p.strategy_id) for p in together if p.setup == "C-SK"],
-      [("PE", "breakdown-retrace-21ema-adr-pskew")])
-
-
-# ---------------- runs are one book or another ----------------
-
-def refused(setups):
-    try:
-        selection(setups)
-    except SystemExit:
-        return True
-    return False
-
-
-check("A and A-SK cannot share a run", refused(["A", "A-SK"]), True)
-check("nor A-DL and C-SK", refused(["A-DL", "C-SK"]), True)
-check("the three -SK legs are one run", refused(["A-SK", "B-SK", "C-SK"]), False)
-check("spanning both -SK strategies", selection(["A-SK", "B-SK", "C-SK"])[0],
-      ["breakdown-retrace-21ema-adr-pskew", "breakout-retrace-21ema-adr-pskew"])
-
-
-# ---------------- the stored trade ----------------
-if "pymongo" not in sys.modules:
-    try:
-        import pymongo  # noqa: F401
-    except ImportError:
-        stub = types.ModuleType("pymongo")
-        stub.MongoClient = stub.UpdateOne = object
-        stub.ReturnDocument = types.SimpleNamespace(AFTER=True)
-        sys.modules["pymongo"] = stub
-from backtest import results  # noqa: E402
-
-c = [p for p in together if p.setup == "C-SK"]
-if c:
-    doc = results.trade_document(c[0], "run-sk")
-    check("a stored C-SK trade carries the tag",
-          (doc["setup"], doc["setupLabel"]), ("C-SK", "Breakdown & retrace [ADR, skew 5x R1/R3/S1/S3]"))
-    check("and the level it traded, with its skew",
-          (doc["trigger"]["level"]["pivot"], math.isclose(doc["trigger"]["level"]["skew"], 10.0)),
-          ("S1", True))
-
-
-# ---------------- the dashboard lists the same legs ----------------
-SETUPS_TS = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts")
-text = SETUPS_TS.read_text(encoding="utf-8")
-for strategy in (SK_LONG, SK_SHORT):
-    for setup in strategy["setups"]:
-        block = text.split(f'setup: "{setup}"', 1)
-        body = block[1].split("}", 1)[0] if len(block) == 2 else ""
-        check(f"setups.ts lists {setup} under {strategy['id']} v{strategy['version']}",
-              (f'strategy: "{strategy["id"]}"' in body, f"version: {strategy['version']}," in body,
-               'book: "adr-pivot-skew"' in body),
-              (True, True, True))
 
 
 print(f"{passed} passed, {len(failed)} failed")

@@ -18,6 +18,8 @@ export const ROTATION = "__rotation__";
 export const ANALYSIS = "__analysis__";
 /** Replays of the rules over the archive, and the runs already stored. */
 export const BACKTEST = "__backtest__";
+/** Trade analytics & strategy optimization engine: a backtest run measured and its exits what-if'd. */
+export const OPTIMIZE = "__optimize__";
 /** The overnight market-data download (Dhan + NSE -> PostgreSQL on the VPS). */
 export const DOWNLOAD = "__download__";
 /** History analysis: the archive by month — charts, OI and option chains of each month's top 100. */
@@ -152,6 +154,19 @@ export default function SectorRail({
           }`}
         >
           Backtest
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelect(OPTIMIZE)}
+          aria-current={active === OPTIMIZE}
+          title="Trade analytics & strategy optimization: a backtest run's trades measured, and its exits replayed with one setting changed"
+          className={`flex w-full items-center rounded-[5px] px-2 py-1.5 text-left text-[12.5px] ${
+            active === OPTIMIZE
+              ? "bg-accentsoft font-semibold text-accent"
+              : "text-ink2 hover:bg-surface2"
+          }`}
+        >
+          Trade analytics &amp; optimization
         </button>
       </div>
 

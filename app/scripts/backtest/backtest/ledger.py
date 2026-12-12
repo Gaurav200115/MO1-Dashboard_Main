@@ -17,8 +17,7 @@ Lots that grow with the balance (2026-11-29, as Gaurav asked for it): with a lot
 step of Rs 35,000, the balance buys 1 lot per Rs 35,000 - Rs 35,000 is 1 lot,
 Rs 70,000 two, Rs 105,000 three - read at each entry off the balance of closed
 trades. The count never comes down: a loss after reaching 2 lots keeps 2 lots.
-The trade's risk is scaled with it - rupees per trade (and the pullback stop's
-floor and cap) times the lots - so the stop, target and ladder sit at the same
+The trade's risk is scaled with it - rupees per trade times the lots - so the stop, target and ladder sit at the same
 premium points as at 1 lot: the Rs 600 ladder is Rs 600 a lot. A trade whose
 premium at that size does not fit in what is free is skipped, as before; it is
 never taken at fewer lots.
@@ -31,18 +30,11 @@ close) and the headline a capital curve is read by: the lowest balance, the
 peak, the deepest fall from a peak in rupees and percent, and the longest run of
 days spent below a previous peak. A balance at or under zero takes nothing more.
 
-A monthly top-up (2026-12-07, as Gaurav asked for it, on A/B/C-ATRF only): the run starts
-with its capital (Rs 35,000) and Rs 35,000 more is paid in on the first trading day of every
-later month, before that day's first trade. Lots grown off the balance (above) count it; with
-fixed capital, what trades may use is everything paid in so far. A top-up is not profit: the
-peak moves up with it, so the deepest fall and the days below a high measure trading only, and
-the report shows the money paid in and the profit on it (final - paid in).
-
 The account holds twice what trades use (2026-12-11, Gaurav's rule, for every backtest, the paper
 desk and live): the capital is the money in the trading account, and trades may use only half of
 it - the other half stays in the account untouched, as the reserve for the day's M2M. So a trade
-fits only if its premium (a cash trade's margin) fits in half the balance (half of what was paid
-in, with fixed capital) less what open trades already hold, and lots that grow buy 1 lot per
+fits only if its premium fits in half the balance (half the starting capital at most, with fixed
+capital) less what open trades already hold, and lots that grow buy 1 lot per
 Rs 35,000 of that usable half - 1 lot per Rs 70,000 in the account. The balance, its peak and its
 falls are still the whole account's.
 """
@@ -55,7 +47,7 @@ LOT_STEP_RUPEES = 35000
 ACCOUNT_MULTIPLE = 2
 
 # Risk amounts quoted per lot, scaled with the lot count.
-_PER_LOT_RUPEES = ("rupeesPerTrade", "minRiskRupees", "maxRiskRupees", "atrMaxRiskRupees")
+_PER_LOT_RUPEES = ("rupeesPerTrade", "atrMaxRiskRupees")
 
 
 def scale_risk(risk, lots):
@@ -85,22 +77,14 @@ def scale_strategy(strategy, lots):
 
 
 def premium_of(position):
-    """What an open trade holds of the balance: an option's premium; a cash trade's margin
-    (its value at entry over the leverage - A/B/C-EQ, cash.py)."""
-    cash = position.context.get("cash") if hasattr(position, "context") else None
-    if cash:
-        return cash["entryValue"] / cash["leverage"]
+    """What an open trade holds of the balance: its premium."""
     return position.entry * position.qty
 
 
 class Ledger:
-    def __init__(self, capital, lot_step=None, fixed=False, top_up=None):
+    def __init__(self, capital, lot_step=None, fixed=False):
         self.capital = float(capital)
         self.balance = self.capital
-        # The monthly top-up (A/B/C-ATRF): paid in on each new month's first trading day.
-        self.top_up = float(top_up) if top_up else None
-        self.deposited = 0.0
-        self._month = None
         # Fixed capital (2026-12-06): profits are not traded with - what a trade may use is the
         # starting capital at most, however high the balance has run (a loss still shrinks it).
         self.fixed = bool(fixed)
@@ -128,19 +112,8 @@ class Ledger:
 
     # ---- the day ----
     def start_day(self, day):
-        deposit = 0.0
-        month = str(day)[:7]
-        if self.top_up and self._month is not None and month != self._month:
-            deposit = self.top_up
-            self.balance += deposit
-            self.deposited += deposit
-            self.peak += deposit
-            self.low = min(self.low, self.balance)
-        self._month = month
         self._day = {"date": str(day), "open": round(self.balance, 2), "pnl": 0.0, "charges": 0.0,
                      "trades": 0, "skipped": 0}
-        if self.top_up:
-            self._day["deposit"] = round(deposit, 2)
 
     def end_day(self):
         if self._day is None:
@@ -154,8 +127,8 @@ class Ledger:
 
     # ---- trades ----
     def account(self):
-        """The money in the account: the balance, or with fixed capital no more than was paid in."""
-        return min(self.balance, self.capital + self.deposited) if self.fixed else self.balance
+        """The money in the account: the balance, or with fixed capital no more than the capital."""
+        return min(self.balance, self.capital) if self.fixed else self.balance
 
     def trading_capital(self):
         """The money trades may use: half the account - the other half is the M2M reserve."""
@@ -217,9 +190,4 @@ class Ledger:
             "lots": self.lots,
             "days": self.days,
         }
-        if self.top_up:
-            out["monthlyTopUpRupees"] = self.top_up
-            out["deposited"] = round(self.deposited, 2)
-            out["paidIn"] = round(self.capital + self.deposited, 2)
-            out["profit"] = round(self.balance - self.capital - self.deposited, 2)
         return out

@@ -47,7 +47,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   // The capital ledger's starting amount. Empty runs without a ledger, as before.
-  const [capital, setCapital] = useState("35000");
+  // ₹70,000 in the account = ₹35,000 usable under the 2x account rule (his default, 2026-12-11).
+  const [capital, setCapital] = useState("70000");
   // Lots grow with the balance: 1 lot per ₹35,000 (₹70,000 = 2 ...), never down.
   const [growLots, setGrowLots] = useState(false);
   // Realistic costs (backtest/costs.py): ticks of spread each way - 1 by default since the audit of
@@ -208,40 +209,29 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
 
 /**
  * The legs picked when an instrument is chosen: the desk's own live legs for
- * the stocks, the A/B/C NIFTY legs for NIFTY. Other backtest-only rules are
- * never picked for you.
+ * the stocks, A/B/C-NATR2 for NIFTY. Other backtest-only rules are never
+ * picked for you.
  */
 function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
   if (instrument === "NIFTY") {
-    return setups.filter((s) => s.book === "nifty-abc").map((s) => s.setup);
+    return setups.filter((s) => s.book === "nifty-atr2").map((s) => s.setup);
   }
   return setups.filter((s) => !s.backtestOnly && instrumentOf(s) === "STOCKS").map((s) => s.setup);
 }
 
 /**
- * Strategy groups kept visible in the picker however old: ATR600, the current
- * favourite, and the four NIFTY ATR books built to be compared side by side.
+ * Strategy groups kept visible in the picker however old: every backtest rule
+ * still in the code.
  */
 const PINNED_BOOKS = [
   "atr-stop-600",
   "nifty-atr2",
-  "nifty-atr1",
-  "nifty-b-levels-atr2",
-  "nifty-b-levels-atr1",
-  "nifty-oi-reversal",
-  "nifty-pivot-continuation",
-  "atr600-cash",
-  "nifty-orb-40pct",
-  "atr600-bb5",
-  "atr600-bb15",
-  "atr600-a-rebreak",
-  "atr600-full",
-  "atr600-rebreak-full",
   "atr600-u",
   "open-s1",
   "desk-rv",
   "desk-rvx",
   "desk-rvr",
+  "desk-u14",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

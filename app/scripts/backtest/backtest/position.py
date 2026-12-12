@@ -119,11 +119,6 @@ class Position:
     exit_at: object = None
     exit_reason: str | None = None
 
-    # Pullback-stop variant only (pullback_stop.py): the stock price that ends
-    # the trade, and the minute the stock touched it. None for every other rule.
-    stock_stop: object = None
-    stock_stop_hit: object = None
-
     # ATR-stop variant with a fixed ladder (A/B/C-ATR600, atr_stop.py): the
     # premium per unit each rung steps in, when that is not the stop distance.
     # None everywhere else - the ladder steps in risk_per_unit.

@@ -4,9 +4,9 @@ What this file pins down:
 
   - the count: 1 lot per Rs 35,000 of balance (35,000 = 1, 70,000 = 2, ...), read
     at each entry, never coming down after a loss; without a lot step, 1 always
-  - the size: rupees per trade (and the pullback floor/cap) scale with the lots,
-    so stop, target and ladder sit at the same premium points as at 1 lot - the
-    Rs 600 ladder is Rs 600 a lot, R 650 is Rs 650 a lot
+  - the size: rupees per trade (and the ATR600U stop's Rs 1,000 cap) scale with the
+    lots, so stop, target and ladder sit at the same premium points as at 1 lot - the
+    Rs 600 ladder is Rs 600 a lot
   - a trade whose premium at that size does not fit is skipped, never shrunk
   - the run id: the lot step joins it only when set (key.ts pins the same id)
 
@@ -81,10 +81,9 @@ check("2 lots: lots and the Rs 600 ladder unit double",
 check("2 lots: nothing else moves",
       {k: v for k, v in r2.items() if k not in ("lots", "rupeesPerTrade")},
       {k: v for k, v in r.items() if k not in ("lots", "rupeesPerTrade")})
-pb = scale_risk(S.PULLBACK_STOP_RISK, 3)
-check("the pullback stop's floor and cap scale too",
-      (pb["minRiskRupees"], pb["maxRiskRupees"]),
-      (S.PULLBACK_STOP_RISK["minRiskRupees"] * 3, S.PULLBACK_STOP_RISK["maxRiskRupees"] * 3))
+u = scale_risk(S.risk_of(S.BREAKOUT_RETRACE_21EMA, "A"), 3)
+check("the ATR600U stop's cap scales too", (u["lots"], u["rupeesPerTrade"], u["atrMaxRiskRupees"]),
+      (3, S.U_STOP_RISK["rupeesPerTrade"] * 3, S.U_STOP_RISK["atrMaxRiskRupees"] * 3))
 check("the rule itself is never changed",
       (S.ATR600_RISK["lots"], S.ATR600_RISK["rupeesPerTrade"]), (1, 600))
 st = scale_strategy(S.NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, 2)
@@ -129,14 +128,6 @@ check("same exits, profit doubles",
 
 flat, _ = run(("A-NATR2",), ledger=Ledger(140000))
 check("Rs 1,40,000 without lots growing: still 1 lot", [t.qty for t in flat], [65, 65])
-
-fixed_one, _ = run(("A-NIFTY",))
-fixed_two, _ = run(("A-NIFTY",), ledger=Ledger(140000, 35000))
-check("R 650 rule: Rs 650 a lot - 2 lots risk Rs 1,300, stop still 10 points",
-      [(t.qty, round(t.risk_per_unit, 6), round(t.risk_per_unit * t.qty, 2)) for t in fixed_two],
-      [(130, 10.0, 1300.0)])
-check("R 650 rule: same exit as at 1 lot",
-      [(t.exit_at, t.exit_reason) for t in fixed_two], [(t.exit_at, t.exit_reason) for t in fixed_one])
 
 dear, notes_d = run(("A-NATR2",), ledger=Ledger(140000, 35000), premium=600.0)
 check("premium 600 x 130 = Rs 78,000 does not fit the usable Rs 70,000: skipped, not taken at 1 lot",

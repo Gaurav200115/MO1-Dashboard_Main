@@ -14,6 +14,7 @@ import {
 } from "@/lib/backtest/store";
 import { isKnownSetup, listSetups, mixError, strategiesFor } from "@/lib/backtest/setups";
 import { deleteRunNotes } from "@/lib/strategy/notes";
+import { deleteAnalysis } from "@/lib/backtest/analysis";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,6 +46,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: "no such run" }, { status: 404 });
       }
       return ok({ run, trades: run.status === "done" ? await runTrades(id) : [] });
+    }
+    if (request.nextUrl.searchParams.get("list") === "1") {
+      // The Trade analytics tab's run picker: a few fields of each run, nothing else.
+      return ok({ runs: await listRuns(50, { status: 1, setups: 1, from: 1, to: 1, capitalRupees: 1 }) });
     }
 
     const [runs, coverage] = await Promise.all([listRuns(), readCoverage()]);
@@ -158,7 +163,7 @@ export async function DELETE(request: NextRequest) {
   try {
     // The notes live in their own collection, so without this they would
     // outlive the run and attach themselves to nothing.
-    await Promise.all([deleteRun(id), deleteRunNotes(id)]);
+    await Promise.all([deleteRun(id), deleteRunNotes(id), deleteAnalysis(id)]);
     return ok({ deleted: id });
   } catch (err) {
     return NextResponse.json(

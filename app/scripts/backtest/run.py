@@ -15,87 +15,24 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups B        the long support-hold-and-cross, on its own
     --setups C        the short, on its own
     --setups A B C    all three, sharing the desk's three-position cap
-    --setups ORB      the NIFTY 15-minute opening range - backtest only, never
-                      live, and always in a run of its own
-    --setups A-ADR B-ADR C-ADR
-                      the same three legs with the retrace measured in each
-                      stock's 14-session average daily range instead of a fixed
-                      percent - backtest only, and never mixed with A, B or C
-    --setups A-PB B-PB C-PB
-                      A and C stopped at the pullback low, R 550-800 - backtest only
-    --setups A-DL B-DL C-DL
-                      the live ADR rule plus a 1,700 daily loss limit on the day's
-                      net closed P&L - backtest only
-    --setups A-SK B-SK C-SK
-                      the live ADR rule, the major level picked with 5x skew for
-                      R1/R3/S1/S3 and any skew for R2/S2/P - backtest only
-    --setups A-NIFTY B-NIFTY C-NIFTY
-                      the live A, B and C on NIFTY's weekly options: NIFTY's own
-                      pivots + weekly-chain OI, R 650, each setup at most once
-                      a day, max 3 open - backtest only
-    --setups A-ATR B-ATR C-ATR
-                      the -SK legs with the SL at the stock's 5-min ATR(14) / 3
-                      in premium points, ladder in each trade's own R
     --setups A-ATR600 B-ATR600 C-ATR600
-                      the same ATR SL, ladder in fixed Rs 600 steps - both
-                      backtest only
-    --setups A-2X B-2X C-2X
-                      -ATR600 with A allowed twice a stock (fresh setup after
-                      the first A closes) - backtest only
-    --setups A-OEMA B-OEMA C-OEMA
-                      -ATR600 with A entering only when the option is above its
-                      own 1-min 21 EMA - backtest only
-    --setups A-ATR2 B-ATR2 C-ATR2  /  A-ATR1 B-ATR1 C-ATR1
-                      -ATR600 with A's SL at ATR/2 (or ATR/1), no move to cost
-                      for A and no A from 12:00 - backtest only
-    --setups A-F B-F C-F  /  A-FA B-FA C-FA
-                      ATR600 with fewer entries: -F = A no cost move + till
-                      12:00, C skipped under 0.2% stock ATR; -FA = all of it on
-                      every setup - backtest only
-    --setups A-NATR2 B-NATR2 C-NATR2  /  A-NATR1 B-NATR1 C-NATR1
-    --setups B-NLVL2  /  B-NLVL1
-                      NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2 (or
-                      /1), re-arm, 2 entries a day, none on expiry day; -NLVL =
-                      B only, at R1/S1/S2 - backtest only
-    --setups OIS5-A1 (one of OI<S|B><5|10>-A<1|2|3>, each alone)
-                      NIFTY OI reversal at pivot + OI levels: single/both sides,
-                      OI 5%/10% in 15 min, SL NIFTY ATR/1,/2,/3 - backtest only
-    --setups PVC-A1  /  PVC-A2 (each alone)
-                      NIFTY pivot continuation with OI: break of a pivot with
-                      call OI since the open, pullback to the 5-min 21 EMA, SL
-                      NIFTY ATR/1 or /2, trail +15 -> +10 - backtest only
-    --setups ORB15-40 / ORB30 / ORB45-40 (each alone)
-                      NIFTY 15 / 30 / 45-min opening range from 09:15, lines at
-                      range high/low +- 40%, 1-min close beyond -> ATM call/put,
-                      stop the other side of the range, 1 a day - backtest only
-    --setups ORB15-40S / -40BE / -40TR, ORB30S / ORB30BE / ORB30TR (each alone)
-                      the same, shorts only (the first break decides); BE = stop
-                      to the entry at +1R; TR = then 1R behind NIFTY's best
-    --setups A-BB5 B-BB5 C-BB5  /  A-BB15 B-BB15 C-BB15
-                      -ATR600 + Bollinger middle band (21 EMA on 5 / 15-min):
-                      long above it, short below it; on the wrong side wait up to
-                      60 min for a 1-min cross - backtest only
-    --setups A-ATRF B-ATRF C-ATRF
-                      -ATR600 exactly, but the SL is the stock's full 5-min ATR
-                      (not ATR/3) for A, B and C - backtest only
-    --setups A-RB
-                      setup A re-break on the ATR600 exit: under the level after
-                      the retrace -> 1-min close back over it; stayed over it ->
-                      touch the 21 EMA, then a 5-min close over it - backtest only
-    --setups C-RB     the mirror for C (1-min close back under the support / 5-min
-                      close under the EMA); runs with A-RB or alone - backtest only
+                      the SL at the stock's 5-min ATR(14) / 3 in premium points,
+                      ladder in fixed Rs 600 steps - backtest only
     --setups A-ATR600U C-ATR600U
                       ATR600U: back past the level -> retrace within 0.15% of the
                       21 EMA, then a 1-min close back over it; never back -> a
                       1-min close at the EMA. SL 5-min ATR capped Rs 1,000 a lot,
                       ATR600 exit - backtest only
-    --setups A-RBF C-RBF
-                      A-RB / C-RB entries with ATRF's risk (SL = full 5-min ATR)
-                      and +Rs 35,000 a month on a capital run - backtest only
-    --setups A-EQ B-EQ C-EQ
-                      ATR600 on the stock itself, intraday 5x: risk Rs 650, SL
-                      5-min ATR (>= 0.3%), sized within free margin (use
-                      --capital 20000) - backtest only
+    --setups A-RV B-RV C-RV  /  A-RVX B-RVX C-RVX  /  A-RVR B-RVR C-RVR
+                      the desk's rule with relative volume >= 2x: -RV only those,
+                      -RVX a 2x-ATR stock trail on them, -RVR one re-entry within
+                      15 min - backtest only
+    --setups A-NATR2 B-NATR2 C-NATR2
+                      NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2,
+                      re-arm, 2 entries a day, none on expiry day - backtest only
+    --setups S1-0930  /  S1-0945 (each alone)
+                      stocks that open below P: 1-min close below S1 -> ATM put,
+                      SL Rs 600, 1:1 trail, entries till 09:30 / 09:45 - backtest only
 
     daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
                       ATR600U (or --setups) replayed on just those - saved in Mongo
@@ -121,7 +58,7 @@ from backtest.strategies import (ALL_SETUPS, SETUPS, STRATEGIES, check_against_r
                                  describe, selection)
 
 # Every leg the desk runs, by default. Narrow it with --setups to find out which
-# leg is carrying the result. Backtest-only rules (ORB, the ADR legs) are only
+# leg is carrying the result. Backtest-only rules (the variants, NIFTY, S1) are only
 # ever asked for.
 DEFAULT_SETUPS = [s for s, meta in SETUPS.items()
                   if not STRATEGIES[meta["strategy"]].get("backtestOnly")]
@@ -487,9 +424,6 @@ def cmd_now(args):
         if lg.get("accountMultiple"):
             print(f"  2x account rule: trades used at most 1/{lg['accountMultiple']} of the account "
                   f"(Rs {lg['capital'] / lg['accountMultiple']:,.0f} at the start), the rest was the M2M reserve")
-        if lg.get("monthlyTopUpRupees"):
-            print(f"  top-up: Rs {lg['monthlyTopUpRupees']:,.0f} a month, paid in Rs {lg['paidIn']:,.0f} in all, "
-                  f"profit on it {_money(lg['profit'])}")
         if lg.get("lotStepRupees"):
             print(f"  lots: 1 per Rs {lg['lotStepRupees'] * (lg.get('accountMultiple') or 1):,.0f} in the account, "
                   f"ended at {lg['lots']}")

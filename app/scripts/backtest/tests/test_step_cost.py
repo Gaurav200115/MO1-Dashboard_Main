@@ -11,7 +11,7 @@ its own prices (gate.contract_tick). What this file pins down:
   - contract_tick: off the five-paisa grid anywhere in the day -> one paisa
   - the threshold arithmetic, at and just past 110
   - whole sessions: a big lot on five paise is skipped by live v11 and taken by
-    A-SK (the v10 rule, no gate); the same lot on one paisa is taken by both;
+    the same rule without the gate; the same lot on one paisa is taken by both;
     a normal lot is untouched
 
     py -3.12 tests/test_step_cost.py
@@ -48,7 +48,7 @@ check("live long v14 and short v10 carry the gate at 20%",
       [(S.BREAKOUT_RETRACE_21EMA["version"], S.BREAKOUT_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"]),
        (S.BREAKDOWN_RETRACE_21EMA["version"], S.BREAKDOWN_RETRACE_21EMA["params"]["maxStepCostOfRiskPct"])],
       [(14, 20), (10, 20)])
-check("the frozen backtest variants do not", "maxStepCostOfRiskPct" in S.BREAKOUT_RETRACE_21EMA_SK["params"], False)
+check("the frozen backtest variants do not", "maxStepCostOfRiskPct" in S.BREAKOUT_RETRACE_21EMA_ATR600["params"], False)
 
 
 # ---------------- the tick and the threshold ----------------
@@ -95,18 +95,24 @@ def alpha(lot, premium):
                  premium=flat_premium(DAY, premium), lot=lot, history=TWO_PCT, skew_per_strike=0.0)
 
 
-def run(stock, setups):
+# The v12 long without the gate (as v10 was): the control a gated skip is measured against.
+NO_GATE = dict(S.DESK_V12_LONG, params={k: v for k, v in S.DESK_V12_LONG["params"].items()
+                                        if k != "maxStepCostOfRiskPct"})
+
+
+def run(stock, setups, rules=None):
     strategy_ids, chosen = selection(setups)
     return replay_session(FakeArchive(DAY, [stock]), DAY,
-                          [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids], GATE_FLOORS, setups=chosen)
+                          rules or [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids], GATE_FLOORS,
+                          setups=chosen)
 
 
 trades, notes = run(alpha(2425, 3.90), ["A"])
 check("lot 2,425 on a five-paisa contract: live v11 skips it", trades, [])
 check("counted as step-too-costly", notes["rejected"].get("step-too-costly"), 1)
-sk, _ = run(alpha(2425, 3.90), ["A-SK"])
-check("A-SK (v10, no gate) takes the same signal", [(p.setup, p.entry_at.strftime("%H:%M")) for p in sk],
-      [("A-SK", "09:28")])
+sk, _ = run(alpha(2425, 3.90), ["A"], [NO_GATE])
+check("the same rule without the gate takes the same signal", [(p.setup, p.entry_at.strftime("%H:%M")) for p in sk],
+      [("A", "09:28")])
 
 trades, notes = run(alpha(2425, 3.91), ["A"])
 check("the same lot on a one-paisa contract: taken", [(p.setup, p.strategy_version) for p in trades], [("A", 12)])

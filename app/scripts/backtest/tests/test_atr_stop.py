@@ -1,16 +1,17 @@
-"""The ATR stop - A/B/C-ATR and A/B/C-ATR600. Backtest only.
+"""The ATR stop - A/B/C-ATR600. Backtest only.
 
-The -SK legs with the stop sized by the stock's 5-minute ATR(14) / 3, applied
-straight to the option premium in points. What this file pins down:
+The desk's entries (ADR retrace, per-pivot skew) with the stop sized by the stock's
+5-minute ATR(14) / 3, applied straight to the option premium in points. What this
+file pins down:
 
-  - the definition: -SK v2 entries exactly; ATR/3 stop; no 550; the -ATR600
-    ladder in fixed Rs 600 steps
+  - the definition: the frozen entry params; ATR/3 stop; the ladder in fixed Rs 600 steps
   - the ATR itself: true range with the previous close, Wilder smoothing seeded
     by the plain mean of 14, closed 5-minute bars only
-  - the stop and the ladder at his own example: premium 133, ATR 14.40 -> 128.20
-  - whole sessions: the same entries as -SK, a different stop; the stop fills at
-    its level for exactly ATR/3 x lot; no ATR -> no trade; the stored trade
-  - that the variants never share a run, and the dashboard lists the same legs
+  - the stop and the ladder at his own example: premium 133, ATR 14.40 -> 128.20,
+    in fixed Rs 600 steps and (atr_stop's other basis) in the trade's own R
+  - whole sessions: the same entries as the desk's v12 rule, a different stop; the
+    stop fills at its level for exactly ATR/3 x lot; no ATR -> no trade; the stored trade
+  - that it never shares a run with the desk, and the dashboard lists the same legs
 
     py -3.12 tests/test_atr_stop.py
 """
@@ -31,9 +32,10 @@ from backtest.runner import replay_session
 from backtest.strategies import selection
 
 DAY = dt.date(2026, 10, 15)
-ATR_LONG, ATR_SHORT = S.BREAKOUT_RETRACE_21EMA_ATR, S.BREAKDOWN_RETRACE_21EMA_ATR
 FIX_LONG, FIX_SHORT = S.BREAKOUT_RETRACE_21EMA_ATR600, S.BREAKDOWN_RETRACE_21EMA_ATR600
-SK_LONG = S.BREAKOUT_RETRACE_21EMA_SK
+# atr_stop's other ladder basis - in the trade's own R - on the same stop. No rule uses it any more;
+# kept as ATR_STOP_RISK's own setting, so it stays covered.
+OWN_R = dict(FIX_LONG, risk=dict(S.ATR_STOP_RISK))
 
 passed, failed = 0, []
 
@@ -54,8 +56,8 @@ def close(name, got, want, tol=1e-9):
 
 # ---------------- the definition ----------------
 
-for rule in (ATR_LONG, ATR_SHORT, FIX_LONG, FIX_SHORT):
-    check(f"{rule['id']}: entries are the -SK rule's exactly", rule["params"], SK_LONG["params"])
+for rule in (FIX_LONG, FIX_SHORT):
+    check(f"{rule['id']}: entries are the frozen per-pivot-skew params", rule["params"], S.PIVOT_SKEW_PARAMS)
     check(f"{rule['id']}: backtest only, v1", (rule["backtestOnly"], rule["version"]), (True, 1))
     r = rule["risk"]
     check(f"{rule['id']}: 5-min ATR(14) / 3", (r["stopBasis"], r["atrPeriod"], r["atrIntervalMinutes"],
@@ -64,21 +66,15 @@ for rule in (ATR_LONG, ATR_SHORT, FIX_LONG, FIX_SHORT):
         r["lots"], r["moneyness"], r["rewardMultiple"], r["trailStartMultiple"],
         r["trailLockMultiple"], r["trail"], r["breakevenAtR"]), (1, "ATM", 2, 2, 1, "ladder", 1.5))
 
-check("-ATR has no 550 anywhere: R comes from the ATR", "rupeesPerTrade" in ATR_LONG["risk"], False)
-check("-ATR steps its ladder in the trade's own R", ATR_LONG["risk"]["ladderBasis"], "own-r")
-check("-ATR600 is -ATR with the ladder in a fixed Rs 600",
+check("the own-R basis has no 550: R comes from the ATR", "rupeesPerTrade" in S.ATR_STOP_RISK, False)
+check("-ATR600 is that stop with the ladder in a fixed Rs 600",
       {k: v for k, v in FIX_LONG["risk"].items() if k not in ("ladderBasis", "rupeesPerTrade")},
-      {k: v for k, v in ATR_LONG["risk"].items() if k != "ladderBasis"})
+      {k: v for k, v in S.ATR_STOP_RISK.items() if k != "ladderBasis"})
 check("-ATR600's unit", (FIX_LONG["risk"]["ladderBasis"], FIX_LONG["risk"]["rupeesPerTrade"]),
       ("fixed", 600))
-check("books", (ATR_LONG["book"], ATR_SHORT["book"], FIX_LONG["book"], FIX_SHORT["book"]),
-      ("atr-stop", "atr-stop", "atr-stop-600", "atr-stop-600"))
-check("legs", (ATR_LONG["legs"], ATR_SHORT["legs"], FIX_LONG["legs"], FIX_SHORT["legs"]),
-      ({"A-ATR": "A", "B-ATR": "B"}, {"C-ATR": "C"},
-       {"A-ATR600": "A", "B-ATR600": "B"}, {"C-ATR600": "C"}))
-check("the short buys a put", (ATR_SHORT["sides"], FIX_SHORT["sides"]),
-      ({"C-ATR": "SHORT"}, {"C-ATR600": "SHORT"}))
-check("-SK itself is untouched", (SK_LONG["version"], SK_LONG["risk"].get("stopBasis")), (2, None))
+check("books", (FIX_LONG["book"], FIX_SHORT["book"]), ("atr-stop-600", "atr-stop-600"))
+check("legs", (FIX_LONG["legs"], FIX_SHORT["legs"]), ({"A-ATR600": "A", "B-ATR600": "B"}, {"C-ATR600": "C"}))
+check("the short buys a put", FIX_SHORT["sides"], {"C-ATR600": "SHORT"})
 
 
 # ---------------- the ATR ----------------
@@ -112,12 +108,12 @@ close("seed bars count as closed bars", seeded.value, 6.0)
 
 # ---------------- his example: premium 133, ATR 14.40 ----------------
 
-stop = atr_stop.plan(14.40, 500, ATR_LONG["risk"])
+stop = atr_stop.plan(14.40, 500, OWN_R["risk"])
 close("stop is ATR / 3 premium points", stop["points"], 4.8)
 close("R is that x the lot", stop["rupees"], 2400.0)
 check("the ladder steps in that R", math.isclose(stop["ladderRupees"], 2400.0), True)
-check("no ATR, no stop", (atr_stop.plan(None, 500, ATR_LONG["risk"]),
-                          atr_stop.plan(0.0, 500, ATR_LONG["risk"])), (None, None))
+check("no ATR, no stop", (atr_stop.plan(None, 500, OWN_R["risk"]),
+                          atr_stop.plan(0.0, 500, OWN_R["risk"])), (None, None))
 check("-ATR600: the same stop, a Rs 600 ladder",
       (atr_stop.plan(14.40, 500, FIX_LONG["risk"])["points"],
        atr_stop.plan(14.40, 500, FIX_LONG["risk"])["ladderRupees"]),
@@ -146,18 +142,18 @@ def walk(position, rule, highs):
     return [round(s["locked"], 2) for s in position.ladder]
 
 
-p = opened(ATR_LONG, 14.40)
-close("-ATR: stop 133 - 4.80 = 128.20", p.stop, 128.2)
+p = opened(OWN_R, 14.40)
+close("own R: stop 133 - 4.80 = 128.20", p.stop, 128.2)
 close("riskPerUnit is the ATR stop", p.risk_per_unit, 4.8)
 close("1:2 target = 133 + 2 x 4.80", p.target, 142.6)
-walk(p, ATR_LONG, [140.19])
+walk(p, OWN_R, [140.19])
 close("not at cost below +1.5R (140.20)", p.stop, 128.2)
-walk(p, ATR_LONG, [140.2])
+walk(p, OWN_R, [140.2])
 close("at +1.5R the stop goes to cost", p.stop, 133.0)
-locks = walk(p, ATR_LONG, [142.6])
+locks = walk(p, OWN_R, [142.6])
 close("at +2R the stop goes to +1R (137.80)", p.stop, 137.8)
 check("which locks +1R = Rs 2,400", locks, [2400.0])
-locks = walk(p, ATR_LONG, [147.4])
+locks = walk(p, OWN_R, [147.4])
 close("then one rung behind: +3R -> +2R", p.stop, 142.6)
 check("Rs 4,800 locked", locks, [2400.0, 4800.0])
 
@@ -182,7 +178,7 @@ check("an ATR stop past zero premium sits at the 5-paisa floor",
 
 
 # ---------------- whole sessions, through replay_session ----------------
-# The fixtures of test_pivot_skew.py: ALPHA breaks R1 at 09:20, pulls back to
+# The fixtures: ALPHA breaks R1 at 09:20, pulls back to
 # 1004.50 at 09:27 and enters at 09:28 (setup B on the same stock fires first, at
 # 09:20, on the level cross). SHORTY takes C at 09:26.
 
@@ -240,7 +236,7 @@ class NoAtrSeed(FakeArchive):
 def run(stocks, setups, archive=FakeArchive):
     strategy_ids, chosen = selection(setups)
     conn = archive(DAY, stocks)
-    trades, notes = replay_session(conn, DAY, [S.STRATEGIES[s] for s in strategy_ids],
+    trades, notes = replay_session(conn, DAY, [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids],
                                    GATE_FLOORS, setups=chosen)
     return trades, notes, conn
 
@@ -261,13 +257,12 @@ def wilder(trs, n=14, seed=None):
     return value
 
 
-sk, _, sk_conn = run([alpha(), shorty()], ["A-SK", "B-SK", "C-SK"])
-atr, notes, atr_conn = run([alpha(), shorty()], ["A-ATR", "B-ATR", "C-ATR"])
-fix, _, _ = run([alpha(), shorty()], ["A-ATR600", "B-ATR600", "C-ATR600"])
-check("-ATR takes exactly the -SK trades", entries(atr), entries(sk))
-check("and so does -ATR600", entries(fix), entries(sk))
+# The desk's v12 rule (frozen, 550 stop): the same entries the -ATR600 params make.
+sk, _, sk_conn = run([alpha(), shorty()], ["A", "B", "C"])
+fix, notes, atr_conn = run([alpha(), shorty()], ["A-ATR600", "B-ATR600", "C-ATR600"])
+check("-ATR600 takes exactly the v12 desk's trades", entries(fix), entries(sk))
 check("which is B on ALPHA at 09:20 and C on SHORTY at 09:26",
-      [(s, sym, t) for s, sym, t, _ in entries(atr)], [("B", "ALPHA", "09:20"), ("C", "SHORTY", "09:26")])
+      [(s, sym, t) for s, sym, t, _ in entries(fix)], [("B", "ALPHA", "09:20"), ("C", "SHORTY", "09:26")])
 check("the ATR seed is read only when a run has an ATR leg",
       (any(atr_seed_query(q) for q in sk_conn.asked),
        any(atr_seed_query(q) for q in atr_conn.asked)), (False, True))
@@ -275,29 +270,28 @@ check("the ATR seed is read only when a run has an ATR leg",
 # ALPHA's B at 09:20: the seed's bars are all 6 high to low around 1000, so the
 # ATR is 6; 09:15-09:19 then closes flat at 1000 - TR 0 - and is the only bar of
 # the day closed by 09:20.
-b = next(p for p in atr if p.setup == "B-ATR")
+b = next(p for p in fix if p.setup == "B-ATR600")
 close("B's ATR: the seed's 6, then one flat bar", b.context["atrStop"]["atr"], wilder([0.0], seed=6.0))
 close("B's stop is the fill - ATR/3", b.stop, 30.0 - wilder([0.0], seed=6.0) / 3)
 close("R = ATR/3 x the 250 lot", b.risk_per_unit * b.qty, wilder([0.0], seed=6.0) / 3 * 250)
-sk_b = next(p for p in sk if p.setup == "B-SK")
-close("-SK's stop on the same trade: 550 / 250 = 2.20 under", sk_b.stop, 30.0 - 2.2)
+sk_b = next(p for p in sk if p.setup == "B")
+close("the 550 stop on the same trade: 550 / 250 = 2.20 under", sk_b.stop, 30.0 - 2.2)
 
 # SHORTY's C at 09:26: seed 975; 09:15-09:19 at 978 (TR 3, the gap off 975),
 # 09:20-09:24 from 972 to 970 (TR 8, 978 down to 970).
-c = next(p for p in atr if p.setup == "C-ATR")
+c = next(p for p in fix if p.setup == "C-ATR600")
 close("C's ATR: two closed bars of the day after the seed", c.context["atrStop"]["atr"],
       wilder([3.0, 8.0], seed=6.0))
 check("C buys the put", c.option_type, "PE")
 
-f = next(p for p in fix if p.setup == "B-ATR600")
-close("-ATR600: the same stop as -ATR", f.stop, b.stop)
-close("but its first rung is +Rs 1,200 on the 250 lot", f.target, 30.0 + 2 * 600 / 250)
+f = b
+close("its first rung is +Rs 1,200 on the 250 lot", f.target, 30.0 + 2 * 600 / 250)
 
 # Only A on ALPHA, with a premium that trades down through its stop at 09:40.
 falling = premium_falling_through(DAY, 30.0, 20.0, 40)
-a_only, _, _ = run([alpha(falling)], ["A-ATR"])
+a_only, _, _ = run([alpha(falling)], ["A-ATR600"])
 check("A alone on ALPHA enters at 09:28", [(p.setup, p.entry_at.strftime("%H:%M")) for p in a_only],
-      [("A-ATR", "09:28")])
+      [("A-ATR600", "09:28")])
 a = a_only[0]
 # 09:15-09:19 flat at 1000 (TR 0); 09:20-09:24 at 1024 (TR 24). 09:25 still forming.
 close("A's ATR at 09:28 counts only the bars closed by then", a.context["atrStop"]["atr"],
@@ -306,7 +300,7 @@ check("stopped out at 09:40 on its stop", (a.exit_reason, a.exit_at.strftime("%H
 close("filled at the stop itself", a.exit_price, a.stop)
 close("for a loss of exactly ATR/3 x lot", a.profit, -wilder([0.0, 24.0], seed=6.0) / 3 * 250, 1e-6)
 
-none, none_notes, _ = run([alpha(), shorty()], ["A-ATR", "B-ATR", "C-ATR"], NoAtrSeed)
+none, none_notes, _ = run([alpha(), shorty()], ["A-ATR600", "B-ATR600", "C-ATR600"], NoAtrSeed)
 check("with no earlier sessions there are under 14 closed bars all morning, so no trade", none, [])
 # B on ALPHA at 09:20, C on SHORTY at 09:26 - and A on ALPHA at 09:28, free to fire
 # because the refused B never became ALPHA's trade of the day.
@@ -323,9 +317,7 @@ def refused(setups):
     return False
 
 
-check("A-SK and A-ATR cannot share a run", refused(["A-SK", "A-ATR"]), True)
-check("nor -ATR and -ATR600", refused(["A-ATR", "C-ATR600"]), True)
-check("the three -ATR legs are one run", refused(["A-ATR", "B-ATR", "C-ATR"]), False)
+check("A and A-ATR600 cannot share a run", refused(["A", "A-ATR600"]), True)
 check("the three -ATR600 legs are one run", refused(["A-ATR600", "B-ATR600", "C-ATR600"]), False)
 
 
@@ -355,7 +347,7 @@ close("riskPerUnit on the trade is the ATR stop, for the dashboard's R",
 # ---------------- the dashboard lists the same legs ----------------
 SETUPS_TS = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts")
 text = SETUPS_TS.read_text(encoding="utf-8")
-for strategy in (ATR_LONG, ATR_SHORT, FIX_LONG, FIX_SHORT):
+for strategy in (FIX_LONG, FIX_SHORT):
     for setup in strategy["setups"]:
         block = text.split(f'setup: "{setup}"', 1)
         body = block[1].split("}", 1)[0] if len(block) == 2 else ""
