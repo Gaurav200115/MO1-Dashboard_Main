@@ -28,18 +28,16 @@ import json
 import math
 from collections import defaultdict
 
-from . import (atr_stop, cash, charges, costs, db, oi_levels, open_s1, orb, orb30, pivot_continuation, pullback_stop,
-               relvol, voltrail, what_if)
+from . import atr_stop, charges, costs, db, open_s1, relvol, voltrail, what_if
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
 from .fills import step_position
 from .gate import CLEAR, assess, contract_tick, fill_price, step_too_costly
 from .levels import chain_window, plan_for_stock
-from .position import close_position, open_position
+from .position import apply_bar, close_position, open_position
 from .signals import Ema, evaluate_symbol, initial_state, rearm
-from .strategies import (NIFTY_ORB_15M, SETUPS, STRATEGIES, leg_of, option_type, risk_of, selection,
-                         setup_for_leg)
+from .strategies import SETUPS, STRATEGIES, leg_of, option_type, risk_of, selection, setup_for_leg
 
 # bars.ts: the seed takes the last emaPeriod * 4 settled bars.
 SEED_BAR_MULTIPLE = 4
@@ -244,22 +242,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     tracks all three phases, because a break that happened while a leg was not
     selected is still a break, but only the selected legs can produce a trade.
 
-    The NIFTY opening-range rule is a different instrument on its own book and
-    has a replay of its own; `selection` guarantees it never arrives mixed in.
+    A standalone rule (open_s1.py) has a replay of its own; `selection`
+    guarantees it never arrives mixed in.
     """
-    if strategies[0]["id"] == NIFTY_ORB_15M["id"]:
-        return orb.replay_session(conn, day, strategies[0], log=log)
-    # The NIFTY OI-reversal rule (oi_levels.py): its own replay too, books its trades in the
-    # ledger itself as they close.
-    if strategies[0].get("replay") == "oi-levels":
-        return oi_levels.replay_session(conn, day, strategies[0], log=log, ledger=ledger)
-    # The NIFTY pivot-continuation rule (pivot_continuation.py): likewise its own replay.
-    if strategies[0].get("replay") == "pivot-cont":
-        return pivot_continuation.replay_session(conn, day, strategies[0], log=log, ledger=ledger)
-    # The NIFTY 30-minute opening range at 40% (orb30.py): its own replay too.
-    if strategies[0].get("replay") == "orb30":
-        return orb30.replay_session(conn, day, strategies[0], log=log, ledger=ledger)
-    # Opened below P, 1-min close below S1 (open_s1.py): stocks, its own replay too.
+    # Opened below P, 1-min close below S1 (open_s1.py): stocks, its own replay.
     if strategies[0].get("replay") == "open-s1":
         return open_s1.replay_session(conn, day, strategies[0], floors, log=log, ledger=ledger)
 
@@ -331,17 +317,6 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     reentries = []
     # -RVR: positions that may come back once, {id(position): {"strategy", "symbol", "state", "signal", "side"}}
     may_return = {}
-    # -BB5 / -BB15: the Bollinger middle band (a 21 EMA here, as Gaurav set it) on its own
-    # timeframe, one clock per stock, seeded like the EMA. {interval: {symbol: SymbolClock}}.
-    bands = {}
-    for st in strategies:
-        bb = st["params"].get("bollinger")
-        if bb and bb["intervalMinutes"] not in bands:
-            band_seeds = _seed_closes(conn, day, prev, symbols, bb["period"], bb["intervalMinutes"])
-            bands[bb["intervalMinutes"]] = {s: SymbolClock(bb["period"], bb["intervalMinutes"],
-                                                           band_seeds.get(s, [])) for s in symbols}
-    # Signals waiting for the middle band to be crossed: [(strategy, symbol, state, signal, expires)].
-    pending = []
     states = {(st["id"], s): initial_state(plans[st["id"]][s])
               for st in strategies for s in symbols if s in plans[st["id"]]}
 
@@ -377,49 +352,32 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # (what_if.py). Never part of the book: no slot, budget or count.
     shadows = []
 
-    # A/B/C-EQ: each cash position runs on its stock's own minutes (cash.series), not an option's.
-    cash_series = {}
     # A position is managed under the strategy that opened it - the one in this run, which is the
     # registry's except in a test handing in a frozen version (strategies.DESK_V12_LONG).
     run_rules = {st["id"]: st for st in strategies}
 
     def step_one(position, minute, extra=None):
-        if position.context.get("cash"):
-            by_strike, band = cash_series[id(position)]
-        else:
-            expiry, by_strike, band = option_cache[(position.symbol, position.option_type)][0:3]
-        # The pullback-stop variant's stop is on the stock, so its minute bar
-        # is looked at before the option's. No-op for every other rule.
-        pullback_stop.watch_stock(position, bar_at[position.symbol].get(minute), minute)
+        expiry, by_strike, band = option_cache[(position.symbol, position.option_type)][0:3]
         # -RVX: a high-volume trade's stop is on the stock, trailed by its 5-min ATR (voltrail.py).
         if voltrail.applies(position):
             voltrail.watch(position, bar_at[position.symbol].get(minute), minute,
                            atrs[position.symbol].value if position.symbol in atrs else None)
         # A trade sized above its rule's lots (the ledger's growing lots) reads its
         # rule's risk at that size, as it was opened.
-        risk, apply = pullback_stop.exit_rule(
-            position, scale_risk(risk_of(run_rules.get(position.strategy_id)
-                                         or STRATEGIES[position.strategy_id], position.setup),
-                                 position.context.get("lots", 1)))
+        risk = scale_risk(risk_of(run_rules.get(position.strategy_id)
+                                  or STRATEGIES[position.strategy_id], position.setup),
+                          position.context.get("lots", 1))
         risk = atr_stop.ladder_risk(position, risk)
+        apply = apply_bar
         if extra is not None:
             risk = what_if.risk_for(risk, extra)
         if voltrail.applies(position):
             apply = voltrail.apply_trail_bar
         return step_position(position, by_strike, band, minute, flatten, risk, apply)
 
-    # The daily loss limit, on the -DL variant only: the day's net P&L on closed
-    # trades. A run holds one book, so every strategy in it carries the same limit.
-    loss_limit = next((st["risk"]["dailyLossLimitRupees"] for st in strategies
-                       if st["risk"].get("dailyLossLimitRupees")), None)
-    limit_reached = False
-
-    # The -CAP variant: entries a day across every setup in the run, not per rule.
+    # -NATR2: entries a day across every setup in the run, not per rule.
     book_cap = next((st["params"]["maxTradesPerDayBook"] for st in strategies
                      if st["params"].get("maxTradesPerDayBook")), None)
-    # The -CAP and -35K variants: premium that may sit in open trades at once.
-    budget = next((st["risk"]["capitalRupees"] for st in strategies
-                   if st["risk"].get("capitalRupees")), None)
 
     for minute in minutes:
         # The open book first: a stop that fires this minute frees a slot this
@@ -429,7 +387,6 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
             done = step_one(position, minute)
             (closed if done is not None else still_open).append(done or position)
             if done is not None:
-                _rearm_a_after_close(done, states)
                 # -RVR: a high-volume trade stopped out may come back once (take() marked it).
                 wait = may_return.pop(id(done), None)
                 if wait is not None and done.exit_reason in REENTRY_AFTER:
@@ -454,12 +411,6 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 what_if.record(parent, key, shadow)
         shadows = still_shadowed
 
-        # Counted once per day, the first minute the line is crossed - even if a
-        # later winner brings the day back above it.
-        if loss_limit is not None and not limit_reached and day_net(closed) <= -loss_limit:
-            limit_reached = True
-            notes["skipped"][f"days the Rs {loss_limit:g} daily loss limit was reached"] += 1
-
         entries_open = minute.time() < cutoff
 
         # Every clock advances once per minute, before any strategy reads it.
@@ -471,8 +422,6 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 clocks[symbol].push_minute(bar)
                 if symbol in atrs:
                     atrs[symbol].push_minute(bar)
-                for band_clocks in bands.values():
-                    band_clocks[symbol].push_minute(bar)
 
         def take(strategy, symbol, state, signal, reentry=None):
             """The checks every signal meets before it becomes a trade, and the trade itself."""
@@ -487,11 +436,6 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 if ratio < rv["min"]:
                     notes["rejected"][f"relative volume under {rv['min']:g}x"] += 1
                     return None
-            # Checked first, so a signal turned away by it is counted against
-            # the limit rather than against whatever else was also true.
-            if loss_limit is not None and day_net(closed) <= -loss_limit:
-                notes["rejected"][f"daily loss limit Rs {loss_limit:g}"] += 1
-                return None
             if len(open_positions) >= max_open:
                 notes["rejected"]["book full"] += 1
                 return None
@@ -505,28 +449,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 
             # The ledger's growing lots: read now, off the balance of closed trades.
             lots = ledger.lots_now() if ledger is not None else 1
-            if cash.applies(strategy):
-                # A/B/C-EQ: the stock itself, sized on the margin still free.
-                capital = (ledger.trading_capital() if ledger is not None
-                           else strategy["risk"]["cashCapitalRupees"])
-                position = cash.open_cash(
-                    strategy, risk_of(strategy, signal.setup), signal,
-                    strategy["sides"][signal.setup], bar_at[symbol][minute]["close"],
-                    atrs[symbol].value if symbol in atrs else None,
-                    cash.free_margin(capital, open_positions), notes, day.isoformat())
-                if position is not None:
-                    cash_series[id(position)] = cash.series(position, bar_at[symbol])
-            else:
-                position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
-                                     minute, floors, option_data, gate_cache, notes,
-                                     bar_at[symbol],
-                                     atrs[symbol].value if symbol in atrs else None, lots)
+            position = _try_fill(conn, day, prev, strategy, signal, plans[sid][symbol],
+                                 minute, floors, option_data, gate_cache, notes,
+                                 atrs[symbol].value if symbol in atrs else None, lots)
             if position is None:
-                return None
-            # Over budget: skipped, never made room for by closing an open trade.
-            # Not counted as taken, so it does not use up one of the day's 3.
-            if budget is not None and over_budget(open_positions, position, budget):
-                notes["rejected"][f"over the Rs {budget:g} budget"] += 1
                 return None
             # The run's capital ledger: skipped when its premium does not fit in
             # the balance left after the premium already in open trades.
@@ -554,13 +480,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                     position.context["reentry"] = dict(reentry)
 
             state.trades_today += 1
-            if leg_of(strategy, signal.setup) == "A":
-                state.a_trades += 1
             taken[sid] += 1
             open_positions.append(position)
-            # The what-if exits replay option premiums; a cash trade has none to replay. A stock-trail
-            # trade (-RVX) has no premium ladder for them to replay either.
-            if not cash.applies(strategy) and not voltrail.applies(position):
+            # The what-if exits replay the premium ladder; a stock-trail trade (-RVX) has none.
+            if not voltrail.applies(position):
                 shadows.extend(what_if.open_shadows(position))
             return position
 
@@ -589,41 +512,11 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
             notes["skipped"]["re-entries taken" if took is not None else "re-entries refused (slots / gate)"] += 1
         reentries = still_waiting
 
-        # -BB5 / -BB15: a signal waiting for the middle band. The first minute the stock trades
-        # through it (above for a long, below for a short) within the wait, the signal is taken at
-        # that minute; past the wait or the entry cutoff it is dropped.
-        still_pending = []
-        for strategy, symbol, state, signal, expires in pending:
-            bb = strategy["params"]["bollinger"]
-            if minute > expires or not entries_open:
-                notes["rejected"][f"no middle-band cross within {bb['waitMinutes']} min"] += 1
-                continue
-            bar = bar_at[symbol].get(minute)
-            band = bands[bb["intervalMinutes"]][symbol].value
-            long = strategy["sides"][signal.setup] == "LONG"
-            if bar is None or band is None or not (bar["high"] > band if long else bar["low"] < band):
-                still_pending.append((strategy, symbol, state, signal, expires))
-                continue
-            limit = strategy["params"].get("maxTradesPerSymbolPerDay")
-            if limit is not None and state.trades_today >= limit:
-                notes["rejected"]["stock already traded today (while waiting for the band)"] += 1
-                continue
-            waited = copy.copy(signal)
-            first_at = signal.at
-            waited.at, waited.spot = minute, bar["close"]
-            position = take(strategy, symbol, state, waited)
-            if position is not None:
-                position.context["bollinger"] = {
-                    "intervalMinutes": bb["intervalMinutes"], "period": bb["period"], "basis": bb["basis"],
-                    "band": round(band, 4), "signalAtMs": int(first_at.timestamp() * 1000),
-                    "waitedMinutes": int((minute - first_at).total_seconds() // 60), "entered": "on the cross"}
-        pending = still_pending
-
         for strategy in strategies:
             sid = strategy["id"]
-            # The state machine knows legs A, B and C. A setup like "A-ADR" is
-            # leg A run under its own strategy's ruler, so it is passed as "A"
-            # and the signal is named back to "A-ADR" below.
+            # The state machine knows legs A, B and C. A setup like "A-ATR600" is
+            # leg A run under its own strategy's rule, so it is passed as "A"
+            # and the signal is named back to "A-ATR600" below.
             allowed = {leg_of(strategy, s)
                        for s in (setups[sid] if setups else strategy["setups"])}
             for symbol in symbols:
@@ -648,35 +541,7 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 notes["signals"] += 1
                 notes["bySetup"][signal.setup] += 1
 
-                # -NLVL2 / -NLVL1: the leg trades only off the pivots listed for it
-                # (B: the level it crosses). Turned away here, it is not taken and
-                # does not count toward the day's entries; the leg has re-armed.
-                pivots = strategy["params"].get("legPivots", {}).get(leg_of(strategy, signal.setup))
-                if pivots is not None and signal.level.pivot not in pivots:
-                    notes["rejected"][f"level {signal.level.pivot} not in {'/'.join(pivots)}"] += 1
-                    continue
-
-                # -BB5 / -BB15: the third check. On the right side of the Bollinger middle band
-                # (a long above it, a short below it) the signal goes on as usual; on the wrong
-                # side it waits up to waitMinutes for the stock to trade through the band.
-                bb = strategy["params"].get("bollinger")
-                if bb:
-                    band = bands[bb["intervalMinutes"]][symbol].value
-                    if band is None:
-                        notes["rejected"]["no Bollinger middle band yet"] += 1
-                        continue
-                    long = strategy["sides"][signal.setup] == "LONG"
-                    if not (bar["close"] > band if long else bar["close"] < band):
-                        notes["skipped"]["signals that waited for the middle band (not a skip)"] += 1
-                        pending.append((strategy, symbol, state, signal,
-                                        minute + dt.timedelta(minutes=bb["waitMinutes"])))
-                        continue
-                position = take(strategy, symbol, state, signal)
-                if position is not None and bb:
-                    position.context["bollinger"] = {
-                        "intervalMinutes": bb["intervalMinutes"], "period": bb["period"], "basis": bb["basis"],
-                        "band": round(band, 4), "signalAtMs": int(signal.at.timestamp() * 1000),
-                        "waitedMinutes": 0, "entered": "at the signal"}
+                take(strategy, symbol, state, signal)
 
     # Anything still open at the end of the data is flattened on its last price.
     for position in open_positions:
@@ -699,49 +564,11 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 REENTRY_AFTER = {"stop", "trail-stop", "breakeven"}
 
 
-def _rearm_a_after_close(position, states):
-    """-2X: once an A trade on a stock closes, A waits on that stock for a fresh
-    break and retrace - while it still has an A trade left today."""
-    strategy = STRATEGIES[position.strategy_id]
-    params = strategy["params"]
-    if not params.get("rearmAAfterClose") or leg_of(strategy, position.setup) != "A":
-        return
-    state = states.get((position.strategy_id, position.symbol))
-    if state is not None and state.a_trades < params["maxATradesPerSymbolPerDay"]:
-        rearm(state, "A")
-
-
-def option_ema(bars, before, period):
-    """The option's own EMA over its 1-minute closes strictly before `before`
-    (SMA of the first `period`, then EMA - the stock EMA's own definition).
-    `bars` is {minute: bar} for one strike; a minute it did not trade is not a
-    bar. None with fewer than `period` closes."""
-    ema = Ema(period)
-    for minute in sorted(m for m in bars if m < before):
-        ema.push(bars[minute]["close"])
-    return ema.value
-
-
-def premium_in(position):
-    """The money a position ties up: the premium paid for it."""
-    return position.entry * position.qty
-
-
-def over_budget(open_positions, position, budget):
-    """Whether taking `position` would put more than `budget` in open trades."""
-    return sum(premium_in(p) for p in open_positions) + premium_in(position) > budget
-
-
-def day_net(closed):
-    """The day's net P&L on trades already closed: wins offset losses, open trades do not count."""
-    return sum(p.profit for p in closed if p.profit is not None)
-
-
 def _try_fill(conn, day, prev, strategy, signal, plan, minute, floors,
-              option_data, gate_cache, notes, spot_bars=None, atr=None, lots=1):
+              option_data, gate_cache, notes, atr=None, lots=1):
     """Picks the contract, runs the gate, and opens the position - or explains why not."""
     position = _fill(conn, day, prev, scale_strategy(strategy, lots), signal, plan, minute, floors,
-                     option_data, gate_cache, notes, spot_bars, atr)
+                     option_data, gate_cache, notes, atr)
     if position is not None and lots != 1:
         position.context["lots"] = lots
     # Realistic costs: the spread is paid in the contract's own price step (costs.on_close).
@@ -752,7 +579,7 @@ def _try_fill(conn, day, prev, strategy, signal, plan, minute, floors,
 
 
 def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
-          option_data, gate_cache, notes, spot_bars=None, atr=None):
+          option_data, gate_cache, notes, atr=None):
     """_try_fill at a given size: `strategy` already carries the trade's lots."""
     side = option_type(strategy, signal.setup)
     # This setup's risk: the strategy's, with its leg's own overrides (legRisk).
@@ -767,29 +594,6 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
         if atr_plan is None:
             notes["rejected"]["no 5-min ATR yet"] += 1
             return None
-        # -F / -FA: a floor on the stock's own 5-min ATR, as a percent of price,
-        # per leg. A stock barely moving is skipped before any contract is read.
-        floor = strategy["params"].get("minAtrPct", {}).get(leg_of(strategy, signal.setup))
-        if floor is not None and atr / signal.spot * 100 < floor:
-            notes["rejected"][f"stock 5-min ATR under {floor:g}%"] += 1
-            return None
-
-    # Pullback-stop variant: R is known from the stock alone, so a trade whose
-    # stop would cost more than the cap is turned away before any contract is
-    # looked at. The setup is already spent, exactly as a gate rejection leaves it.
-    stop = None
-    if pullback_stop.applies(strategy, signal):
-        risk = strategy["risk"]
-        direction = strategy["sides"][signal.setup]
-        extreme = pullback_stop.true_extreme(
-            direction, spot_bars or {}, signal.retracement["at"], signal.at,
-            signal.retracement["extreme"])
-        stop = pullback_stop.plan_stop(direction, signal.spot, extreme,
-                                       plan.lot_size * risk["lots"], risk)
-        if pullback_stop.over_cap(stop, risk):
-            notes["rejected"][f"stop risk over Rs {risk['maxRiskRupees']:g}"] += 1
-            return None
-
     expiry, by_strike, band = option_data(signal.symbol, side)
     if expiry is None or not by_strike:
         notes["skipped"]["no option data for the stock"] += 1
@@ -805,18 +609,6 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
     if atr_plan is not None and atr_plan.get("capped"):
         atr_plan = atr_stop.plan(atr, plan.lot_size * leg_risk["lots"], leg_risk,
                                  tick=contract_tick(by_strike.get(strike, {}).values()))
-
-    # -OEMA: setup A enters only while the option it would buy trades above its
-    # own 1-minute 21 EMA. Checked once, here; failing it spends the setup.
-    gate = strategy["params"].get("optionEmaGate")
-    if gate and leg_of(strategy, signal.setup) in gate["legs"]:
-        ema = option_ema(by_strike.get(strike, {}), minute, gate["period"])
-        if ema is None:
-            notes["rejected"]["option 1-min EMA not ready"] += 1
-            return None
-        if entry_bar["close"] <= ema:
-            notes["rejected"]["option under its 1-min 21 EMA"] += 1
-            return None
 
     key = (signal.symbol, side, strike)
     if key not in gate_cache:
@@ -857,18 +649,9 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
                                  day.isoformat())
         return atr_stop.arm(position, atr_plan, leg_risk)
 
-    if stop is None:
-        return open_position(signal, strategy, {"price": fill_price(entry_bar)},
-                             plan.lot_size, expiry, strike, side, result.mark,
-                             day.isoformat())
-
-    # Sized in the trade's own R, so the target and every ladder rung are in it;
-    # `arm` then swaps the premium stop for the 1.5R backstop.
-    sized = dict(strategy, risk=dict(strategy["risk"], rupeesPerTrade=stop.rupees))
-    position = open_position(signal, sized, {"price": fill_price(entry_bar)},
-                             plan.lot_size, expiry, strike, side, result.mark,
-                             day.isoformat())
-    return pullback_stop.arm(position, stop, strategy["risk"])
+    return open_position(signal, strategy, {"price": fill_price(entry_bar)},
+                         plan.lot_size, expiry, strike, side, result.mark,
+                         day.isoformat())
 
 
 # ---------------- the run ----------------
@@ -940,10 +723,8 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_
 def data_revision(conn, start, end, setup_ids=()):
     """Changes whenever the archive under this range changes, so a run made
     before a gap was backfilled is not silently reused afterwards. Counted on
-    the option data the run actually reads - NIFTY's for the opening-range rule."""
-    index = any(SETUPS[s]["strategy"] == NIFTY_ORB_15M["id"]
-                or STRATEGIES[SETUPS[s]["strategy"]]["params"].get("instrument")
-                for s in setup_ids)
+    the option data the run actually reads - NIFTY's for the NIFTY legs."""
+    index = any(STRATEGIES[SETUPS[s]["strategy"]]["params"].get("instrument") for s in setup_ids)
     dataset = db.INDEX_DATASET if index else "options_1min"
     row = conn.execute(
         "SELECT count(*), coalesce(max(finished_at), 'epoch') FROM done "
@@ -1025,10 +806,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     by_setup = defaultdict(int)
 
     # The capital ledger, when the run has a capital: carried across every day.
-    # A/B/C-ATRF add Rs 35,000 to it every month (ledger.py); no other rule does.
-    top_up = next((st["risk"]["monthlyTopUpRupees"] for st in strategies
-                   if st["risk"].get("monthlyTopUpRupees")), None)
-    ledger = Ledger(capital, lot_step, fixed_capital, top_up) if capital else None
+    ledger = Ledger(capital, lot_step, fixed_capital) if capital else None
     # Realistic costs for this run (costs.py); always reset, so one run never leaks into the next.
     costs.configure(spread_ticks)
 
@@ -1038,8 +816,8 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         day_positions, notes = replay_session(conn, day, strategies, floors, log=log,
                                               setups=chosen, ledger=ledger)
         if ledger is not None:
-            # The NIFTY opening-range rule has a replay of its own: its trades are
-            # booked here, at the end of their day, rather than minute by minute.
+            # Anything the day's replay did not book minute by minute is booked here,
+            # at the end of its day.
             for position in sorted(day_positions, key=lambda p: p.exit_at or p.entry_at):
                 ledger.close(position)
             ledger.end_day()

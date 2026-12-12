@@ -24,6 +24,9 @@ from backtest.runner import replay_session
 from backtest.strategies import selection
 
 DAY = dt.date(2026, 10, 15)
+# The desk's v12 long with the stop moved to cost at 1.5R - a rule whose own exit is the
+# break-even, so its breakevenAt15 shadow must reproduce the real trade. Built here, not stored.
+BE_LONG = dict(S.DESK_V12_LONG, risk=dict(S.DESK_V12_LONG["risk"], breakevenAtR=S.BREAKEVEN_AT_R))
 passed, failed = 0, []
 
 
@@ -36,7 +39,7 @@ def check(name, got, want):
 
 
 # ---------------- the two exits ----------------
-base = dict(S.BREAKOUT_RETRACE_21EMA_SK["risk"], rupeesPerTrade=550)
+base = dict(BE_LONG["risk"])
 check("liveRule: no break-even", "breakevenAtR" in what_if.risk_for(base, "liveRule"), False)
 check("breakevenAt15: cost at 1.5R", what_if.risk_for(base, "breakevenAt15")["breakevenAtR"], 1.5)
 check("nothing else differs",
@@ -91,9 +94,12 @@ def alpha(premium):
 
 
 def run(stocks, setups):
-    strategy_ids, chosen = selection(setups)
-    trades, _ = replay_session(FakeArchive(DAY, stocks), DAY, [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids],
-                               GATE_FLOORS, setups=chosen)
+    if setups == ["A-BE"]:
+        rules, chosen = [BE_LONG], {BE_LONG["id"]: {"A"}}
+    else:
+        strategy_ids, chosen = selection(setups)
+        rules = [S.DESK_V12.get(s, S.STRATEGIES[s]) for s in strategy_ids]
+    trades, _ = replay_session(FakeArchive(DAY, stocks), DAY, rules, GATE_FLOORS, setups=chosen)
     return trades
 
 
@@ -101,9 +107,9 @@ def outcome(w):
     return (w["reason"], round(w["profit"], 2))
 
 
-sk = run([alpha(COLLAPSES)], ["A-SK"])
-check("one A-SK trade at 09:28", [(p.setup, p.entry_at.strftime("%H:%M"), p.entry) for p in sk],
-      [("A-SK", "09:28", 30.0)])
+sk = run([alpha(COLLAPSES)], ["A-BE"])
+check("one A trade at 09:28", [(p.setup, p.entry_at.strftime("%H:%M"), p.entry) for p in sk],
+      [("A", "09:28", 30.0)])
 real = sk[0]
 check("the run's own rule (cost at 1.5R): out at cost", (real.exit_reason, round(real.profit, 2)),
       ("breakeven", 0.0))
@@ -111,7 +117,7 @@ check("breakevenAt15 reproduces the real trade exactly", outcome(real.context["w
       (real.exit_reason, round(real.profit, 2)))
 check("liveRule: the same fall is a full -1R", outcome(real.context["whatIf"]["liveRule"]), ("stop", -550.0))
 
-sk = run([alpha(RECOVERS)], ["A-SK"])
+sk = run([alpha(RECOVERS)], ["A-BE"])
 real = sk[0]
 check("cost at 1.5R: out at cost on the 09:40 dip", (real.exit_reason, round(real.profit, 2),
                                                      real.exit_at.strftime("%H:%M")), ("breakeven", 0.0, "09:40"))
@@ -141,7 +147,7 @@ check("its break-even is 1.5 x Rs 600: 33.50 does not reach it, all stopped at t
 
 # Shadows hold no slot: three stocks, three trades, the book's cap of three.
 many = run([alpha(COLLAPSES), Stock(**{**alpha(COLLAPSES).__dict__, "symbol": "BETA"}),
-            Stock(**{**alpha(COLLAPSES).__dict__, "symbol": "GAMMA"})], ["A-SK"])
+            Stock(**{**alpha(COLLAPSES).__dict__, "symbol": "GAMMA"})], ["A-BE"])
 check("three stocks, three trades - the shadows took no slot", len(many), 3)
 check("each with its own pair", [sorted(p.context["whatIf"]) for p in many], [["breakevenAt15", "liveRule"]] * 3)
 
@@ -157,7 +163,7 @@ if "pymongo" not in sys.modules:
         sys.modules["pymongo"] = stub
 from backtest import results  # noqa: E402
 
-doc = results.trade_document(run([alpha(RECOVERS)], ["A-SK"])[0], "run-wi")
+doc = results.trade_document(run([alpha(RECOVERS)], ["A-BE"])[0], "run-wi")
 check("the stored trade carries both, with times in epoch ms",
       (sorted(doc["whatIf"]), type(doc["whatIf"]["liveRule"]["exitAt"]).__name__,
        doc["whatIf"]["liveRule"]["profit"], doc["whatIf"]["breakevenAt15"]["profit"]),

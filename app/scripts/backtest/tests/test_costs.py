@@ -5,7 +5,6 @@ What this file pins down:
   - spread 0: every trade exactly as before (the old runs stay comparable)
   - spread N: N ticks over the last price paid on entry, N under it got on exit, once per position,
     in the contract's own tick; P&L falls by 2 x N x tick x qty; recorded on the trade
-  - a cash short pays it on the real (un-mirrored) prices too
   - the desk's step-cost gate applies to every option rule in a realistic run, on the trade's own risk
   - fixed capital: trades may use the starting capital at most, however high the balance has run
   - the run id gains |spread=N / |fixed only when set (key.ts pins the same id)
@@ -22,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fake_archive import FakeArchive, Stock, at
 from settings import GATE_FLOORS
-from backtest import cash, costs
+from backtest import costs
 from backtest import strategies as S
 from backtest.ledger import Ledger
 from backtest.position import Position, close_position
@@ -126,15 +125,6 @@ check("an ATR600 session: the same trade, P&L lower by 2 x 0.05 x qty",
       [(p.entry_at, p.exit_reason, round(p.profit, 6)) for p in paid],
       [(p.entry_at, p.exit_reason, round(f.profit - 2 * 0.05 * f.qty, 6)) for p, f in zip(free, free)])
 check("its tick was read off the contract", paid[0].context["tick"], 0.05)
-
-eq_free, _ = run([shorty()], ["C-EQ"], 0)
-eq_paid, _ = run([shorty()], ["C-EQ"], 1)
-ps = eq_paid[0]
-check("a cash short: sold 0.05 lower, bought back 0.05 higher (real prices), P&L -0.10 x shares",
-      (round(cash.real_price(ps, ps.entry), 4), round(cash.real_price(ps, ps.exit_price), 4), round(ps.profit, 6)),
-      (round(cash.real_price(eq_free[0], eq_free[0].entry) - 0.05, 4),
-       round(cash.real_price(eq_free[0], eq_free[0].exit_price) + 0.05, 4),
-       round(eq_free[0].profit - 0.10 * eq_free[0].qty, 6)))
 
 # The stand-in's ATR stop costs ~Rs 172 on a 250 lot; one tick across the lot is 12.50 = 7%. Under
 # the desk's 20% that passes; with the gate's cap set to 5% for this check it must be refused - and

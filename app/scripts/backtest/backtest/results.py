@@ -63,24 +63,13 @@ def _level_doc(level):
             "gapPct": level.gap_pct}
 
 
-def _real(position, price):
-    """A cash short's price turned back from its mirror (cash.py); every other price as it is."""
-    cash = position.context.get("cash")
-    k = cash.get("mirror") if cash else None
-    return (k - price) if (k and price is not None) else price
-
-
 def trade_document(position, run_id):
     """One closed position as a `strategy_trades`-shaped document."""
     strategy = STRATEGIES[position.strategy_id]
     # From the contract rather than the setup: every rule buys its option, so a
-    # call is a long and a put a short - and the NIFTY opening-range leg trades
-    # either, depending on which edge broke.
+    # call is a long and a put a short.
     side = "LONG" if position.option_type == "CE" else "SHORT"
     context = position.context
-    cash = context.get("cash")
-    if cash:
-        side = cash["side"]
 
     trigger = {
         "setup": position.setup,
@@ -95,43 +84,22 @@ def trade_document(position, run_id):
             "emaGapPct": context["retracement"]["emaGapPct"],
             "at": _ms(context["retracement"]["at"]),
             "turnPct": context["retracement"]["turnPct"],
-            # A-RB / C-RB (and -RBF) only: which entry it took - "re-break" (1-min close back over /
-            # under the level) or "ema-close" (stayed past the level; 5-min close past the EMA).
+            # ATR600U entries: which way it took ("re-break" / "ema-close"), when the state machine says.
             **({"path": context["retracement"]["path"]} if context["retracement"].get("path") else {})}),
         "spot": context["spotAtEntry"],
     }
-    # Only the ADR variant's trades carry this, so every other trade keeps
-    # exactly the live shape.
+    # The ADR band the retrace was measured in, when the rule measures it that way.
     if context.get("adr"):
         trigger["adr"] = dict(context["adr"])
-    # Likewise only the pullback-stop variant's A/C trades: the R it sized from
-    # the pullback, whether that was raised to the floor, and where the stock
-    # stop and the premium backstop sat.
-    if context.get("pullbackStop"):
-        trigger["pullbackStop"] = dict(context["pullbackStop"])
 
     # ATR-stop variants only: the ATR read at entry, the stop it set and the
     # rupee unit the ladder stepped in (this trade's own R, or the fixed 600).
     if context.get("atrStop"):
         trigger["atrStop"] = dict(context["atrStop"])
 
-    # NIFTY OI-reversal rule only (oi_levels.py): the zone's OI changes that fired it, the level's
-    # source and share, the gap at the open, and the NIFTY-price stop it ran on.
-    if context.get("oiSignal"):
-        trigger["oiSignal"] = dict(context["oiSignal"])
-    # NIFTY pivot-continuation rule only: the OI strikes and their call OI change at the break and
-    # at the entry, P, the ATR and the NIFTY-price stop.
-    if context.get("pivotCont"):
-        trigger["pivotCont"] = dict(context["pivotCont"])
-    # The opening-range rules: the range, its lines and the NIFTY stop.
-    if context.get("openingRange"):
-        trigger["openingRange"] = dict(context["openingRange"])
     # Opened below P, S1 break (open_s1.py): the day's open, P, S1, the signal close and the cutoff.
     if context.get("openS1"):
         trigger["openS1"] = dict(context["openS1"])
-    # -BB5 / -BB15: the middle band at entry, when the signal came, and how long it waited for the cross.
-    if context.get("bollinger"):
-        trigger["bollinger"] = dict(context["bollinger"])
     # -RV / -RVX / -RVR: the relative volume at the signal; the stock trail (-RVX, voltrail.py) and the
     # trade a re-entry came back for (-RVR).
     if context.get("relVol"):
@@ -141,10 +109,6 @@ def trade_document(position, run_id):
         trigger["volTrail"] = record(context["volTrail"])
     if context.get("reentry"):
         trigger["reentry"] = dict(context["reentry"])
-    # Cash trades only (A/B/C-EQ): the side, the stop per share and what set it, the limit that
-    # bound the size, the margin, and the rupees a full stop costs.
-    if cash:
-        trigger["cash"] = {k: v for k, v in cash.items() if k != "mirror"}
 
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
@@ -173,30 +137,24 @@ def trade_document(position, run_id):
         "tradingDate": position.trading_date,
         "symbol": position.symbol,
         "side": side,
-        "instrument": ({
-            "tradingsymbol": position.symbol,
-            "strike": None,
-            "type": "EQ",
-            "expiry": None,
-            "lotSize": 1,
-        } if cash else {
+        "instrument": {
             "tradingsymbol": _tradingsymbol(position.symbol, position.expiry,
                                             position.strike, position.option_type),
             "strike": position.strike,
             "type": position.option_type,
             "expiry": position.expiry.isoformat(),
             "lotSize": position.qty // strategy["risk"]["lots"],
-        }),
+        },
         "qty": position.qty,
 
         "buy": {"price": position.entry, "at": _ms(position.entry_at)},
-        "sell": ({"price": _real(position, position.exit_price), "at": _ms(position.exit_at),
+        "sell": ({"price": position.exit_price, "at": _ms(position.exit_at),
                   "reason": position.exit_reason}
                  if position.exit_price is not None else None),
         "profit": position.profit,
 
-        "stop": _real(position, position.stop),
-        "target": _real(position, position.target),
+        "stop": position.stop,
+        "target": position.target,
         "step": position.step,
         "riskPerUnit": position.risk_per_unit,
         # Zerodha's estimated charges on the round trip (charges.py); the page
@@ -206,8 +164,8 @@ def trade_document(position, run_id):
 
         "mtm": None,
         "status": "closed" if position.exit_price is not None else "open",
-        "ladder": [{"at": _ms(s["at"]), "step": s["step"], "stop": _real(position, s["stop"]),
-                    "target": _real(position, s["target"]), "locked": s["locked"]}
+        "ladder": [{"at": _ms(s["at"]), "step": s["step"], "stop": s["stop"],
+                    "target": s["target"], "locked": s["locked"]}
                    for s in position.ladder],
         "trigger": trigger,
         "whatIf": what,
