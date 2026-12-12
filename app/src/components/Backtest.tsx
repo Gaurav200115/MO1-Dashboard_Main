@@ -230,6 +230,7 @@ const PINNED_BOOKS = [
   "desk-rvx",
   "desk-rvr",
   "desk-u14",
+  "desk-u05",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

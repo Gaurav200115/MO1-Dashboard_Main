@@ -133,8 +133,11 @@ def oi_levels(chain, ratio=OI_RATIO):
     return out
 
 
-def confirm_levels(pivots, levels, close):
+def confirm_levels(pivots, levels, close, band_max_pct=BAND_MAX_PCT):
     """confluence.ts: greedy tightest-first pairing, each pivot and each strike used once.
+
+    `band_max_pct`: how far the OI strike may sit from the pivot, percent of the pivot - 0.8 as the
+    desk's night scan. Backtest variants may tighten it (`levelBandPct`, -U05: 0.5).
 
     The one-use-per-strike half matters: R1 and R2 are only 0.236 of the range
     apart, so one strike routinely falls in band of both. Letting it confirm
@@ -148,7 +151,7 @@ def confirm_levels(pivots, levels, close):
             if lkind != kind:
                 continue
             gap = gap_pct(strike, value)
-            if BAND_MIN_PCT <= gap <= BAND_MAX_PCT:
+            if BAND_MIN_PCT <= gap <= band_max_pct:
                 pairs.append((gap, label, value, kind, strike, call_oi, put_oi))
 
     pairs.sort(key=lambda x: x[0])
@@ -212,7 +215,8 @@ def plan_for_stock(symbol, session, chain, lot_size, strike_step, params):
     if pivots is None:
         return None
 
-    marked = confirm_levels(pivot_levels(pivots, close), oi_levels(chain), close)
+    marked = confirm_levels(pivot_levels(pivots, close), oi_levels(chain), close,
+                            params.get("levelBandPct", BAND_MAX_PCT))
     if not marked:
         return None
 
