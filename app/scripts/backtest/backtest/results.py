@@ -104,16 +104,6 @@ def trade_document(position, run_id):
     # Opened below P, S1 break (open_s1.py): the day's open, P, S1, the signal close and the cutoff.
     if context.get("openS1"):
         trigger["openS1"] = dict(context["openS1"])
-    # -RV / -RVX / -RVR: the relative volume at the signal; the stock trail (-RVX, voltrail.py) and the
-    # trade a re-entry came back for (-RVR).
-    if context.get("relVol"):
-        trigger["relVol"] = dict(context["relVol"])
-    if context.get("volTrail"):
-        from .voltrail import record
-        trigger["volTrail"] = record(context["volTrail"])
-    if context.get("reentry"):
-        trigger["reentry"] = dict(context["reentry"])
-
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
     what = None

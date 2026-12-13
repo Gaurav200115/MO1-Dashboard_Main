@@ -1,8 +1,8 @@
-"""The frozen copy A-U14 / B-U14 / C-U14 and the Trade analytics engine (backtest/analysis.py).
+"""The Trade analytics engine (backtest/analysis.py), on the desk's own A.
 
-  - U14 is the desk's rule today (long v14 / short v10), pinned: if the desk's rule changes, the
-    pin fails - copy today's values into U14 literally then, so it stays frozen
-  - U14 trades exactly as plain A on the same session
+The frozen copy A/B/C-U14 it was first built on was removed on 2026-12-13 (Gaurav); the desk's
+plain A / B / C carry the same rule and are matched against the desk's paper trades of their version.
+
   - one session through the engine: the card's MFE / MAE / giveback, the exit replayed where the
     run put it, a take-profit / stop / break-even / rung change replayed, the summary, compliance,
     Monte Carlo, the market labels and the desk match
@@ -10,8 +10,6 @@
     py -3.12 tests/test_analysis.py
 """
 import datetime as dt
-import hashlib
-import json
 import sys
 import types
 from pathlib import Path
@@ -44,26 +42,6 @@ def check(name, got, want):
         passed += 1
     else:
         failed.append(f"{name}\n      got  {got}\n      want {want}")
-
-
-# ---------------- the frozen copy ----------------
-LONG, SHORT = S.STRATEGIES["breakout-retrace-21ema-u14"], S.STRATEGIES["breakdown-retrace-21ema-u14"]
-
-
-def pin(rule):
-    return hashlib.sha1(json.dumps([rule["params"], rule["risk"], rule["legRisk"]], sort_keys=True)
-                        .encode()).hexdigest()[:12]
-
-
-check("U14 mirrors the desk's long v14 / short v10",
-      (LONG["mirrors"], SHORT["mirrors"]),
-      ({"id": "breakout-retrace-21ema", "version": 14}, {"id": "breakdown-retrace-21ema", "version": 10}))
-# Fails when the desk's rule moves (registry.ts and strategies.py change together): U14 must not move
-# with it - replace _frozen's copy with today's values written out, and keep these pins.
-check("U14 long pinned at the desk's long v14", pin(LONG), "8dc73969c229")
-check("U14 short pinned at the desk's short v10", pin(SHORT), "a3de59915fbc")
-check("its own book, setups and legs", (S.book_of(LONG), LONG["setups"], SHORT["legs"]),
-      ("desk-u14", ["A-U14", "B-U14"], {"C-U14": "C"}))
 
 
 # ---------------- one session ----------------
@@ -112,17 +90,12 @@ def replay(setups):
     return out
 
 
-plain, u14 = replay(["A"]), replay(["A-U14"])
-check("U14 trades exactly as plain A",
-      [(p.entry_at, p.entry, p.exit_at, p.exit_price, p.exit_reason) for p in u14],
-      [(p.entry_at, p.entry, p.exit_at, p.exit_price, p.exit_reason) for p in plain])
-
 costs.configure(1)
 try:
-    positions = replay(["A-U14"])
+    positions = replay(["A"])
 finally:
     costs.configure(0)
-check("one trade, out on the trailing stop", [(p.setup, p.exit_reason) for p in positions], [("A-U14", "trail-stop")])
+check("one trade, out on the trailing stop", [(p.setup, p.exit_reason) for p in positions], [("A", "trail-stop")])
 docs = [results.trade_document(p, "run1") for p in positions]
 check("the stored trade keeps the spread it paid", docs[0]["trigger"]["spread"]["ticks"], 1)
 
@@ -157,7 +130,7 @@ desk_trade = dict(docs[0], _id="desk1", strategyId="breakout-retrace-21ema", str
                   buy={"price": docs[0]["buy"]["price"] + 0.2, "at": docs[0]["buy"]["at"]}, profit=500.0)
 mdb = {"backtest_trades": Coll(docs), "strategy_trades": Coll([desk_trade]),
        "live_orders": Coll([{"tradeId": "desk1", "entry": {"status": "filled"}, "profit": 420.0}])}
-run = {"_id": "run1", "from": DAY.isoformat(), "to": DAY.isoformat(), "setups": ["A-U14"],
+run = {"_id": "run1", "from": DAY.isoformat(), "to": DAY.isoformat(), "setups": ["A"],
        "capitalRupees": 70000, "spreadTicks": 1, "fixedCapital": True}
 nifty = {DAY - dt.timedelta(days=1): (25000.0, 25100.0, 24900.0, 25000.0), DAY: (25100.0, 25300.0, 25050.0, 25280.0)}
 vix = {DAY - dt.timedelta(days=1): (12.0, 12.5, 11.8, 12.0), DAY: (12.6, 13.0, 12.4, 12.8)}

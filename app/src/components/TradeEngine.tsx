@@ -79,7 +79,8 @@ export default function TradeEngine() {
         const body = (await r.json()) as { runs?: RunRow[]; error?: string };
         const done = (body.runs ?? []).filter((x) => x.status === "done");
         setRuns(done);
-        setRunId((cur) => cur || (done.find((x) => x.setups?.some((s) => s.endsWith("-U14"))) ?? done[0])?._id || "");
+        // Opens on the newest run of the desk's own legs (A / B / C), else the newest run.
+        setRunId((cur) => cur || (done.find((x) => x.setups?.some((s) => ["A", "B", "C"].includes(s))) ?? done[0])?._id || "");
       })
       .catch((err) => setError((err as Error).message));
   }, []);

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArchiveCoverage, BacktestRun } from "@/lib/backtest/store";
-import { instrumentOf, type Instrument, type SetupOption } from "@/lib/backtest/setups";
+import { bookFamily, instrumentOf, legOf, type Instrument, type SetupOption } from "@/lib/backtest/setups";
 
 /**
  * Asking for a backtest, watching it run, and finding one that was already run.
@@ -226,11 +226,6 @@ const PINNED_BOOKS = [
   "nifty-atr2",
   "atr600-u",
   "open-s1",
-  "desk-rv",
-  "desk-rvx",
-  "desk-rvr",
-  "desk-u14",
-  "desk-u05",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
@@ -348,11 +343,15 @@ function Ask({
                     !e.target.checked
                       ? picked.filter((id) => id !== s.setup)
                       : // A run holds one book: ticking a leg drops any picked
-                        // leg from another book (desk / ADR / NIFTY).
+                        // leg from another book (desk / ATR600 / NIFTY). ATR600 and
+                        // ATR600U are one family: their legs stay, one version of
+                        // each leg - ticking A-ATR600U drops A-ATR600.
                         [
-                          ...picked.filter(
-                            (id) => setups.find((o) => o.setup === id)?.book === s.book
-                          ),
+                          ...picked.filter((id) => {
+                            const book = setups.find((o) => o.setup === id)?.book;
+                            if (book === s.book) return true;
+                            return bookFamily(book) === bookFamily(s.book) && legOf(id) !== legOf(s.setup);
+                          }),
                           s.setup,
                         ]
                   )
