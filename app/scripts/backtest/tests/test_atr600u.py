@@ -56,12 +56,27 @@ check("risk: -ATR600's with the full ATR and a Rs 1,000 cap; ladder Rs 600, cost
        UL["risk"]["ladderBasis"], UL["risk"]["breakevenAtR"], US["risk"] == UL["risk"]),
       (True, 1, 1000, 600, "fixed", 1.5, True))
 check("A and C together", len(selection(["A-ATR600U", "C-ATR600U"])[0]), 2)
-try:
-    selection(["A-ATR600U", "C-ATR600"])
-    mixed = False
-except SystemExit:
-    mixed = True
-check("mixing with -ATR600 refused", mixed, True)
+
+
+def refused(setups):
+    try:
+        selection(setups)
+        return False
+    except SystemExit:
+        return True
+
+
+# 2026-12-13: ATR600U's A and C may run with ATR600's B - one version of each leg.
+check("A-ATR600U + C-ATR600U + B-ATR600 in one run",
+      selection(["A-ATR600U", "C-ATR600U", "B-ATR600"])[1],
+      {"breakout-retrace-21ema-atr600u": {"A-ATR600U"}, "breakdown-retrace-21ema-atr600u": {"C-ATR600U"},
+       "breakout-retrace-21ema-atr600": {"B-ATR600"}})
+check("the same leg in both versions is refused",
+      (refused(["A-ATR600U", "A-ATR600"]), refused(["C-ATR600U", "C-ATR600", "B-ATR600"])), (True, True))
+check("ATR600U with the desk's own legs or NIFTY's is still refused",
+      (refused(["A-ATR600U", "B"]), refused(["C-ATR600U", "B-NATR2"])), (True, True))
+check("-ATR600 alone and ATR600U alone are unchanged",
+      (refused(["A-ATR600", "B-ATR600", "C-ATR600"]), refused(["A-ATR600U", "C-ATR600U"])), (False, False))
 
 # ---------------- the stop, on its own ----------------
 r = UL["risk"]
@@ -124,6 +139,9 @@ BREAK = [(9, 15, 19, 1000), (9, 20, 24, 1024)]
 WAY1 = BREAK + [(9, 25, 39, 1000), (9, 40, 59, 1025)]
 check("way 1: retraced through the EMA, under the level - the 09:40 close above 1,022.92 enters, re-break",
       run(WAY1, A), [("A-ATR600U", "09:40", "re-break")])
+check("with C-ATR600U and B-ATR600 in the same run, A-ATR600U trades as alone",
+      [x for x in run(WAY1, ["A-ATR600U", "C-ATR600U", "B-ATR600"]) if x[0] == "A-ATR600U"],
+      [("A-ATR600U", "09:40", "re-break")])
 # -ATR600's ADR zone (Rs 3) is reached at 1,004.5 - but that is 0.25% over the ~1,002 EMA.
 ADR_ONLY = BREAK + [(9, 25, 39, 1004.5), (9, 40, 59, 1025)]
 check("only within -ATR600's ADR zone, not 0.15% of the EMA: no entry", run(ADR_ONLY, A), [])

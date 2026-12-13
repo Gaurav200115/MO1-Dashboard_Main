@@ -13,7 +13,6 @@ runs the rule the live desk ran. Two consequences worth stating plainly:
     and a new entry here - never an edit in place. Stored backtest trades name
     the version they were produced under, exactly as live trades do.
 """
-import copy
 import re
 from pathlib import Path
 
@@ -383,135 +382,11 @@ def _open_s1(cutoff):
 OPEN_S1_0930 = _open_s1("09:30")
 OPEN_S1_0945 = _open_s1("09:45")
 
-# Relative-volume variants (2026-12-11, Gaurav: "build all three as backtest variants"), from the
-# trend-day study of the forward test (trend_study.py): trades taken when the stock had already traded
-# >= 2x its usual volume (09:15 to the signal minute, against the same window over the 10 sessions
-# before - relvol.py) were trend days about four times as often (25% vs 6%). Each variant is the
-# desk's own rule as it stands at long v14 / short v10 - A and C ATR600U with the wick rule, B on
-# its Rs 550 ladder - copied here and frozen at version 1, with one change:
-#
-#   -RV   filter: a signal is taken only at relative volume >= 2x. Under it - or with no volume
-#         history for the stock - it is turned away (and, like any refusal, spends the setup).
-#   -RVX  exit: a trade at >= 2x gets the stock trail of voltrail.py instead of the desk's stop and
-#         ladder - stop 2 x the 5-min ATR from the entry spot on 1-minute closes, trailed 2 x ATR
-#         behind the best price since entry, premium backstop Rs 2,000 a lot. Under 2x: the desk's.
-#   -RVR  re-entry: a trade at >= 2x closed by its stop / trailing stop / cost, whose stock closes
-#         back past that trade's entry spot within 15 minutes, is taken once more at that close, on
-#         the desk's own stop and ladder. Everything under 2x: the desk's.
-#
-# All three keep every other rule: levels, skews, entries, gate, 3 open, 1 a stock a day (the
-# re-entry is the one exception, by design), 13:00 for entries, 15:15 flatten.
-RV_TAG = "volume >= 2x only"
-RVX_TAG = "volume >= 2x: SL 2x ATR on the stock, trailed"
-RVR_TAG = "volume >= 2x: one re-entry within 15 min"
-RV_BASE = {"min": 2.0, "sessions": 10}
-RV_EXIT = {"atrMultiple": 2.0, "backstopRupees": 2000}
-RV_REENTRY_MINUTES = 15
-
-
-def _rv_variant(base, suffix, book, tag, relvol_spec):
-    """The desk rule `base` (long or short), copied and frozen at version 1, with `relVol` added."""
-    base = copy.deepcopy(base)
-    setups = [f"{s}-{suffix}" for s in base["setups"]]
-    return {
-        "id": f"{base['id']}-{suffix.lower()}",
-        "version": 1,
-        "name": f"{base['name']} [{tag}]",
-        "backtestOnly": True,
-        "book": book,
-        "setups": setups,
-        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
-        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
-        "legs": {f"{s}-{suffix}": s for s in base["setups"]},
-        "params": dict(base["params"], relVol=dict(relvol_spec)),
-        "risk": base["risk"],
-        "legRisk": base["legRisk"],
-    }
-
-
-_RV_SPECS = (("RV", "desk-rv", RV_TAG, dict(RV_BASE, mode="filter")),
-             ("RVX", "desk-rvx", RVX_TAG, dict(RV_BASE, mode="exit", exit=dict(RV_EXIT))),
-             ("RVR", "desk-rvr", RVR_TAG, dict(RV_BASE, mode="reentry", reentryMinutes=RV_REENTRY_MINUTES)))
-RV_VARIANTS = tuple(_rv_variant(base, suffix, book, tag, spec)
-                    for suffix, book, tag, spec in _RV_SPECS
-                    for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA))
-
-
-# Frozen copy of the desk's rule (2026-12-11, Gaurav: "frozen copy"): A-U14 / B-U14 / C-U14 are the
-# desk exactly as it trades at long v14 / short v10 - A and C ATR600U with the wick rule, B on its
-# Rs 550 ladder - copied here and frozen at version 1. Plain A / B / C follow the desk whenever it
-# changes; these never do, so today's rule can be re-run on new data and compared with a later one.
-# `mirrors` names the desk rule and version each copies - the Trade analytics engine
-# (analysis.py) matches their trades against the desk's paper trades of that version.
-U14_TAG = "frozen: desk long v14 / short v10"
-
-
-def _frozen(base, suffix, book, tag):
-    """The desk rule `base`, copied and frozen at version 1 - nothing else changes."""
-    base = copy.deepcopy(base)
-    return {
-        "id": f"{base['id']}-{suffix.lower()}",
-        "version": 1,
-        "name": f"{base['name']} [{tag}]",
-        "backtestOnly": True,
-        "book": book,
-        "mirrors": {"id": base["id"], "version": base["version"]},
-        "setups": [f"{s}-{suffix}" for s in base["setups"]],
-        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
-        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
-        "legs": {f"{s}-{suffix}": s for s in base["setups"]},
-        "params": base["params"],
-        "risk": base["risk"],
-        "legRisk": base["legRisk"],
-    }
-
-
-U14_VARIANTS = (_frozen(BREAKOUT_RETRACE_21EMA, "U14", "desk-u14", U14_TAG),
-                _frozen(BREAKDOWN_RETRACE_21EMA, "U14", "desk-u14", U14_TAG))
-
-# 0.5% band (2026-12-12, Gaurav: "lower the 0.8 to 0.5%... it would use the latest ATR600U"). A-U05 and
-# C-U05 are the desk's A and C exactly as they trade at long v14 / short v10 - ATR600U entry with the
-# wick rule and real pullback first, SL the 5-min ATR capped Rs 1,000, the Rs 600 ladder, cost at
-# +900 - copied and frozen at version 1 (no B: B is not ATR600U), with the desk's 0.8% made 0.5% in
-# both places it is used:
-#
-#   levels   the night scan confirms a pivot only when its OI strike is within 0.5% of it (was 0.8%)
-#            - fewer, tighter levels (`levelBandPct`, levels.confirm_levels);
-#   current  the Current Special band: the break of the level counts only on a candle that trades
-#            within 0.5% of it (`nearLevelPct`, signals._near_level_a / _c). A stock that gaps or
-#            jumps more than 0.5% past the level is taken as broken once it trades back within 0.5%.
-#
-# Its own book (desk-u05). Everything else is the desk's: skews, 13:00, 3 open, 1 a stock a day.
-U05_TAG = "0.5% band: levels and Current Special"
-U05_BAND = {"levelBandPct": 0.5, "nearLevelPct": 0.5}
-
-
-def _u05(base, legs):
-    """The desk rule `base`, its ATR600U legs only, frozen at version 1, with the 0.5% band."""
-    base = copy.deepcopy(base)
-    return {
-        "id": f"{base['id']}-u05",
-        "version": 1,
-        "name": f"{base['name']} [{U05_TAG}]",
-        "backtestOnly": True,
-        "book": "desk-u05",
-        "setups": [f"{s}-U05" for s in legs],
-        "setupLabels": {f"{s}-U05": f"{base['setupLabels'][s]} [{U05_TAG}]" for s in legs},
-        "sides": {f"{s}-U05": base["sides"][s] for s in legs},
-        "legs": {f"{s}-U05": s for s in legs},
-        "params": dict(base["params"], **U05_BAND),
-        "risk": base["risk"],
-        "legRisk": {s: base["legRisk"][s] for s in legs},
-    }
-
-
-U05_VARIANTS = (_u05(BREAKOUT_RETRACE_21EMA, ["A"]), _u05(BREAKDOWN_RETRACE_21EMA, ["C"]))
-
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
-                  OPEN_S1_0930, OPEN_S1_0945) + RV_VARIANTS + U14_VARIANTS + U05_VARIANTS
+                  OPEN_S1_0930, OPEN_S1_0945)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -554,6 +429,18 @@ def book_of(strategy):
     if strategy.get("standalone"):
         return strategy["id"]
     return strategy.get("book", "desk")
+
+
+# Books whose legs may share one run (2026-12-13, Gaurav: "select A-ATR600U, C-ATR600U and B-ATR600
+# at the same time ... run all the three"). ATR600U has no B, so its A and C can run beside ATR600's
+# B on one shared book - one 3-open cap, one ledger - as long as no leg is picked twice (A-ATR600
+# with A-ATR600U would be two versions of A watching the same stocks). Each strategy still keeps
+# its own per-stock state: a stock may take an A-ATR600U and a B-ATR600 trade on the same day.
+BOOK_FAMILY = {"atr-stop-600": "atr600", "atr600-u": "atr600"}
+
+
+def family_of(book):
+    return BOOK_FAMILY.get(book, book)
 
 
 # ---------------- setups as the unit of a run ----------------
@@ -611,11 +498,19 @@ def selection(setup_ids):
         if STRATEGIES[sid].get("standalone") and len(chosen) > 1:
             raise SystemExit(f"setup {', '.join(sorted(chosen[sid]))} runs on its own - "
                              f"replay it in a run of its own")
-    # The variants (ATR600, ATR600U, relative volume) are other
-    # versions of the desk's legs, so no two of those books ever share a run.
-    if len({book_of(STRATEGIES[sid]) for sid in chosen}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -RV, -RVX, -RVR, -U14, -U05) and the NIFTY legs (-NATR2) are alternatives, not "
-                         "additions - replay each set in a run of its own")
+    # The variants (ATR600, ATR600U) are other versions of the desk's legs, so no two books share a
+    # run - except within a family (BOOK_FAMILY), one version of each leg.
+    books = {book_of(STRATEGIES[sid]) for sid in chosen}
+    if len({family_of(b) for b in books}) > 1:
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U) and the NIFTY legs (-NATR2) are alternatives, "
+                         "not additions - replay each set in a run of its own (A-ATR600U / C-ATR600U may run "
+                         "with B-ATR600)")
+    if len(books) > 1:
+        legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]
+        twice = sorted({leg for leg in legs if legs.count(leg) > 1})
+        if twice:
+            raise SystemExit(f"leg {', '.join(twice)} picked twice ({', '.join(sorted(setup_ids))}) - "
+                             "pick one version of each leg")
     return sorted(chosen), chosen
 
 

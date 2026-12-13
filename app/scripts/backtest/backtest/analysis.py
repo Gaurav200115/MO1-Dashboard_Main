@@ -53,7 +53,8 @@ WHAT_IF = {
     "breakeven": [("off", {"be": None}), ("1u", {"be": 1}), ("1.5u", {"be": 1.5}), ("2u", {"be": 2})],
     "rung": [("0.5x", {"rung": 0.5}), ("1x", {}), ("1.5x", {"rung": 1.5}), ("2x", {"rung": 2})],
 }
-# Trades the ladder replay cannot model: their exits are not the premium ladder.
+# Trades the ladder replay cannot model: their exits are not the premium ladder. "volTrail" is the
+# retired -RVX (removed 2026-12-13), kept so a stored -RVX run is still read correctly.
 _OWN_EXIT = ("volTrail", "openS1")
 
 

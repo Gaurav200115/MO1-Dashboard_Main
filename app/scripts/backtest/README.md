@@ -153,6 +153,11 @@ the break of the major level L (`signals._a_u` / `_c_u`, `params.uEntry`):
 3.30), the quantity unchanged (`risk.atrMaxRiskRupees`, `atr_stop.plan`). Then ATR600's exit. Book
 `atr600-u`. `tests/test_atr600u.py`.
 
+**With B-ATR600 in one run** (2026-12-13): `--setups A-ATR600U C-ATR600U B-ATR600`. ATR600U has no
+B, so its A and C may share a run with ATR600's B - one book (one 3-open cap, one capital ledger),
+as long as no leg is picked twice (`strategies.BOOK_FAMILY`). Each rule keeps its own state per
+stock, so one stock can take an A-ATR600U and a B-ATR600 trade on the same day.
+
 **Day check:** `python run.py daycheck --day 2026-12-09` replays ATR600U on just the stocks the desk
 traded that day, checks the desk's recorded prices and ATR against the archive, and saves it all in
 Mongo `day_checks` (`daycheck.py`).
@@ -189,21 +194,6 @@ Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not 
   exchange's, so a print between two ticks can make the desk's low a little higher than the archive's.
 - v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
   `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
-
-## Backtest-only rule: the 0.5% band (`--setups A-U05 C-U05`, 2026-12-12)
-
-The desk's A and C exactly as they trade at long v14 / short v10 (ATR600U entry, wick rule, real
-pullback first; SL the 5-min ATR capped Rs 1,000; Rs 600 ladder, cost at +900), frozen at v1, with
-the desk's 0.8% made 0.5% in both places it is used:
-
-- **levels** - the night scan confirms a pivot only when its OI strike is within 0.5% of it
-  (`levelBandPct`; the desk: 0.8%). Fewer, tighter levels.
-- **Current Special** - the break of the level counts only on a 1-minute candle that trades within
-  0.5% of it (`nearLevelPct`). A normal break starts under the level, so it always does; a stock
-  that gaps or jumps more than 0.5% past the level is taken as broken once a later candle trades
-  back within 0.5% while still clear of the level.
-
-No B (B is not ATR600U). Its own book, `desk-u05`; the desk itself is unchanged.
 
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
@@ -317,16 +307,14 @@ python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.1
 python tests/test_desk_v13.py    the desk's v13 / v9: ATR600U on A and C (+ real pullback first), B unchanged
 python tests/test_desk_v14.py    the desk's v14 / v10: the wick rule on A's and C's break and re-break
 python tests/test_open_s1.py     S1-0930 / S1-0945: open below P, 1-min close below S1, 1:1 trail
-python tests/test_relvol.py      A/B/C-RV / -RVX / -RVR: relative volume filter, stock trail, re-entry
 python tests/test_daycheck.py    run.py daycheck: the desk's day against the archive
 python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
-python tests/test_analysis.py    Trade analytics: the per-trade review and the what-if groups
+python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
-python tests/test_u05.py         A/C-U05: the desk's ATR600U with the 0.8% band made 0.5% (levels + Current Special)
 ```
 
-790 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+729 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

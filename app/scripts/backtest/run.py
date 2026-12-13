@@ -23,10 +23,9 @@ Every command that replays takes --setups, defaulting to all of them:
                       21 EMA, then a 1-min close back over it; never back -> a
                       1-min close at the EMA. SL 5-min ATR capped Rs 1,000 a lot,
                       ATR600 exit - backtest only
-    --setups A-RV B-RV C-RV  /  A-RVX B-RVX C-RVX  /  A-RVR B-RVR C-RVR
-                      the desk's rule with relative volume >= 2x: -RV only those,
-                      -RVX a 2x-ATR stock trail on them, -RVR one re-entry within
-                      15 min - backtest only
+    --setups A-ATR600U C-ATR600U B-ATR600
+                      ATR600U's A and C with ATR600's B, one book - one version
+                      of each leg - backtest only
     --setups A-NATR2 B-NATR2 C-NATR2
                       NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2,
                       re-arm, 2 entries a day, none on expiry day - backtest only

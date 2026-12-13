@@ -176,29 +176,6 @@ def _wick_on_level_c(params, ltp, high, level):
     return (ltp if high is None else high) >= level
 
 
-def _near_level_a(params, ltp, low, level):
-    """The Current Special gate (`nearLevelPct`, -U05 - Gaurav, 2026-12-12): may this candle count as
-    A's break? Only while the stock is in Current Special for the level - some price of the candle
-    within `nearLevelPct` of it. A break candle normally starts under the level, so it always is;
-    what this turns away is a stock that gaps or jumps more than 0.5% past the level - it is taken
-    as broken once a later candle trades back within 0.5% of the level while closing above it.
-    Without the param: every candle may count, as before."""
-    pct = params.get("nearLevelPct")
-    if pct is None:
-        return True
-    bottom = ltp if low is None else low
-    return (bottom - level) / level * 100.0 <= pct + 1e-9
-
-
-def _near_level_c(params, ltp, high, level):
-    """The short's mirror of `_near_level_a`: some price of the candle within the band above the support."""
-    pct = params.get("nearLevelPct")
-    if pct is None:
-        return True
-    top = ltp if high is None else high
-    return (level - top) / level * 100.0 <= pct + 1e-9
-
-
 def _a_u(plan, state, params, ltp, ema, at, entries_open, rule, resistance, low=None):
     """Setup A of ATR600U (uEntry - Gaurav, 2026-12-09). After the break of the major resistance L,
     on 1-minute closes:
@@ -384,8 +361,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
         if state.phase_a == "idle" and ltp < level:
             # Price came back under the level, so a fresh break is now observable.
             state.phase_a = "below"
-        elif (state.phase_a == "below" and ltp > level and not _wick_on_level_a(params, ltp, low, level)
-              and _near_level_a(params, ltp, low, level)):
+        elif state.phase_a == "below" and ltp > level and not _wick_on_level_a(params, ltp, low, level):
             state.phase_a = "crossed"
             state.crossed_at = at
             state.high_since_cross = ltp
@@ -511,8 +487,7 @@ def evaluate_symbol(plan, state, params, ltp, ema, last_bar_close, at, entries_o
 
         if state.phase_c == "idle" and ltp > level:
             state.phase_c = "above"
-        elif (state.phase_c == "above" and ltp < level and not _wick_on_level_c(params, ltp, high, level)
-              and _near_level_c(params, ltp, high, level)):
+        elif state.phase_c == "above" and ltp < level and not _wick_on_level_c(params, ltp, high, level):
             state.phase_c = "broken"
             state.broke_at = at
             state.low_since_break = ltp
