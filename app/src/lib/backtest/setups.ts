@@ -32,7 +32,8 @@ export interface SetupOption {
   standalone?: boolean;
   /**
    * Which book the leg trades on. A run holds exactly one: the desk's own legs
-   * ("desk"), a variant of them ("atr-stop-600", "atr600-u"), NIFTY's ("nifty-atr2"), or a standalone rule ("open-s1").
+   * ("desk"), a variant of them ("atr-stop-600", "atr600-u", "desk-p15", "desk-rv5", "desk-rv3"), NIFTY's
+   * ("nifty-atr2"), or a standalone rule ("open-s1").
    * Mirrors `book_of` in backtest/strategies.py.
    */
   book: string;
@@ -261,6 +262,59 @@ const BACKTEST_ONLY: SetupOption[] = [
   },
 ];
 
+/*
+ * Entry filters (2026-12-15): the desk's rule as it trades today (long v14 / short v10), frozen at
+ * v1, with ONE entry filter added - exits and every other rule are the desk's.
+ * Python: `FILTERS` in backtest/strategies.py, backtest/relrank.py; tests/test_entry_filters.py
+ * checks these match.
+ */
+const DESK_LEGS = [
+  { leg: "A", strategy: "breakout-retrace-21ema", name: "Level Break -> 21 EMA Retrace", label: "Break & retrace", side: "LONG", option: "CE" },
+  { leg: "B", strategy: "breakout-retrace-21ema", name: "Level Break -> 21 EMA Retrace", label: "Support hold & level cross", side: "LONG", option: "CE" },
+  { leg: "C", strategy: "breakdown-retrace-21ema", name: "Support Break -> 21 EMA Retrace (Short)", label: "Breakdown & retrace", side: "SHORT", option: "PE" },
+] as const;
+
+const RANK_RULE =
+  "relative volume = the stock's volume from 09:15 to the signal minute against the median of the same window over the last 20 sessions, and at least 1.5x";
+
+const ENTRY_FILTERS = [
+  {
+    suffix: "P15",
+    name: "premium >= Rs 15",
+    tag: "Premium ≥ ₹15",
+    description:
+      "The desk's rule (long v14 / short v10), taken only when the option's premium at entry is ₹15 or more - no cheap options, where one price step is a large share of the price.",
+  },
+  {
+    suffix: "RV5",
+    name: "top 5 by relative volume",
+    tag: "Top 5 rel. volume",
+    description: `The desk's rule (long v14 / short v10), taken only when the stock is in the top 5 of the day's watched stocks by relative volume at the signal minute (${RANK_RULE}).`,
+  },
+  {
+    suffix: "RV3",
+    name: "top 3 by relative volume",
+    tag: "Top 3 rel. volume",
+    description: `The desk's rule (long v14 / short v10), taken only when the stock is in the top 3 of the day's watched stocks by relative volume at the signal minute (${RANK_RULE}).`,
+  },
+];
+
+const FILTER_VARIANTS: SetupOption[] = ENTRY_FILTERS.flatMap((f) =>
+  DESK_LEGS.map((l) => ({
+    setup: `${l.leg}-${f.suffix}`,
+    strategy: `${l.strategy}-${f.suffix.toLowerCase()}`,
+    strategyName: `${l.name} [${f.name}]`,
+    version: 1,
+    label: `${l.label} (${f.tag})`,
+    side: l.side,
+    option: l.option,
+    description: f.description,
+    backtestOnly: true,
+    book: `desk-${f.suffix.toLowerCase()}`,
+    tag: f.tag,
+  }))
+);
+
 export function listSetups(): SetupOption[] {
   const out: SetupOption[] = [];
   for (const strategy of activeStrategies()) {
@@ -279,7 +333,7 @@ export function listSetups(): SetupOption[] {
     }
   }
   out.sort((a, b) => a.setup.localeCompare(b.setup));
-  return [...out, ...BACKTEST_ONLY];
+  return [...out, ...BACKTEST_ONLY, ...FILTER_VARIANTS];
 }
 
 /**
@@ -308,7 +362,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C and its variants (-ATR600, -ATR600U) and the NIFTY legs (-NATR2) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3) and the NIFTY legs (-NATR2) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

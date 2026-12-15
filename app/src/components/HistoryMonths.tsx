@@ -10,7 +10,8 @@ import TimeChart, { type Overlay } from "./TimeChart";
 
 /**
  * History analysis → Stocks by month. The archive split by calendar month, because the option
- * stocks are re-chosen each month (the 100 most liquid, ranked on the 20 trading days before it).
+ * stocks are re-chosen each month (the most liquid, ranked on the 20 trading days before it: the top
+ * 60 by option volume; months ranked before 2026-12-15 keep their top 100 by turnover).
  * Pick a month, then one of its stocks: spot with India VIX, its ATM±3 options at 1 minute, and
  * end-of-day open interest and option chain.
  */
@@ -53,7 +54,7 @@ export default function HistoryMonths() {
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
         <h2 className="font-display text-[10px] font-bold uppercase tracking-[0.13em] text-muted">Stocks by month</h2>
         <p className="ml-auto max-w-[60ch] text-[10.5px] leading-snug text-faint">
-          Each month&apos;s 100 most liquid F&amp;O stocks (ranked on the 20 trading days before it). Minute
+          Each month&apos;s most liquid F&amp;O stocks (ranked on the 20 trading days before it). Minute
           bars from Dhan; open interest and the option chain from NSE&apos;s end-of-day files.
         </p>
       </div>
@@ -213,6 +214,11 @@ function StockMonth({
         <span className="text-[11.5px] text-ink2">
           Rank <span className="tnum font-mono font-semibold">#{stock.rank}</span> in {fmtPeriod(month)}
         </span>
+        {stock.volume != null ? (
+          <span className="text-[11.5px] text-muted">
+            ATM volume <span className="tnum font-mono text-ink2">{grouped(stock.volume)}</span> contracts/day
+          </span>
+        ) : null}
         {stock.turnover != null ? (
           <span className="text-[11.5px] text-muted">
             ATM turnover <span className="tnum font-mono text-ink2">₹{grouped(stock.turnover / 1e7)} Cr</span>/day
@@ -224,8 +230,9 @@ function StockMonth({
           </span>
         ) : null}
         {stock.rankedFrom && stock.rankedTo ? (
-          <span className="text-[10.5px] text-faint">
-            ranked on {dayLabel(stock.rankedFrom)} – {dayLabel(stock.rankedTo)}
+          <span className="text-[10.5px] text-faint" title={stock.rule ?? "top 100 by turnover"}>
+            ranked by {stock.rule?.match(/by (\w+)/)?.[1] ?? "turnover"} on {dayLabel(stock.rankedFrom)} –{" "}
+            {dayLabel(stock.rankedTo)}
           </span>
         ) : null}
         <div className="ml-auto">

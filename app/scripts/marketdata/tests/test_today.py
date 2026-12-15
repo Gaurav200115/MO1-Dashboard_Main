@@ -136,6 +136,11 @@ got, calls = run_wait(at(MON, 16, 10), deadline=at(MON, 17, 0))
 check("window closes first: stops before it", (got, calls[-1]), (False, "16:55"))
 got, calls = run_wait(at(MON, 16, 10), out_at=at(MON, 16, 0), raise_first=True)
 check("an NSE error is not the end: checks again", (got, calls), (True, ["16:10", "16:25"]))
+wait_ctx = RunCtx([MON - dt.timedelta(days=3)])
+clock = Clock(at(MON, 16, 10))
+backfill._wait_for_today(wait_ctx, get=lambda s, url, want_zip=True: (None, 0.1), sleep=clock.sleep, clock=clock)
+check("progress written every minute while waiting (dashboard's 5-min stale check)",
+      len(wait_ctx.notes), (22 * 60 + 55 - (16 * 60 + 10)))
 got, calls = run_wait(at(MON, 23, 30))
 check("already past 23:00: one check, no wait", (got, calls), (False, ["23:30"]))
 

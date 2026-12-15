@@ -3,6 +3,7 @@
 Formats changed on 2024-07-08 (UDiFF); older days come from the legacy archive. Both are
 converted to the same columns. NSE refuses HEAD requests, so everything is a GET.
 """
+import csv
 import datetime as dt
 import io
 import math
@@ -169,14 +170,14 @@ SPLIT_RE = re.compile(rf"(?:SPLT|SPLIT|SUB[- ]?DIVISION)\b.*?(?:FRM|FROM)\s*{_RS
 CONSOL_RE = re.compile(rf"CONSOL\w*.*?(?:FRM|FROM)\s*{_RS}{_N}.*?\bTO\s*{_RS}{_N}")
 BONUS_RE = re.compile(r"BONUS\s*(\d+)\s*:\s*(\d+)")
 RIGHTS_RE = re.compile(r"RI?GHTS?\s*(\d+)\s*:\s*(\d+)")      # NSE also writes "RGHTS 3:20"
-DIV_RE = re.compile(rf"DIV\w*\s*[-:]?\s*(?:RS|RE|INR)\.?\s*{_N}")
+DIV_RE = re.compile(r"DIV\w*\s*[-:]?\s*(?:RS|RE|INR)\.?\s*(\d+(?:[.,]\d{1,2}(?!\d))?)")  # "RS 2,50" = 2.50
 MEETING_RE = re.compile(r"\b(?:AGM|EGM|EOGM|ANNUAL GENERAL MEETING|POSTAL BALLOT)\b")
 
 
 def parse_purpose(text):
     """NSE's purpose text -> (action_type, ratio_from, ratio_to, dividend_amount)."""
     p = re.sub(r"\s+", " ", str(text).upper()).strip()
-    divs = [float(x) for x in DIV_RE.findall(p)]
+    divs = [float(x.replace(",", ".")) for x in DIV_RE.findall(p)]
     div = sum(divs) if divs else None
     for rx, kind in ((SPLIT_RE, "SPLIT"), (CONSOL_RE, "FV_CHANGE")):
         if m := rx.search(p):
@@ -212,7 +213,19 @@ def corporate_action_rows(content, d):
         ratio_from, ratio_to, dividend_amount, first_seen) for equity series with an ex-date."""
     def bc(names):   # bcDDMMYYYY.csv now, BcDDMMYY.csv in older packages
         return next(n for n in names if n.lower().startswith("bc") and n.lower().endswith(".csv"))
-    b = _zip_csv(content, member=bc, dtype=str, encoding="latin-1", keep_default_na=False)
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        text = z.read(bc(z.namelist())).decode("latin-1")
+    lines = [r for r in csv.reader(io.StringIO(text)) if r]
+    head = [c.strip() for c in lines[0]]
+    at, width = head.index("PURPOSE"), len(head)
+    fixed = []
+    for r in lines[1:]:   # NSE leaves commas in PURPOSE unquoted: "DIV - RS 2,50 PER SH" (21 Aug 2024)
+        if len(r) > width:
+            extra = len(r) - width
+            r = r[:at] + [",".join(r[at:at + extra + 1])] + r[at + extra + 1:]
+        fixed.append((r + [""] * width)[:width])
+    b = pd.DataFrame(fixed, columns=head, dtype=str)
+    b = b.loc[:, [c != "" and not c.startswith("Unnamed") for c in b.columns]]
     b = b.apply(lambda c: c.str.strip())
     b = b[b.SERIES.isin(EQ_SERIES)]
     rows = []

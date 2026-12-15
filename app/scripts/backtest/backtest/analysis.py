@@ -16,6 +16,9 @@ measures and suggests - it never changes a rule.
                   stop's distance, the break-even, the ladder's rung - on the same option minutes,
                   through the backtest's own exit code (fills.step_position). The trade list is
                   the run's: only exits change, so capital the run had is not re-decided.
+  W4 grid (2026-12-15)  stop distance x take-profit together, every pair, each scored on the
+                  whole run, its first 2/3 of days (pick) and its last 1/3 (check): a pair that
+                  only wins on the days it was picked from is fitted to them.
   A3 Monte Carlo  the trades' results resampled 2,000 times: spread of drawdown and losing streak
   A4 market       results by NIFTY's gap, India VIX's level and change, expiry and day type
   A6 desk match   the run's trades against the desk's paper trades of the same rule and version,
@@ -28,6 +31,7 @@ step its ladder moves in - Rs 600 a lot for A / C, the Rs 550 R for B.
 import bisect
 import copy
 import datetime as dt
+import itertools
 import random
 from collections import defaultdict
 
@@ -53,6 +57,12 @@ WHAT_IF = {
     "breakeven": [("off", {"be": None}), ("1u", {"be": 1}), ("1.5u", {"be": 1.5}), ("2u", {"be": 2})],
     "rung": [("0.5x", {"rung": 0.5}), ("1x", {}), ("1.5x", {"rung": 1.5}), ("2x", {"rung": 2})],
 }
+# W4: stop (x the trade's own stop) by take-profit (u; None = the rule's own exits). (1, None) is now.
+GRID_STOPS = (0.5, 0.75, 1, 1.25, 1.5)
+GRID_TARGETS = (None, 0.5, 1, 1.5, 2, 3, 4)
+GRID_CELLS = list(itertools.product(GRID_STOPS, GRID_TARGETS))
+PICK_SHARE = 2 / 3                    # first 2/3 of the run's trading days pick, the rest check
+GOAL_WIN = 55                         # his target win rate, % (2026-12-15)
 # Trades the ladder replay cannot model: their exits are not the premium ladder. "volTrail" is the
 # retired -RVX (removed 2026-12-13), kept so a stored -RVX run is still read correctly.
 _OWN_EXIT = ("volTrail", "openS1")
@@ -248,6 +258,43 @@ def reach(cards):
         "avgGivebackR": _r(sum(gave) / len(gave)) if gave else None,
         "afterExit1R": sum((c.get("afterR") or 0) >= 1 for c in known),
     }
+
+
+# ---------------- W4: stop x take-profit ----------------
+
+def _change(stop, tp):
+    ch = {} if stop == 1 else {"stop": stop}
+    return ch if tp is None else dict(ch, tp=tp)
+
+
+def grid(rows, legs):
+    """rows: [(leg, day, [(net, exit_ms) for each of GRID_CELLS])] -> every pair's stats on the whole
+    run, its first PICK_SHARE of days and the rest, and the pair each leg would have picked from the
+    first part: best per trade, and best per trade at GOAL_WIN or more."""
+    if not rows:
+        return None
+    days = sorted({d for _, d, _ in rows})
+    cut = days[min(len(days) - 1, int(len(days) * PICK_SHARE))]
+    parts = {"full": lambda d: True, "pick": lambda d: d < cut, "check": lambda d: d >= cut}
+    cells = []
+    for i, (stop, tp) in enumerate(GRID_CELLS):
+        cell = {"stop": stop, "target": tp, "now": stop == 1 and tp is None}
+        for name, keep in parts.items():
+            got = [(leg, nets[i]) for leg, d, nets in rows if keep(d)]
+            cell[name] = dict(all=stats([x for _, x in got]),
+                              **{leg: stats([x for lg, x in got if lg == leg]) for leg in legs})
+        cells.append(cell)
+    picks = {}
+    for leg in ["all", *legs]:
+        known = [i for i, c in enumerate(cells) if c["pick"][leg]["trades"] >= LOW_SAMPLE]
+        best = lambda ids: max(ids, key=lambda i: cells[i]["pick"][leg]["expectancy"], default=None)
+        picks[leg] = {
+            "bestExpectancy": best(known),
+            "bestAtGoal": best([i for i in known if cells[i]["pick"][leg]["winPct"] >= GOAL_WIN
+                                and cells[i]["pick"][leg]["expectancy"] > 0]),
+        }
+    return {"stops": GRID_STOPS, "targets": GRID_TARGETS, "checkFrom": cut, "goalWinPct": GOAL_WIN,
+            "minTrades": LOW_SAMPLE, "cells": cells, "picks": picks}
 
 
 # ---------------- A3 ----------------
@@ -459,6 +506,7 @@ def analyse(conn, mdb, run, progress=None):
     try:
         cards, rows = [], []
         sims = {g: defaultdict(list) for g in WHAT_IF}         # group -> label -> [(leg, net, exit_ms)]
+        grid_rows = []                                         # [(leg, day, [(net, exit_ms) per cell])]
         cache, day, skipped = {}, None, 0
         for n, doc in enumerate(docs):
             if progress and n % 25 == 0:
@@ -489,11 +537,20 @@ def analyse(conn, mdb, run, progress=None):
                     int(now.exit_at.timestamp() * 1000) != doc["sell"]["at"]:
                 c["flags"].append(f"replayed exit {now.exit_price:.2f} at {_hhmm(now.exit_at)} "
                                   f"({now.exit_reason}), run has {doc['sell']['price']:.2f} at {c['out']}")
+            done = {(): now}                                   # one replay per distinct change
+
+            def replay(ch):
+                key = tuple(sorted(ch.items()))
+                if key not in done:
+                    done[key] = simulate(base, risk, ch, by_strike, band, minutes, flatten)
+                sim = done[key]
+                return _net(sim), int(sim.exit_at.timestamp() * 1000)
+
             for g, vs in WHAT_IF.items():
                 for label, ch in vs:
-                    same = not ch or ch == {"be": risk.get("breakevenAtR")}      # the rule as it trades
-                    sim = now if same else simulate(base, risk, ch, by_strike, band, minutes, flatten)
-                    sims[g][label].append((c["leg"], _net(sim), int(sim.exit_at.timestamp() * 1000)))
+                    same = ch == {"be": risk.get("breakevenAtR")}          # the rule as it trades
+                    sims[g][label].append((c["leg"], *replay({} if same else ch)))
+            grid_rows.append((c["leg"], doc["tradingDate"], [replay(_change(s, t)) for s, t in GRID_CELLS]))
     finally:
         costs.configure(0)
 
@@ -525,7 +582,8 @@ def analyse(conn, mdb, run, progress=None):
         "reach": reach(cards),
         "compliance": {"checked": len(cards), "flagged": sum(bool(c["flags"]) for c in cards)},
         "cards": cards,
-        "whatIf": {"replayed": len(docs) - skipped, "notReplayed": skipped, "legs": legs, "tables": what},
+        "whatIf": {"replayed": len(docs) - skipped, "notReplayed": skipped, "legs": legs, "tables": what,
+                   "grid": grid(grid_rows, legs)},
         "monteCarlo": monte_carlo([c["net"] for c in cards], run.get("capitalRupees")),
         "market": {"rules": rules, "groups": market(cards, rows, labels) if labels else {}},
         "deskMatch": desk_match(mdb, run, docs),

@@ -22,7 +22,7 @@ export const BACKTEST = "__backtest__";
 export const OPTIMIZE = "__optimize__";
 /** The overnight market-data download (Dhan + NSE -> PostgreSQL on the VPS). */
 export const DOWNLOAD = "__download__";
-/** History analysis: the archive by month — charts, OI and option chains of each month's top 100. */
+/** History analysis: the archive by month — charts, OI and option chains of each month's most liquid stocks. */
 export const HIST_MONTHS = "__hist_months__";
 /** History analysis: NIFTY against India VIX. */
 export const HIST_VIX = "__hist_vix__";
@@ -197,7 +197,7 @@ export default function SectorRail({
           type="button"
           onClick={() => onSelect(HIST_MONTHS)}
           aria-current={active === HIST_MONTHS}
-          title="Each month's top 100 F&O stocks: spot with India VIX, ATM±3 options, open interest and option chain"
+          title="Each month's most liquid F&O stocks: spot with India VIX, ATM±3 options, open interest and option chain"
           className={`flex w-full items-center rounded-[5px] px-2 py-1.5 text-left text-[12.5px] ${
             active === HIST_MONTHS
               ? "bg-accentsoft font-semibold text-accent"

@@ -226,6 +226,9 @@ const PINNED_BOOKS = [
   "nifty-atr2",
   "atr600-u",
   "open-s1",
+  "desk-p15",
+  "desk-rv5",
+  "desk-rv3",
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

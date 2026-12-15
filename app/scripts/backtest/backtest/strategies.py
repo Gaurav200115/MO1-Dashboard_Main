@@ -13,6 +13,7 @@ runs the rule the live desk ran. Two consequences worth stating plainly:
     and a new entry here - never an edit in place. Stored backtest trades name
     the version they were produced under, exactly as live trades do.
 """
+import copy
 import re
 from pathlib import Path
 
@@ -382,11 +383,51 @@ def _open_s1(cutoff):
 OPEN_S1_0930 = _open_s1("09:30")
 OPEN_S1_0945 = _open_s1("09:45")
 
+# Entry filters (2026-12-15, Gaurav, after the entry-filter research: "minimum premium 15, relative
+# volume top 5, and also a variant with top 3"). Each is the desk's rule as it trades today - long
+# v14 / short v10: A and C ATR600U with the wick rule, B on its Rs 550 ladder - copied and frozen at
+# version 1, with ONE entry filter added. Exits, levels, skews, 3 open, 1 a stock a day, 13:00 and
+# 15:15 are the desk's. A refused signal spends its setup, as any gate refusal does.
+#
+#   -P15  the option's premium at entry must be Rs 15 or more (runner._fill): one price step is too
+#         large a share of a cheap option - where the 6 Dec audit found the spread ate the profit.
+#   -RV5  the stock must be in the top 5 of the stocks watched that day by relative volume at the
+#         signal minute, and at least 1.5x its usual (relrank.py: 09:15..signal minute against the
+#         median of the same window over the last 20 sessions).
+#   -RV3  the same, top 3.
+FILTERS = (("P15", "premium >= Rs 15", {"minPremium": 15}),
+           ("RV5", "top 5 by relative volume", {"relVolRank": {"top": 5, "min": 1.5, "sessions": 20}}),
+           ("RV3", "top 3 by relative volume", {"relVolRank": {"top": 3, "min": 1.5, "sessions": 20}}))
+
+
+def _filtered(base, suffix, tag, extra):
+    """The desk rule `base`, copied and frozen at version 1, with one entry filter in its params."""
+    base = copy.deepcopy(base)
+    return {
+        "id": f"{base['id']}-{suffix.lower()}",
+        "version": 1,
+        "name": f"{base['name']} [{tag}]",
+        "backtestOnly": True,
+        "book": f"desk-{suffix.lower()}",
+        "setups": [f"{s}-{suffix}" for s in base["setups"]],
+        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
+        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
+        "legs": {f"{s}-{suffix}": s for s in base["setups"]},
+        "params": dict(base["params"], **copy.deepcopy(extra)),
+        "risk": base["risk"],
+        "legRisk": base["legRisk"],
+    }
+
+
+FILTER_VARIANTS = tuple(_filtered(base, suffix, tag, extra)
+                        for suffix, tag, extra in FILTERS
+                        for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA))
+
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
-                  OPEN_S1_0930, OPEN_S1_0945)
+                  OPEN_S1_0930, OPEN_S1_0945) + FILTER_VARIANTS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -502,7 +543,7 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U) and the NIFTY legs (-NATR2) are alternatives, "
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3) and the NIFTY legs (-NATR2) are alternatives, "
                          "not additions - replay each set in a run of its own (A-ATR600U / C-ATR600U may run "
                          "with B-ATR600)")
     if len(books) > 1:

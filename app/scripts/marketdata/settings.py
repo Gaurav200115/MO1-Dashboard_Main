@@ -3,6 +3,8 @@
 PROFILE "test" - the last 15 trading days, 5 stocks. Run this first and read the report.
 PROFILE "year" - the last ~12 months (250 trading days), all NIFTY 200 stocks: NSE files and
                  spot for all 200; options for the top OPTION_STOCKS each month (see below).
+STOCK_YEARS (below) carries the stocks on further back than the profile: 5 years of spot, NSE
+files and each month's option stocks.
 
 On the VPS, pick the profile in /opt/marketdata/.env (MARKETDATA_PROFILE=year) - no code change.
 Re-running is always safe: anything already in the database is skipped.
@@ -41,15 +43,29 @@ WINDOW_DAYS = 2             # calendar days per option call. Dhan refuses 1-minu
                             # over 2 calendar days (DH-905, since 27 Oct 2026); a refused or
                             # timed-out multi-day call is split automatically
 
+# ---------------- the stocks' own range: longer than the profile ----------------
+# Spot 1-minute for every stock, the NSE files (CM bhavcopy, corporate actions, ban list) and each
+# month's option stocks go back STOCK_YEARS years from the run's last day. Days before the profile's
+# range keep only what the stocks need, to stay small: from the F&O bhavcopy every stock future and
+# each stock's nearest-expiry options (the whole strike ladder), from the CM bhavcopy only this run's
+# stocks. 0 = the profile's range only.
+STOCK_YEARS = 5
+
 # ---------------- which stocks get options: the most liquid, re-chosen every month ----------------
 # For each month, every F&O stock is ranked on the RANK_DAYS trading days just before that month
 # starts - about the previous month - from the NSE F&O bhavcopy (no look-ahead):
-#   score  = median daily option turnover (rupees, NSE's figure) of the nearest monthly expiry,
-#            counting only the 7 strikes nearest the price (ATM-3..ATM+3)
+#   score  = RANK_BY over the nearest monthly expiry, counting only the 7 strikes nearest the price
+#            (ATM-3..ATM+3), median of the ranking days:
+#              "volume"   - contracts traded (NSE's count; the same unit in the old and new formats)
+#              "turnover" - rupees traded (NSE's figure)
 #   floor  = median open interest on those same strikes, calls + puts, in lots, at least MIN_ATM_OI_LOTS
 # The top OPTION_STOCKS by score that clear the floor get that month's options downloaded.
 # The ranking is stored in the table liquidity_rank. Spot and the NSE files stay for all 200.
-OPTION_STOCKS = 100
+# A month keeps the ranking it was first given (the months ranked before 2026-12-15 are the top 100
+# by turnover); a settings change applies to the months not ranked yet. To re-rank a month, delete
+# its rows from liquidity_rank - its options already downloaded stay.
+OPTION_STOCKS = 60
+RANK_BY = "volume"
 MIN_ATM_OI_LOTS = 500
 RANK_DAYS = 20              # the extra bhavcopy days before the range are downloaded for the first month
 
@@ -91,7 +107,7 @@ DATASETS = [
     "cm_bhavcopy",          # NSE stock end of day (official open/high/low/close)
     "corporate_actions",    # NSE corporate actions with price-adjust factors
     "fo_ban",               # NSE F&O ban list
-    "spot_1min",            # Dhan 1-minute spot
+    "spot_1min",            # Dhan 1-minute spot: stocks over STOCK_YEARS, NIFTY over INDEX_YEARS
     "vix_1min",             # Dhan 1-minute India VIX, the last VIX_YEARS years
     # "futures_1min",       # Dhan 1-minute, live futures only - dropped (futures end of day is in the
                             # F&O bhavcopy, which is always downloaded)

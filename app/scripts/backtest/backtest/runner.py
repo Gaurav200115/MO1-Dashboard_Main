@@ -26,7 +26,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, charges, costs, db, open_s1, what_if
+from . import atr_stop, charges, costs, db, open_s1, relrank, what_if
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -307,6 +307,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # ATR-stop variant only: each stock's 5-minute ATR, read at the entry minute.
     atr_spec = atr_stop.in_run(strategies)
     atrs = _seed_atr(conn, day, prev, symbols, *atr_spec) if atr_spec else {}
+    # -RV5 / -RV3: the watched stocks ranked by relative volume at the signal minute (relrank.py).
+    # One book a run, so one spec.
+    rank_spec = next((st["params"]["relVolRank"] for st in strategies if st["params"].get("relVolRank")), None)
+    ranker = relrank.RelVolRank(conn, day, symbols, rank_spec["sessions"]) if rank_spec else None
     states = {(st["id"], s): initial_state(plans[st["id"]][s])
               for st in strategies for s in symbols if s in plans[st["id"]]}
 
@@ -395,10 +399,25 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 clocks[symbol].push_minute(bar)
                 if symbol in atrs:
                     atrs[symbol].push_minute(bar)
+                if ranker is not None:
+                    ranker.push(symbol, bar)
 
         def take(strategy, symbol, state, signal):
             """The checks every signal meets before it becomes a trade, and the trade itself."""
             sid = strategy["id"]
+            # -RV5 / -RV3: only a stock in the top N by relative volume, at `min` x or more.
+            rk = strategy["params"].get("relVolRank")
+            ranked = ranker.rank(symbol, minute) if rk else None
+            if rk:
+                if ranked is None:
+                    notes["rejected"]["no relative-volume history"] += 1
+                    return None
+                if ranked[0] < rk["min"]:
+                    notes["rejected"][f"relative volume under {rk['min']:g}x"] += 1
+                    return None
+                if ranked[1] > rk["top"]:
+                    notes["rejected"][f"not in the top {rk['top']} by relative volume"] += 1
+                    return None
             if len(open_positions) >= max_open:
                 notes["rejected"]["book full"] += 1
                 return None
@@ -424,6 +443,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 ledger.skip()
                 return None
 
+            if ranked is not None:
+                position.context["relVolRank"] = {"ratio": round(ranked[0], 3), "rank": ranked[1],
+                                                  "of": ranked[2], "top": rk["top"], "min": rk["min"]}
             state.trades_today += 1
             taken[sid] += 1
             open_positions.append(position)
@@ -519,6 +541,11 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
         notes["skipped"]["no at-the-money strike at the entry minute"] += 1
         return None
     strike, entry_bar = picked
+    # -P15: no cheap options - one price step is too large a share of a small premium.
+    floor = strategy["params"].get("minPremium")
+    if floor is not None and fill_price(entry_bar) < floor:
+        notes["rejected"][f"premium under Rs {floor:g}"] += 1
+        return None
     # ATR600U: a capped stop is rounded down to this contract's own price step (0.05, or 0.01 on
     # a few) now that the contract is known.
     if atr_plan is not None and atr_plan.get("capped"):
@@ -724,6 +751,8 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     ledger = Ledger(capital, lot_step, fixed_capital) if capital else None
     # Realistic costs for this run (costs.py); always reset, so one run never leaks into the next.
     costs.configure(spread_ticks)
+    # -RV5 / -RV3: volume history read fresh for every run - the downloader may have backfilled since.
+    relrank.forget(conn)
 
     for i, day in enumerate(days, 1):
         if ledger is not None:

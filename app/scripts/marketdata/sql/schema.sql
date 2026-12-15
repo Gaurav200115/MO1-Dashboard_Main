@@ -180,12 +180,16 @@ CREATE TABLE IF NOT EXISTS liquidity_rank (
     ranked_to        date,
     days             integer,
     turnover_median  numeric(20, 2),       -- rupees a day, nearest monthly expiry, ATM-3..ATM+3
+    volume_median    numeric(16, 1),       -- contracts a day on those strikes, calls + puts
     atm_oi_lots      numeric(14, 1),       -- median open interest on those strikes, calls + puts, lots
     rank             integer,              -- 1 = most liquid, among stocks that clear the OI floor
     selected         boolean NOT NULL,
     note             text,
+    rule             text,                 -- the settings that ranked the month; NULL = top 100 by turnover
     PRIMARY KEY (month, symbol)
 );
+ALTER TABLE liquidity_rank ADD COLUMN IF NOT EXISTS volume_median numeric(16, 1);   -- for databases made before it
+ALTER TABLE liquidity_rank ADD COLUMN IF NOT EXISTS rule text;
 
 -- The latest progress snapshot (the same JSON as progress/progress.json, read by the dashboard).
 CREATE TABLE IF NOT EXISTS progress (

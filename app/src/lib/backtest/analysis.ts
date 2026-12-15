@@ -51,6 +51,26 @@ export interface TradeCard {
 
 export type WhatIfRow = { label: string; nowFor: string[]; all: Stats } & Record<string, Stats | string | string[]>;
 
+/** W4: one stop x take-profit pair; each part keyed "all" + leg. */
+export interface GridCell {
+  stop: number;
+  target: number | null;
+  now: boolean;
+  full: Record<string, Stats>;
+  pick: Record<string, Stats>;
+  check: Record<string, Stats>;
+}
+
+export interface Grid {
+  stops: number[];
+  targets: (number | null)[];
+  checkFrom: string;
+  goalWinPct: number;
+  minTrades: number;
+  cells: GridCell[];
+  picks: Record<string, { bestExpectancy: number | null; bestAtGoal: number | null }>;
+}
+
 export interface DeskDay {
   day: string;
   backtest: number;
@@ -79,7 +99,13 @@ export interface AnalysisResult {
   };
   compliance: { checked: number; flagged: number };
   cards: TradeCard[];
-  whatIf: { replayed: number; notReplayed: number; legs: string[]; tables: Record<string, WhatIfRow[]> };
+  whatIf: {
+    replayed: number;
+    notReplayed: number;
+    legs: string[];
+    tables: Record<string, WhatIfRow[]>;
+    grid?: Grid | null; // absent on analyses made before 2026-12-15
+  };
   monteCarlo: {
     paths: number;
     trades: number;
