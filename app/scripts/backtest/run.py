@@ -26,6 +26,10 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups A-ATR600U C-ATR600U B-ATR600
                       ATR600U's A and C with ATR600's B, one book - one version
                       of each leg - backtest only
+    --setups A-P15 B-P15 C-P15  /  A-RV5 B-RV5 C-RV5  /  A-RV3 B-RV3 C-RV3
+                      the desk's rule with one entry filter: option premium >= Rs 15,
+                      or the stock in the day's top 5 / top 3 by relative volume
+                      (>= 1.5x) - backtest only
     --setups A-NATR2 B-NATR2 C-NATR2
                       NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2,
                       re-arm, 2 entries a day, none on expiry day - backtest only
@@ -40,6 +44,12 @@ Every command that replays takes --setups, defaulting to all of them:
     candles --day D   the stocks the desk traded on D: their whole 1-minute day (OHLC,
                       volume, 21 EMA, ATR) and each trade's option minutes - saved in
                       Mongo trade_candles, read-only on the archive
+
+    holdstudy --run R [R ...]
+                      what if we had held? each trade's stock over the next 1-3 sessions
+                      from the signal day's 15:14 close, in daily ATRs, with and without
+                      a stop, and its own option where the archive still holds it -
+                      LOGS/hold-study-<runs>/ and Mongo hold_study, read-only otherwise
 
 `levels` and `session` print and store nothing. `now`, `queue`, `daycheck` and `candles` write to
 Mongo.
@@ -310,6 +320,28 @@ def cmd_trendstudy(args):
     return 0
 
 
+# ---------------- the hold study ----------------
+
+def cmd_holdstudy(args):
+    """What finished runs' stocks did over the next 1-3 sessions (hold_study.py). Writes
+    LOGS/hold-study-<runs>/ and, unless --no-mongo, Mongo `hold_study`."""
+    from backtest import hold_study
+    results = _results()
+    mongo = results.client()
+    try:
+        mdb = results.database(mongo)
+        with archive.connect() as conn:
+            rows, skipped, total = hold_study.run(conn, mdb, args.runs)
+        text = hold_study.report(rows, skipped, total, args.runs)
+        folder = hold_study.save(rows, text, args.runs, None if args.no_mongo else mdb)
+    finally:
+        mongo.close()
+    print(text)
+    print(f"\nsaved: {folder}/trades.csv and report.txt"
+          + ("" if args.no_mongo else f"; Mongo hold_study id {hold_study._key(args.runs)}"))
+    return 0
+
+
 def cmd_candles(args):
     """The stocks the desk traded on --day: their whole 1-minute day and each trade's option
     minutes, from the archive. Saved in Mongo `trade_candles` (candles.py)."""
@@ -487,6 +519,12 @@ def main():
     p.add_argument("--to", dest="end", type=_date, default=None, help="default: today")
     p.add_argument("--no-mongo", action="store_true", help="files only, nothing written to Mongo")
     p.set_defaults(fn=cmd_trendstudy)
+
+    p = sub.add_parser("holdstudy")
+    p.add_argument("--run", dest="runs", nargs="+", required=True,
+                   help="finished backtest run id(s), as the Backtest page lists them")
+    p.add_argument("--no-mongo", action="store_true", help="files only, nothing written to Mongo")
+    p.set_defaults(fn=cmd_holdstudy)
 
     for name, fn in (("queue", cmd_queue), ("now", cmd_now)):
         p = sub.add_parser(name)

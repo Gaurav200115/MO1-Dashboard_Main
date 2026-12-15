@@ -195,6 +195,40 @@ Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not 
 - v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
   `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
 
+## Backtest-only entry filters: -P15, -RV5, -RV3 (2026-12-15)
+
+The desk's A / B / C as they trade today (long v14 / short v10), frozen at v1, each with ONE entry
+filter added (`FILTERS` in strategies.py). Exits, levels, skews, 3 open, 1 a stock a day, 13:00 and
+15:15 are the desk's. A refused signal spends its setup, like any gate refusal. One book each, never
+mixed with the desk's legs: `--setups A-P15 B-P15 C-P15`, `A-RV5 B-RV5 C-RV5`, `A-RV3 B-RV3 C-RV3`.
+
+- **-P15** - the option's premium at entry (the fill price) must be Rs 15 or more (`runner._fill`,
+  "premium under Rs 15").
+- **-RV5 / -RV3** - the stock must rank in the top 5 / top 3 of the day's watched stocks by relative
+  volume at the signal minute, at 1.5x or more (`relrank.py`): volume 09:15..signal minute today over
+  the median of the same window in the last 20 sessions. No history for the stock -> refused. Each
+  trade stores `trigger.relVolRank` {ratio, rank, of, top, min}. Earlier sessions are read once per
+  stock and day and cached for the run's connection.
+
+`tests/test_entry_filters.py`.
+
+## Hold study: what if we had held? (`run.py holdstudy --run R [R ...]`, 2026-12-15)
+
+Should some trades be kept 2-3 days beside the intraday desk? Before building a swing leg,
+`hold_study.py` measures what each trade's stock did after the signal day, read-only on both
+databases, for one or more finished runs. Everything is measured from the signal day's 15:14 close
+(C0, the swing decision point), in daily ATRs (14-session mean true range as % of the close, applied
+to the entry spot), signed + = our way: next-morning gaps, day 1-3 closes, best / worst to day 3,
+held to day 3 with a 0.5 / 1 ATR stop (a morning that opens past the stop fills at that open), and
+the trade's own option at 15:14 on each later day where the archive still holds that strike.
+Grouped by leg, side, trade result, exit reason, relative volume at entry, close strength, close vs
+entry, Friday, days to expiry, and close strength x relative volume; each with the first 2/3 of days
+(pick) against the last 1/3 (check). Skipped and counted: no daily history (an index), no minute
+bars, a split / bonus in the hold window or in the ATR / volume history, a signal day cut short in
+the archive (a later session cut short ends the horizon), and the same trade in a second run
+(counted once). A stop is "gap" only when a session's first bar opens past it. Writes `LOGS/hold-study-<runs>/trades.csv` + `report.txt` and,
+unless `--no-mongo`, Mongo `hold_study`. `tests/test_hold_study.py`.
+
 ## Realistic costs and fixed capital (dashboard "Spread" + "Fixed capital"; `--spread-ticks N --fixed-capital`)
 
 Added 2026-12-06 after the backtest-vs-live audit: the archive holds trades, not quotes, so every
@@ -310,6 +344,7 @@ python tests/test_open_s1.py     S1-0930 / S1-0945: open below P, 1-min close be
 python tests/test_daycheck.py    run.py daycheck: the desk's day against the archive
 python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
+python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessions on, from the 15:14 close
 python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```

@@ -104,6 +104,9 @@ def trade_document(position, run_id):
     # Opened below P, S1 break (open_s1.py): the day's open, P, S1, the signal close and the cutoff.
     if context.get("openS1"):
         trigger["openS1"] = dict(context["openS1"])
+    # -RV5 / -RV3: the stock's relative volume and its place among the watched stocks at the signal.
+    if context.get("relVolRank"):
+        trigger["relVolRank"] = dict(context["relVolRank"])
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
     what = None

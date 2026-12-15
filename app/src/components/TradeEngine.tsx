@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { AnalysisDoc, Group, Stats, TradeCard, WhatIfRow } from "@/lib/backtest/analysis";
+import type { AnalysisDoc, Grid, GridCell, Group, Stats, TradeCard, WhatIfRow } from "@/lib/backtest/analysis";
 
 /**
  * Trade analytics & strategy optimization engine (2026-12-11).
@@ -235,6 +235,11 @@ export default function TradeEngine() {
                 capital is not re-decided. Δ is against that leg&apos;s rule today (marked •). Few trades = treat as a hint, not a
                 change.
               </p>
+              {res.whatIf.grid ? (
+                <StopTargetGrid g={res.whatIf.grid} legs={res.whatIf.legs} />
+              ) : (
+                <p className="text-[11.5px] text-muted">W4 stop × take-profit grid: press Analyse again - this analysis was made before it existed.</p>
+              )}
               {Object.entries(res.whatIf.tables).map(([g, rows]) => (
                 <Box key={g} title={WHAT_IF_TITLES[g] ?? g}>
                   <WhatIf rows={rows} legs={res.whatIf.legs} />
@@ -418,6 +423,103 @@ function WhatIf({ rows, legs }: { rows: WhatIfRow[]; legs: string[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+const PARTS = [
+  ["full", "Whole run"],
+  ["pick", "First ⅔ (pick)"],
+  ["check", "Last ⅓ (check)"],
+] as const;
+
+function StopTargetGrid({ g, legs }: { g: Grid; legs: string[] }) {
+  const [leg, setLeg] = useState("all");
+  const [part, setPart] = useState<(typeof PARTS)[number][0]>("full");
+  const cell = (stop: number, target: number | null) => g.cells.find((c) => c.stop === stop && c.target === target)!;
+  const pair = (c: GridCell) => `stop ${c.stop}x, ${c.target == null ? "rule's own exit" : `take-profit ${c.target}u`}`;
+  const picks = g.picks[leg];
+  const line = (label: string, i: number | null | undefined, none: string) => {
+    if (i == null) return <li>{label}: {none}</li>;
+    const c = g.cells[i];
+    const f = (s: Stats) => `win ${s.winPct ?? "-"}%, ${rs(s.expectancy)} a trade (${s.trades} trades)`;
+    return (
+      <li>
+        {label}: <b>{pair(c)}</b> - first ⅔: {f(c.pick[leg])} → last ⅓: <span className={tone(c.check[leg].expectancy)}>{f(c.check[leg])}</span>
+      </li>
+    );
+  };
+  return (
+    <Box title="W4 · Stop × take-profit, every pair (stop x the trade's own stop; take-profit in u)">
+      <div className="flex flex-wrap items-center gap-3 px-3 pt-2 text-[12px]">
+        <label className="flex items-center gap-1 text-muted">
+          Leg
+          <select value={leg} onChange={(e) => setLeg(e.target.value)} className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-ink">
+            {["all", ...legs].map((l) => (
+              <option key={l} value={l}>
+                {l === "all" ? "All" : l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="flex gap-1">
+          {PARTS.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setPart(k)}
+              className={`rounded-[4px] px-2 py-1 ${part === k ? "bg-accentsoft font-semibold text-accent" : "text-ink2 hover:bg-surface2"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="px-3 pt-1 text-[11.5px] text-muted">
+        Each cell: win % and ₹ a trade after charges. Green = win ≥ {g.goalWinPct}% and profitable. • = the rule today.
+        The quantity stays the run&apos;s, so a 1.5x stop risks 1.5x the rupees; the ladder trail is unchanged. Last ⅓ starts{" "}
+        {g.checkFrom}. Under {g.minTrades} trades is faint.
+      </p>
+      <table className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr className="text-[10px] uppercase tracking-[0.08em] text-muted">
+            <th className="px-3 py-1 text-left font-bold">Stop ↓ / take-profit →</th>
+            {g.targets.map((t) => (
+              <th key={String(t)} className={TH}>
+                {t == null ? "rule's own" : `${t}u`}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {g.stops.map((s) => (
+            <tr key={s} className="border-t border-line">
+              <td className="px-3 py-1">{s}x</td>
+              {g.targets.map((t) => {
+                const c = cell(s, t);
+                const st = c[part][leg];
+                const goal = (st.winPct ?? 0) >= g.goalWinPct && (st.expectancy ?? 0) > 0;
+                const thin = st.lowSample || !st.trades;          // no trades at all: greyed too
+                return (
+                  <td key={String(t)} className={`${TD} ${goal ? "bg-pos/15" : ""} ${thin ? "text-faint" : ""}`}>
+                    <div>
+                      {st.winPct ?? "-"}%{c.now ? <span className="ml-1 text-accent">•</span> : null}
+                    </div>
+                    <div className={`text-[10.5px] ${thin ? "" : tone(st.expectancy)}`}>{rs(st.expectancy)}</div>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul className="space-y-1 px-3 py-2 text-[12px] text-ink2">
+        {line("Best ₹ a trade on the first ⅔", picks?.bestExpectancy, `none - under ${g.minTrades} trades in the first ⅔.`)}
+        {line(`Best ₹ a trade at ${g.goalWinPct}%+ win on the first ⅔`, picks?.bestAtGoal, `no pair reached ${g.goalWinPct}% with a profit on the first ⅔.`)}
+        <li className="text-muted">
+          A pair is only worth trying if it still holds on the last ⅓ - those days played no part in picking it.
+        </li>
+      </ul>
+    </Box>
   );
 }
 

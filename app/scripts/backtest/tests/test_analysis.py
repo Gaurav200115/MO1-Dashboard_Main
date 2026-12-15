@@ -171,6 +171,46 @@ check("W3: a 2x rung (Rs 1,200) never locks at +5.5 - only the break-even at cos
       row("rung", "2x")["all"]["net"] < now_net, True)
 check("W: every trade replayed", (res["whatIf"]["replayed"], res["whatIf"]["notReplayed"]), (1, 0))
 
+g = res["whatIf"]["grid"]
+cell = {(x["stop"], x["target"]): x for x in g["cells"]}
+check("W4: 5 stops x 7 targets", (len(g["cells"]), len(analysis.GRID_CELLS)), (35, 35))
+check("W4: only 1x / none is now", [k for k, x in cell.items() if x["now"]], [(1, None)])
+check("W4: now = the run's result", cell[(1, None)]["full"]["all"]["net"], now_net)
+check("W4: the 1x stop column = W1", cell[(1, 2)]["full"]["all"]["net"], row("target", "2u")["all"]["net"])
+check("W4: the no-target row = W2", cell[(0.5, None)]["full"]["A"]["net"], row("stop", "0.5x")["A"]["net"])
+check("W4: one day -> it is the check part, the pick part is empty",
+      (g["checkFrom"], cell[(1, None)]["pick"]["all"]["trades"], cell[(1, None)]["check"]["all"]["trades"]),
+      (DAY.isoformat(), 0, 1))
+check("W4: nothing picked from an empty pick part", g["picks"]["A"], {"bestExpectancy": None, "bestAtGoal": None})
+
+# grid() on its own: 60 days, 2 legs; the 0.5u target wins small often, the rule's own exit wins big rarely.
+days = [(dt.date(2026, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(60)]
+
+
+def nets(i):
+    out = []
+    for s, t in analysis.GRID_CELLS:
+        if t == 0.5:
+            net = 300 if i % 3 else -600              # 2 in 3 win: 67%, +0 a trade
+        elif t is None and s == 1:
+            net = 2400 if i % 4 == 0 else -600        # 1 in 4 wins: 25%, +150 a trade
+        else:
+            net = -100
+        out.append((net, i))
+    return out
+
+
+rows = [("A" if i % 2 else "C", d, nets(i)) for i, d in enumerate(days)]
+gg = analysis.grid(rows, ["A", "C"])
+pick = gg["picks"]["all"]
+check("W4: the split is at 2/3 of the days", gg["checkFrom"], days[40])
+check("W4: pick + check = full", gg["cells"][0]["pick"]["all"]["trades"] + gg["cells"][0]["check"]["all"]["trades"], 60)
+check("W4: best per trade on the pick part = the rule as it is",
+      analysis.GRID_CELLS[pick["bestExpectancy"]], (1, None))
+check("W4: no pair reaches 55% with a positive per trade (0.5u breaks even)", pick["bestAtGoal"], None)
+check("W4: per leg: 20 pick trades a leg is too few to pick", gg["picks"]["A"], {"bestExpectancy": None, "bestAtGoal": None})
+check("W4: no rows -> no grid", analysis.grid([], []), None)
+
 check("A3: one trade is too few for Monte Carlo", res["monteCarlo"], None)
 mc = analysis.monte_carlo([100, -50, 80, -50, -50, 120], capital=70000)
 check("A3: percentiles ordered", mc["drawdown"]["p99"] <= mc["drawdown"]["p95"] <= mc["drawdown"]["p50"] <= 0, True)
