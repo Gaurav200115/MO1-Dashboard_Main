@@ -91,9 +91,11 @@ def _wait_for_today(ctx, get=None, sleep=time.sleep, clock=None):
                 f"tomorrow evening")
             return False
         say(f"NSE's F&O bhavcopy for {today} is not out yet - checking again at {nxt:%H:%M}")
-        ctx.progress.write("running", f"Everything up to {ctx.end} is in. Waiting for NSE's file for today "
-                                      f"(checked {now:%H:%M}, next {nxt:%H:%M}, until {S.TODAY_WAIT_UNTIL})")
-        sleep((nxt - now).total_seconds())
+        note = (f"Everything up to {ctx.end} is in. Waiting for NSE's file for today "
+                f"(checked {now:%H:%M}, next {nxt:%H:%M}, until {S.TODAY_WAIT_UNTIL})")
+        while clock() < nxt:                 # a progress write every minute, so the dashboard does not
+            ctx.progress.write("running", note)   # take the wait for a stopped download (5 min silence)
+            sleep(min(60.0, (nxt - clock()).total_seconds()))
 
 
 def _compress(conn):
