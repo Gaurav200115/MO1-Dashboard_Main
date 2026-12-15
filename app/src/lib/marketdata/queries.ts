@@ -83,12 +83,17 @@ export async function monthDetail(month: string): Promise<MonthDetail> {
     industry: string | null;
     rank: number;
     turnover: number | null;
+    volume: number | null;
     atm_oi_lots: number | null;
     ranked_from: string | null;
     ranked_to: string | null;
+    rule: string | null;
     option_days: number;
   }>(
+    // volume_median and rule through to_jsonb: they arrive with the downloader's next schema update,
+    // and the page must not fail on a database that has not had it yet.
     `SELECT r.symbol, s.company_name AS company, s.industry, r.rank, r.turnover_median AS turnover,
+            (to_jsonb(r) ->> 'volume_median')::numeric AS volume, to_jsonb(r) ->> 'rule' AS rule,
             r.atm_oi_lots, r.ranked_from, r.ranked_to,
             (SELECT count(DISTINCT o.d) FROM done o
               WHERE o.dataset = 'options_1min' AND o.symbol = r.symbol AND o.d >= $1 AND o.d < $2)::int AS option_days
@@ -107,9 +112,11 @@ export async function monthDetail(month: string): Promise<MonthDetail> {
       industry: s.industry,
       rank: s.rank,
       turnover: s.turnover,
+      volume: s.volume,
       atmOiLots: s.atm_oi_lots,
       rankedFrom: s.ranked_from,
       rankedTo: s.ranked_to,
+      rule: s.rule,
       optionDays: s.option_days,
     })),
   };

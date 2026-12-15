@@ -18,13 +18,15 @@ LABELS = {
     "cm_bhavcopy": "NSE cash-market bhavcopy",
     "corporate_actions": "Corporate actions",
     "fo_ban": "F&O ban list",
-    "spot_1min": "Spot 1-minute",
+    "spot_1min": "Spot 1-minute" + (f" (stocks: last {S.STOCK_YEARS:g} years)" if S.STOCK_YEARS else ""),
     "vix_1min": f"India VIX 1-minute (last {S.VIX_YEARS} years)",
     "futures_1min": "Futures 1-minute (live contracts)",
     "index_options_1min": f"NIFTY options 1-minute with OI ({' + '.join(f'{f.lower()}ly' for f, _ in S.INDEX_EXPIRIES)}, "
-                          f"last {S.INDEX_YEARS} years)",
-    "options_1min": "Options 1-minute",
+                          f"last {S.INDEX_YEARS:g} years)",
+    "options_1min": f"Stock options 1-minute (top {S.OPTION_STOCKS} a month by {S.RANK_BY}"
+                    + (f", last {S.STOCK_YEARS:g} years)" if S.STOCK_YEARS else ")"),
 }
+STOCK_RANGE = ("cm_bhavcopy", "corporate_actions", "fo_ban", "options_1min")   # over the stocks' range
 
 
 class Progress:
@@ -38,17 +40,26 @@ class Progress:
         self.band = None
         self.vix_from = None
         self.index_from = None
+        self.stock_from = None
+        self.spot_from = None
 
     def set_plan(self, band, futures_contracts):
         ctx, n = self.ctx, len(self.ctx.sessions)
         self.band = band
         fno = sorted(ctx.fno)
+        stock = minute.stock_days(ctx)
+        self.stock_from = stock[0] if stock else None
         for name in ["fo_bhavcopy"] + [d for d in S.DATASETS if d in LABELS and d != "fo_bhavcopy"]:
-            if name in ("fo_bhavcopy", "cm_bhavcopy", "corporate_actions", "fo_ban"):
+            if name == "fo_bhavcopy":                 # the whole file: the profile's range
                 self.plan[name] = (n, ["*"], "%")
+            elif name in ("cm_bhavcopy", "corporate_actions", "fo_ban"):
+                self.plan[name] = (len(stock), ["*"], "%")
             elif name == "spot_1min":
-                syms = list(S.INDEX_SPOT) + [s for s in ctx.universe if s in ctx.security_id]
-                self.plan[name] = (len(syms) * n, syms, "1m")
+                index = minute.index_days(ctx)
+                stocks = [s for s in ctx.universe if s in ctx.security_id]
+                syms = list(S.INDEX_SPOT) + stocks
+                self.spot_from = min(index[0], stock[0]) if index and stock else self.stock_from
+                self.plan[name] = (len(S.INDEX_SPOT) * len(index) + len(stocks) * len(stock), syms, "1m")
             elif name == "vix_1min":
                 days = minute.vix_days(ctx)
                 self.vix_from = days[0]
@@ -71,9 +82,12 @@ class Progress:
             return conn.execute(
                 "SELECT count(*) FROM done d JOIN liquidity_rank r ON r.symbol = d.symbol AND r.selected "
                 "AND r.month = date_trunc('month', d.d)::date WHERE d.dataset = %s AND d.d BETWEEN %s AND %s "
-                "AND d.series LIKE %s", (name, self.ctx.start, self.ctx.end, pattern)).fetchone()[0]
-        start = (self.vix_from if name == "vix_1min"                         # VIX and NIFTY options
-                 else self.index_from if name == "index_options_1min"         # have their own ranges
+                "AND d.series LIKE %s", (name, self.stock_from or self.ctx.start, self.ctx.end, pattern)
+            ).fetchone()[0]
+        start = (self.vix_from if name == "vix_1min"                         # VIX, NIFTY options, spot
+                 else self.index_from if name == "index_options_1min"         # and the stocks' NSE files
+                 else self.spot_from if name == "spot_1min"                   # have their own ranges
+                 else self.stock_from if name in STOCK_RANGE
                  else None) or self.ctx.start
         return conn.execute(
             "SELECT count(*) FROM done WHERE dataset = %s AND d BETWEEN %s AND %s AND symbol = ANY(%s) "
@@ -138,6 +152,9 @@ class Progress:
             "currentJob": getattr(ctx, "current_job", None),
             "range": {"from": str(ctx.start) if ctx.sessions else None,
                       "to": str(ctx.end) if ctx.sessions else None, "tradingDays": len(ctx.sessions)},
+            "stockRange": ({"from": str(self.stock_from), "to": str(ctx.end),
+                            "tradingDays": len(minute.stock_days(ctx)), "years": S.STOCK_YEARS}
+                           if ctx.sessions and self.stock_from and self.stock_from < ctx.start else None),
             "window": {"from": S.RUN_WINDOW[0], "to": S.RUN_WINDOW[1], "hours": window_hours(),
                        "endsAt": end.isoformat(timespec="seconds") if now >= start else None,
                        "nextStart": next_start.isoformat(timespec="seconds")},
@@ -149,7 +166,8 @@ class Progress:
             "failedPieces": n_retrying + n_gave_up,
             "failed": {"retrying": n_retrying, "gaveUp": n_gave_up, "maxAttempts": S.MAX_ATTEMPTS,
                        "items": failed},
-            "optionStocks": {"perMonth": S.OPTION_STOCKS, "thisMonth": getattr(ctx, "option_stocks_now", None),
+            "optionStocks": {"perMonth": S.OPTION_STOCKS, "rankBy": S.RANK_BY,
+                             "thisMonth": getattr(ctx, "option_stocks_now", None),
                              "acrossRange": len(getattr(ctx, "option_days", {}) or {}),
                              "minAtmOiLots": S.MIN_ATM_OI_LOTS},
             "dhanCallsToday": db.calls_today(ctx.conn) if ctx.conn else None,

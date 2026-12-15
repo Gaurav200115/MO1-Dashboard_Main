@@ -6,9 +6,11 @@ import time
 from .. import db, nse
 from ..config import PROFILE, S, end_date, today_ist
 from ..context import say
+from .minute import stock_days
 
 PAUSE = 0.4     # seconds between NSE downloads
-INDEX_DATASET = "fo_bhavcopy_index"   # done markers of days kept with NIFTY's rows only (index_walk)
+INDEX_DATASET = "fo_bhavcopy_index"   # done markers of older days' NIFTY rows (long_walk)
+STOCK_DATASET = "fo_bhavcopy_stocks"  # done markers of older days' stock rows (long_walk)
 
 
 def fo_bhavcopy(ctx):
@@ -60,56 +62,123 @@ def fo_bhavcopy(ctx):
         + (f" (+{len(ctx.all_sessions) - len(ctx.sessions)} before it for the liquidity ranking)"
            if len(ctx.all_sessions) > len(ctx.sessions) else "")
         + f" | downloaded {fetched}, weekday holidays found {holidays}")
-    if S.INDEX_YEARS and "index_options_1min" in S.DATASETS:
-        index_walk(ctx, s)
+    if index_first(ctx) or stock_first(ctx):
+        long_walk(ctx, s)
 
 
-def index_walk(ctx, s=None):
-    """NIFTY's own range: carry the walk on back to INDEX_YEARS years before the run's last day.
-    Days before the profile's range keep only the rows of the INDEX_OPTIONS symbols (NIFTY's options
-    and futures) - all the NIFTY backtests and the expiry mapping read - so five years cost ~3,000
-    rows a day instead of the whole market. Sets ctx.index_sessions: NIFTY's trading days, oldest
-    first. Stops cleanly at the end of the run window and carries on the next night."""
+def _years_back(end, years):
+    return end - dt.timedelta(days=round(365.25 * years)) + dt.timedelta(days=1)
+
+
+def index_first(ctx):
+    """First day of NIFTY's own range (INDEX_YEARS), or None when NIFTY options are not downloaded."""
+    if not (S.INDEX_YEARS and "index_options_1min" in S.DATASETS):
+        return None
+    return _years_back(ctx.end, S.INDEX_YEARS)
+
+
+def stock_first(ctx):
+    """First day of the stocks' own range (STOCK_YEARS), or None when it is the profile's."""
+    return _years_back(ctx.end, S.STOCK_YEARS) if S.STOCK_YEARS else None
+
+
+def nearest_stock_rows(rows, d):
+    """The rows the stocks need from one day's F&O bhavcopy: every stock future, and each stock's
+    nearest-expiry options (its whole strike ladder) - the contract Dhan's expiry code 1 serves, the
+    liquidity ranking scores and the History pages show. About a third of the day's rows."""
+    near = {}
+    for r in rows:
+        if r[1] == "OPTSTK" and r[3] >= d and (r[2] not in near or r[3] < near[r[2]]):
+            near[r[2]] = r[3]
+    return [r for r in rows if r[1] == "FUTSTK" or (r[1] == "OPTSTK" and r[3] == near.get(r[2]))]
+
+
+def long_walk(ctx, s=None):
+    """Carry the walk on back past the profile's range, for the two longer ranges:
+      NIFTY's (INDEX_YEARS) - the rows of the INDEX_OPTIONS symbols (NIFTY's options and futures),
+                              done markers fo_bhavcopy_index; sets ctx.index_sessions
+      the stocks' (STOCK_YEARS) - nearest_stock_rows, done markers fo_bhavcopy_stocks; sets
+                              ctx.stock_sessions. With options on, RANK_DAYS more trading days before
+                              the range's first month, so that month can be ranked.
+    A day both ranges want is downloaded once. A day already kept for one range is downloaded again
+    only if the other still needs it. ctx.all_sessions becomes every trading day found, oldest first.
+    Stops cleanly at the end of the run window and carries on the next night."""
     conn, s = ctx.conn, s or nse.session()
-    first = ctx.end - dt.timedelta(days=round(365.25 * S.INDEX_YEARS)) + dt.timedelta(days=1)
+    ifirst, sfirst = index_first(ctx), stock_first(ctx)
+    rank = S.RANK_DAYS if sfirst and "options_1min" in S.DATASETS else 0
+    month_start = sfirst.replace(day=1) if sfirst else None
     known = ctx.all_sessions
     cal = db.calendar(conn)
-    full, part = db.done_keys(conn, "fo_bhavcopy"), db.done_keys(conn, INDEX_DATASET)
+    full = db.done_keys(conn, "fo_bhavcopy")
+    part = {INDEX_DATASET: db.done_keys(conn, INDEX_DATASET), STOCK_DATASET: db.done_keys(conn, STOCK_DATASET)}
     keep = set(S.INDEX_OPTIONS)
     older, fetched = [], 0
+    rank_found = sum(1 for x in known if month_start and x < month_start)
+
+    def wants_index(day):
+        return bool(ifirst) and day >= ifirst
+
+    def wants_stocks(day):                  # the ranking days: at most ~4 months more, should NSE lack files
+        return bool(sfirst) and (day >= sfirst or (rank_found < rank and
+                                                   day >= month_start - dt.timedelta(days=120)))
+
     d = known[0] - dt.timedelta(days=1)
-    while d >= first and not ctx.time_up():
-        if cal.get(d) is True and (("*", "", d) in full or ("*", "", d) in part):
-            older.append(d)
-        elif cal.get(d) is not False:
+    while (wants_index(d) or wants_stocks(d)) and not ctx.time_up():
+        need = [ds for ds, wanted in ((INDEX_DATASET, wants_index(d)), (STOCK_DATASET, wants_stocks(d)))
+                if wanted and ("*", "", d) not in full and ("*", "", d) not in part[ds]]
+        found = False
+        if cal.get(d) is False:
+            pass
+        elif not need:                      # kept already for every range that wants it
+            found = True
+        else:
             content, took = nse.get(s, nse.fo_url(d))
+            what = "NSE F&O bhavcopy, " + " + ".join("NIFTY rows" if ds == INDEX_DATASET else "stock rows"
+                                                    for ds in need)
             if content is None:
                 if d < today_ist():
                     db.set_calendar(conn, d, False)
-                ctx.log(INDEX_DATASET, "NSE F&O bhavcopy, NIFTY rows", str(d), 404, 0, took)
+                ctx.log(need[0], what, str(d), 404, 0, took)
             else:
-                rows = [r for r in nse.fo_rows(content, d) if r[2] in keep]
-                db.insert_rows(conn, "fo_bhavcopy", nse.FO_COLUMNS, rows)
+                rows = nse.fo_rows(content, d)
+                kept = {ds: [r for r in rows if r[2] in keep] if ds == INDEX_DATASET else nearest_stock_rows(rows, d)
+                        for ds in need}
+                for ds in need:
+                    db.insert_rows(conn, "fo_bhavcopy", nse.FO_COLUMNS, kept[ds])
+                    db.mark_done(conn, ds, "*", "", d, len(kept[ds]))
                 db.set_calendar(conn, d, True)
-                db.mark_done(conn, INDEX_DATASET, "*", "", d, len(rows))
-                ctx.log(INDEX_DATASET, "NSE F&O bhavcopy, NIFTY rows", str(d), 200, len(rows), took)
-                older.append(d)
+                ctx.log(need[0], what, str(d), 200, sum(len(kept[ds]) for ds in need), took)
                 fetched += 1
+                found = True
             conn.commit()
             time.sleep(PAUSE)
+        if found:
+            older.append(d)
+            if month_start and d < month_start:
+                rank_found += 1
         d -= dt.timedelta(days=1)
-    ctx.index_sessions = sorted(older) + [x for x in known if x >= first]
-    say(f"F&O bhavcopy, NIFTY's {S.INDEX_YEARS}-year range: {len(ctx.index_sessions)} trading days "
-        f"{ctx.index_sessions[0]} -> {ctx.index_sessions[-1]} | downloaded {fetched} older day(s)"
-        + (" - stopped for the run window, carries on next time" if d >= first else ""))
+    stopped = ctx.time_up() and (wants_index(d) or wants_stocks(d))
+    ctx.all_sessions = sorted(older) + list(known)
+    if ifirst:
+        ctx.index_sessions = [x for x in ctx.all_sessions if x >= ifirst]
+    if sfirst:
+        ctx.stock_sessions = [x for x in ctx.all_sessions if x >= sfirst]
+    spans = [f"{name} {len(days)} trading days {days[0]} -> {days[-1]}"
+             for name, days in (("NIFTY's", getattr(ctx, "index_sessions", None) if ifirst else None),
+                                ("the stocks'", getattr(ctx, "stock_sessions", None) if sfirst else None))
+             if days]
+    say(f"F&O bhavcopy, longer ranges: {'; '.join(spans)} | downloaded {fetched} older day(s)"
+        + (" - stopped for the run window, carries on next time" if stopped else ""))
 
 
-def _per_day(ctx, dataset, url_for, rows_for, table=None, columns=None, want_zip=True):
+def _per_day(ctx, dataset, url_for, rows_for, table=None, columns=None, want_zip=True, keep_older=None):
+    """Every trading day of the stocks' range (STOCK_YEARS; the profile's when that is off).
+    `keep_older`: a row filter for the days before the profile's range."""
     conn = ctx.conn
     done = db.done_keys(conn, dataset)
     gave_up = db.given_up(conn, dataset, S.MAX_ATTEMPTS)
     s, fetched, missing = nse.session(), 0, []
-    for d in ctx.sessions:
+    for d in stock_days(ctx):
         if ("*", "", d) in done or ("*", "", d) in gave_up:
             continue
         if ctx.time_up():
@@ -121,6 +190,8 @@ def _per_day(ctx, dataset, url_for, rows_for, table=None, columns=None, want_zip
             missing.append(str(d))
         else:
             rows = rows_for(content, d)
+            if keep_older and d < ctx.start:
+                rows = [r for r in rows if keep_older(r)]
             if table:
                 db.insert_rows(conn, table, columns, rows)
             db.mark_done(conn, dataset, "*", "", d, len(rows))
@@ -128,11 +199,16 @@ def _per_day(ctx, dataset, url_for, rows_for, table=None, columns=None, want_zip
             fetched += 1
         conn.commit()
         time.sleep(PAUSE)
-    say(f"{dataset}: downloaded {fetched} day(s)" + (f", NSE had no file for {missing}" if missing else ""))
+    say(f"{dataset}: downloaded {fetched} day(s)"
+        + (f", NSE had no file for {len(missing)}: {missing[:10]}{' ...' if len(missing) > 10 else ''}"
+           if missing else ""))
 
 
 def cm_bhavcopy(ctx):
-    _per_day(ctx, "cm_bhavcopy", nse.cm_url, nse.cm_rows, "cm_bhavcopy", nse.CM_COLUMNS)
+    """Before the profile's range only this run's stocks are kept (~200 rows a day instead of ~2,000)."""
+    universe = set(ctx.universe)
+    _per_day(ctx, "cm_bhavcopy", nse.cm_url, nse.cm_rows, "cm_bhavcopy", nse.CM_COLUMNS,
+             keep_older=lambda r: r[1] in universe)
 
 
 CA_COLUMNS = ["symbol", "ex_date", "purpose_key", "series", "company", "record_date", "purpose_raw", "action_type",

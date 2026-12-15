@@ -21,6 +21,8 @@ interface Progress {
   profile: string;
   currentJob: string | null;
   range: { from: string | null; to: string | null; tradingDays: number };
+  /** The stocks' own, longer range (spot, NSE files, option months) - null when it is the profile's. */
+  stockRange?: { from: string; to: string; tradingDays: number; years: number } | null;
   window: { from: string; to: string; hours?: number; endsAt: string | null; nextStart: string };
   stocks?: number;
   fnoStocks?: number;
@@ -30,7 +32,13 @@ interface Progress {
   eta: { secondsPerPiece: number; hoursLeft: number; nightsLeft: number } | null;
   failedPieces?: number;
   failed?: { retrying: number; gaveUp: number; maxAttempts: number; items: FailedPiece[] };
-  optionStocks?: { perMonth: number; thisMonth: number | null; acrossRange: number; minAtmOiLots: number };
+  optionStocks?: {
+    perMonth: number;
+    rankBy?: string;
+    thisMonth: number | null;
+    acrossRange: number;
+    minAtmOiLots: number;
+  };
   dhanCallsToday?: number | null;
 }
 
@@ -150,11 +158,19 @@ function Body({ progress: p }: { progress: Progress }) {
       </div>
 
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-[11.5px] sm:grid-cols-4">
-        <Fact
-          label="Date range"
-          value={p.range.from ? `${p.range.from} → ${p.range.to}` : "—"}
-          sub={p.range.tradingDays ? `${p.range.tradingDays} trading days` : undefined}
-        />
+        {p.stockRange ? (
+          <Fact
+            label="Date range"
+            value={`${p.stockRange.from} → ${p.stockRange.to}`}
+            sub={`${p.stockRange.tradingDays} trading days · whole F&O file for the last ${p.range.tradingDays}`}
+          />
+        ) : (
+          <Fact
+            label="Date range"
+            value={p.range.from ? `${p.range.from} → ${p.range.to}` : "—"}
+            sub={p.range.tradingDays ? `${p.range.tradingDays} trading days` : undefined}
+          />
+        )}
         <Fact
           label="Stocks"
           value={p.stocks != null ? `${p.stocks}` : "—"}
@@ -165,7 +181,7 @@ function Body({ progress: p }: { progress: Progress }) {
           value={p.optionStocks?.thisMonth != null ? `${p.optionStocks.thisMonth} this month` : "—"}
           sub={
             p.optionStocks
-              ? `top ${p.optionStocks.perMonth} by option turnover, re-chosen monthly · ${p.optionStocks.acrossRange} over the range`
+              ? `top ${p.optionStocks.perMonth} by option ${p.optionStocks.rankBy ?? "turnover"}, re-chosen monthly · ${p.optionStocks.acrossRange} over the range`
               : undefined
           }
         />

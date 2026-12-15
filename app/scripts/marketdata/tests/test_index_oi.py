@@ -261,8 +261,9 @@ db.mark_done = lambda conn, ds, sym, series, d, n: done_marks.append((ds, d, n))
 nse_daily.PAUSE = 0
 nse_daily.today_ist = lambda: dt.date(2026, 11, 30)
 
+orig_stock_years, S.STOCK_YEARS = S.STOCK_YEARS, 0   # NIFTY's range alone (the stocks': test_stock_years.py)
 wctx.stop_after = 6
-nse_daily.index_walk(wctx, s=object())
+nse_daily.long_walk(wctx, s=object())
 check("only NIFTY's rows kept before the profile's range", {r[2] for r in inserted}, {"NIFTY"})
 check("NIFTY's options and futures both", {r[1] for r in inserted}, {"OPTIDX", "FUTIDX"})
 check("its own done markers (fo_bhavcopy_index), never the full file's",
@@ -276,11 +277,12 @@ check("index_sessions: the older days found + the run's, oldest first",
 inserted.clear()
 full = WalkCtx([END])
 nse.get = lambda s, url, want_zip=True: ("zip", 0.1)
-nse_daily.index_walk(full, s=object())
+nse_daily.long_walk(full, s=object())
 check("a full walk ends 5 years back: first day no earlier than END - 5 years + 1",
       full.index_sessions[0] >= END - dt.timedelta(days=round(365.25 * 5)) + dt.timedelta(days=1), True)
 check("and reaches within a week of it", (full.index_sessions[0] - (END - dt.timedelta(days=round(365.25 * 5)))).days
       <= 7, True)
+S.STOCK_YEARS = orig_stock_years
 
 (nse.get, nse.fo_rows, db.calendar, db.done_keys, db.insert_rows, db.set_calendar, db.mark_done,
  nse_daily.PAUSE, nse_daily.today_ist) = orig_w

@@ -83,10 +83,14 @@ def spot_1min(ctx):
         index = sym in S.INDEX_SPOT
         seg, inst = ("IDX_I", "INDEX") if index else ("NSE_EQ", "EQUITY")
         # An index's spot covers NIFTY's own range (INDEX_YEARS), so the NIFTY backtests have
-        # their levels and EMA on every day the NIFTY options cover.
-        for days in pool.windows(_todo(ctx, "spot_1min", sym, "1m", index_days(ctx) if index else None),
+        # their levels and EMA on every day the NIFTY options cover; a stock's, the stocks' range.
+        for days in pool.windows(_todo(ctx, "spot_1min", sym, "1m", index_days(ctx) if index else stock_days(ctx)),
                                  SPOT_WINDOW):
             jobs.append((sym, seg, inst, ctx.security_id[sym], days))
+    # Oldest window first, so the weeks every symbol has finished can be compressed as the run goes:
+    # five years of 200 stocks is ~90 million rows, ~8 GB until compressed.
+    jobs.sort(key=lambda j: (j[4][0], j[0]))
+    starts = Counter(j[4][0] for j in jobs)
     t0 = time.monotonic()
 
     def fetch(job):
@@ -97,8 +101,15 @@ def spot_1min(ctx):
         sym = job[0]
         _handle(ctx, "spot_1min", sym, "1m", job[4], results, partial(_spot_rows, sym), "spot_1min",
                 SPOT_COLUMNS, S.WORKERS)
+        starts[job[4][0]] -= 1
 
-    pool.run(jobs, fetch, handle, S.WORKERS, stop=ctx.time_up, tick=ctx.tick)
+    def compress_finished(_pending):
+        open_starts = [d for d, n in starts.items() if n > 0]
+        if open_starts:                               # the last 8 days stay open, as in backfill._compress
+            db.compress_before(ctx.conn, "spot_1min", min(min(open_starts) - dt.timedelta(days=1),
+                                                          today_ist() - dt.timedelta(days=8)))
+
+    pool.run(jobs, fetch, handle, S.WORKERS, every=compress_finished, stop=ctx.time_up, tick=ctx.tick)
     say(f"spot 1-minute: {len(symbols)} symbols, {len(jobs)} calls planned, {time.monotonic() - t0:.0f} s")
 
 
@@ -294,7 +305,8 @@ def options_1min(ctx):
     ctx._done_cache = {}
     band = strike_band(ctx)
     flag, code = S.EXPIRY_FLAG, S.EXPIRY_CODE
-    expiry_of = _expiry_of(ctx, "OPTSTK", ctx.option_days, flag, code)
+    first = min((days[0] for days in ctx.option_days.values() if days), default=ctx.start)
+    expiry_of = _expiry_of(ctx, "OPTSTK", ctx.option_days, flag, code, start=min(first, ctx.start))
 
     jobs = []                                         # only the months a stock was among the most liquid
     for sym, sym_days in sorted(ctx.option_days.items()):
@@ -303,7 +315,9 @@ def options_1min(ctx):
                 series = f"{flag}{code}:{offset}:{opt}"
                 for days in pool.windows(_todo(ctx, "options_1min", sym, series, sym_days), S.WINDOW_DAYS):
                     jobs.append((sym, offset, opt, series, days))
-    jobs.sort(key=lambda j: (j[4][0], j[0]))          # oldest week first, so finished weeks can be compressed
+    # The profile's range first (each night's new day, so it never waits behind the older years),
+    # then the older years oldest week first, so finished weeks can be compressed as the run goes.
+    jobs.sort(key=lambda j: (j[4][0] < ctx.start, j[4][0], j[0]))
     series_days = sum(len(j[4]) for j in jobs)
     say(f"options: {len(ctx.option_days)} stocks (the most liquid, month by month) x ATM+-{band} x "
         f"{'/'.join(S.OPTION_TYPES)} = {len(_offsets(band)) * len(S.OPTION_TYPES)} series each, "
@@ -348,6 +362,12 @@ def index_days(ctx):
     """NIFTY's trading days: the last INDEX_YEARS years up to the run's last day, as the F&O
     bhavcopy's walk found them (nse_daily.fo_bhavcopy). The run's own days when it found none."""
     return getattr(ctx, "index_sessions", None) or ctx.sessions
+
+
+def stock_days(ctx):
+    """The stocks' trading days: the last STOCK_YEARS years up to the run's last day, as the F&O
+    bhavcopy's walk found them (nse_daily.long_walk). The run's own days when it found none."""
+    return getattr(ctx, "stock_sessions", None) or ctx.sessions
 
 
 def index_series(band=None):

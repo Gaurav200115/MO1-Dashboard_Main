@@ -37,9 +37,13 @@ export interface RankedStock {
   rank: number;
   /** Median daily turnover, rupees, nearest monthly expiry ATM-3..ATM+3, over the ranking days. */
   turnover: number | null;
+  /** Median daily contracts traded on the same strikes; null on months ranked before 2026-12-15. */
+  volume: number | null;
   atmOiLots: number | null;
   rankedFrom: string | null;
   rankedTo: string | null;
+  /** The settings that ranked the month, e.g. "top 60 by volume, ..."; null = top 100 by turnover. */
+  rule: string | null;
   /** Trading days of this month with option minute data. */
   optionDays: number;
 }

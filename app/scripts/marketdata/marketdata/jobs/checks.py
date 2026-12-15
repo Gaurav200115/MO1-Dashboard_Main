@@ -68,8 +68,10 @@ def run(ctx):
     per_min = {(s, t): (lo, hi) for s, t, lo, hi in _q(ctx, """
         SELECT symbol, option_type, min(n), max(n) FROM (SELECT symbol, option_type, ts, count(*) AS n FROM option_1min
             WHERE symbol = ANY(%s) AND ts >= %s AND ts < %s::date + 1 GROUP BY 1, 2, 3) x GROUP BY 1, 2""", (fno, *rng))}
-    opt_days = getattr(ctx, "option_days", {}) or {}
-    out(f"   stocks chosen by liquidity: {len(opt_days)} across the range (top {S.OPTION_STOCKS} a month, "
+    opt_days = {sym: [d for d in days if ctx.start <= d <= ctx.end]      # the report covers the profile's
+                for sym, days in (getattr(ctx, "option_days", {}) or {}).items()}   # range, not the stocks' 5 years
+    opt_days = {sym: days for sym, days in opt_days.items() if days}
+    out(f"   stocks chosen by liquidity: {len(opt_days)} across the range (top {S.OPTION_STOCKS} a month by {S.RANK_BY}, "
         f"ATM OI at least {S.MIN_ATM_OI_LOTS} lots) - see table liquidity_rank")
     for sym in sorted(opt_days):
         ce, pe = per_min.get((sym, "CE"), (0, 0)), per_min.get((sym, "PE"), (0, 0))

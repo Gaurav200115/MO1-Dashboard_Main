@@ -9,8 +9,8 @@ Downloads NIFTY 200 market data into PostgreSQL (TimescaleDB) on the VPS, every 
 | F&O bhavcopy (end of day, every contract, incl. futures EOD) | NSE | every day |
 | Cash-market bhavcopy (official daily OHLC) | NSE | every day |
 | Corporate actions, F&O ban list | NSE | every day |
-| Spot, 1-minute | Dhan | all 200 + NIFTY |
-| Options, 1-minute, monthly expiry, ATM±3, calls + puts | Dhan | the 100 most liquid F&O stocks, re-chosen every month |
+| Spot, 1-minute | Dhan | all 200 (last 5 years) + NIFTY |
+| Options, 1-minute, monthly expiry, ATM±3, calls + puts | Dhan | the 60 most traded F&O stocks (contracts), re-chosen every month, last 5 years |
 | NIFTY options, 1-minute, weekly expiry, ATM±5, calls + puts | Dhan | NIFTY, every day (for the opening-range backtest) |
 
 - **Code** lives here and is deployed with the dashboard. **Secrets and runtime files** live in
@@ -34,6 +34,36 @@ The 16:00 run now includes **today** (before, it ended at yesterday, so a day ar
   0 bars", so it is fetched again in the retry pass and the next evening
 - tests: `py -3.12 tests/test_today.py`
 
+## The stocks over 5 years, options for the top 60 by volume (2026-12-15)
+
+**The stocks' own range, `STOCK_YEARS` = 5 years** (env `MARKETDATA_STOCK_YEARS`, 0 = the profile's):
+
+- the F&O bhavcopy walk (`nse_daily.long_walk`, which also does NIFTY's range) carries on back 5
+  years; days before the profile's range keep **every stock future and each stock's nearest-expiry
+  options** (the whole ladder - what Dhan's expiry code 1 serves, the ranking scores and the History
+  pages show), ~13-23k rows a day instead of 34-68k, done markers `fo_bhavcopy_stocks`. A day kept
+  for NIFTY alone is fetched once more for the stock rows. Plus 20 trading days before the range's
+  first month, for its ranking
+- CM bhavcopy, corporate actions and the ban list cover the 5 years; older CM days keep only the
+  run's stocks
+- stock spot 1-minute covers the 5 years (~3,600 Dhan calls, 85 days a call), oldest window first,
+  compressed as it goes (5 years of 200 stocks is ~90 million rows, ~8 GB until compressed)
+- **ranking: `RANK_BY = "volume"`** - median contracts traded on the nearest monthly expiry's
+  ATM-3..ATM+3 (NSE counts contracts in both the old and the new file format - checked on
+  2021-11-15, 2024-07-05 and 2024-07-08), **top `OPTION_STOCKS` = 60**. Before 2024-07-08 NSE's file
+  has no underlying price or lot size: ATM comes from the CM close (else the nearest future's close),
+  the lot size from turnover / (contracts x (strike + premium)). Turnover is still stored
+- **a month keeps the ranking it was first given** - nothing is deleted when the settings change; the
+  months ranked before this (the year already downloaded) stay the top 100 by turnover, with their
+  options. `liquidity_rank.rule` says which settings ranked a month (NULL = the old rule)
+- stock options: the profile's range first (each night's new day never waits), then the older
+  years oldest week first
+
+Estimate, 4 older years: options ~312 million rows, **~17 GB** (59 bytes a row measured on the VPS,
+2026-12-15), ~833,000 series-days, **~25 nights**; spot ~3-4 GB; F&O + CM files ~0.5 GB.
+Survivorship: Dhan serves only instruments still trading, so older months are ranked among today's
+NIFTY 200 F&O stocks. `tests/test_stock_years.py`.
+
 ## NIFTY options with open interest, weekly + monthly, 5 years (2026-11-30)
 
 `index_options_1min` now keeps Dhan's **open interest** on every minute (`option_1min.oi`, shares;
@@ -41,7 +71,7 @@ null on rows stored before) and downloads **every expiry in `INDEX_EXPIRIES`** -
 (`WEEK1:...` series, the one the backtest trades) and the nearest monthly (`MONTH1:...`) - over
 **NIFTY's own range, `INDEX_YEARS` = 5 years**, longer than the profile's 250 days:
 
-- the F&O bhavcopy walk carries on back 5 years (`nse_daily.index_walk`); days before the profile's
+- the F&O bhavcopy walk carries on back 5 years (`nse_daily.long_walk`); days before the profile's
   range keep **only NIFTY's rows** (done markers `fo_bhavcopy_index`), ~3,000 rows a day
 - NIFTY spot 1-minute covers the same 5 years (~22 calls)
 - a day on which the monthly is the weekly (expiry week) is marked done for the monthly series

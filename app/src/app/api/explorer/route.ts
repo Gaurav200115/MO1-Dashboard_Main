@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
  * The market-data archive, read-only, for the History analysis pages.
  *
  *   GET /api/explorer?view=overview                                   months, VIX range
- *   GET /api/explorer?view=month&month=2026-09                         that month's top 100
+ *   GET /api/explorer?view=month&month=2026-09                         that month's selected stocks
  *   GET /api/explorer?view=bars&symbol=SBIN&from=..&to=..&tf=5         spot / NIFTY / INDIA VIX
  *   GET /api/explorer?view=contracts&symbol=SBIN&from=..&to=..         option contracts with minute data
  *   GET /api/explorer?view=option&symbol=..&expiry=..&strike=..&type=CE&from=..&to=..&tf=..

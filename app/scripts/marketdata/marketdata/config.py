@@ -10,7 +10,8 @@ Two folders:
            MARKETDATA_PROFILE=year (or test) in .env picks the profile without a code change.
 Extra env files can be listed in MARKETDATA_ENV_FILES (separated like PATH).
 MARKETDATA_PROFILE / MARKETDATA_DATASETS / MARKETDATA_END_DATE / MARKETDATA_TRADING_DAYS /
-MARKETDATA_RUN_WINDOW override settings.py; the shell wins over .env.
+MARKETDATA_RUN_WINDOW / MARKETDATA_INDEX_YEARS / MARKETDATA_INDEX_EXPIRIES / MARKETDATA_STOCK_YEARS
+override settings.py; the shell wins over .env.
 """
 import datetime as dt
 import importlib.util
@@ -26,7 +27,7 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 _KEYS = ("DATABASE_URL", "DHAN_CLIENT_ID", "CLIENT_ID", "DHAN_PIN", "DHAN_TOTP_SECRET", "DHAN_ACCESS_TOKEN",
          "MARKETDATA_PROFILE", "MARKETDATA_DATASETS", "MARKETDATA_END_DATE", "MARKETDATA_TRADING_DAYS",
-         "MARKETDATA_RUN_WINDOW", "MARKETDATA_INDEX_YEARS", "MARKETDATA_INDEX_EXPIRIES")
+         "MARKETDATA_RUN_WINDOW", "MARKETDATA_INDEX_YEARS", "MARKETDATA_INDEX_EXPIRIES", "MARKETDATA_STOCK_YEARS")
 
 
 def _parse_env(path):
@@ -94,12 +95,16 @@ def _load_settings():
         mod.RUN_WINDOW = tuple(ENV["MARKETDATA_RUN_WINDOW"].split("-"))
     if ENV.get("MARKETDATA_INDEX_YEARS"):           # NIFTY's range; e.g. 0.02 (about a week) for a trial
         mod.INDEX_YEARS = float(ENV["MARKETDATA_INDEX_YEARS"])
+    if ENV.get("MARKETDATA_STOCK_YEARS"):           # the stocks' range; e.g. 0.05 for a trial, 0 = the profile's
+        mod.STOCK_YEARS = float(ENV["MARKETDATA_STOCK_YEARS"])
     if ENV.get("MARKETDATA_INDEX_EXPIRIES"):        # NIFTY's contracts, e.g. "WEEK1" or "WEEK1,MONTH1"
         mod.INDEX_EXPIRIES = _expiries(ENV["MARKETDATA_INDEX_EXPIRIES"])
     if ENV.get("MARKETDATA_TRADING_DAYS"):          # a quick trial with fewer days
         mod.PROFILES[mod.PROFILE] = {**mod.PROFILES[mod.PROFILE], "trading_days": int(ENV["MARKETDATA_TRADING_DAYS"])}
     if mod.PROFILE not in mod.PROFILES:
         raise SystemExit(f"settings.py: PROFILE {mod.PROFILE!r} is not one of {list(mod.PROFILES)}")
+    if mod.RANK_BY not in ("volume", "turnover"):
+        raise SystemExit(f"settings.py: RANK_BY {mod.RANK_BY!r} is not 'volume' or 'turnover'")
     return mod
 
 
