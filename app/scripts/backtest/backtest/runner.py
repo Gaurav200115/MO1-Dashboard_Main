@@ -26,7 +26,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, charges, costs, db, open_s1, relrank, what_if
+from . import atr_stop, charges, costs, db, open_s1, relrank, sectors, what_if
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -231,7 +231,8 @@ def _seed_closes(conn, day, prev, symbols, period, interval):
     return out
 
 
-def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None):
+def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None,
+                   sector_book=None):
     """Replays one session. Returns (closed_positions, notes).
 
     `setups` limits which legs may fire, as {strategy id: {setup ids}}. Left out,
@@ -242,6 +243,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
 
     A standalone rule (open_s1.py) has a replay of its own; `selection`
     guarantees it never arrives mixed in.
+
+    `sector_book` (sectors.SectorBook) is what the -SEC filters read; run_range loads it once a run.
+    Left out by a single-session replay, it is loaded here when a strategy needs it.
     """
     # Opened below P, 1-min close below S1 (open_s1.py): stocks, its own replay.
     if strategies[0].get("replay") == "open-s1":
@@ -253,6 +257,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     prev = db.previous_trading_day(conn, day)
     if prev is None:
         return [], notes
+    if sector_book is None and sectors.needed(strategies):
+        sector_book = sectors.for_run(conn, strategies, log=log)
 
     # The NIFTY legs trade one instrument, the index's weekly options, instead of
     # the month's stock universe. Everything after the plans is the same replay.
@@ -405,6 +411,25 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         def take(strategy, symbol, state, signal):
             """The checks every signal meets before it becomes a trade, and the trade itself."""
             sid = strategy["id"]
+            # -SEC1 / -SEC2 / -SEC6: only a stock whose sector, at the PREVIOUS session's close, sat in a
+            # quadrant this side may trade (strategies.SECTOR_FILTERS). No index, or no quadrant yet: refused.
+            allowed_q = strategy["params"].get("sectorFilter")
+            sector_seen = None
+            if allowed_q:
+                side = strategy["sides"][signal.setup]
+                sector, row = sector_book.lookup(symbol, prev)
+                if sector is None:
+                    notes["rejected"]["sector has no index"] += 1
+                    return None
+                if row is None:
+                    notes["rejected"]["no sector quadrant for the day before"] += 1
+                    return None
+                if row["quadrant"] not in allowed_q[side]:
+                    notes["rejected"][f"{side.lower()} in a {row['quadrant']} sector"] += 1
+                    return None
+                sector_seen = {"sector": sector, "quadrant": row["quadrant"], "asOf": str(prev),
+                               "rsRatio": round(row["rsRatio"], 3), "rsMomentum": round(row["rsMomentum"], 3),
+                               "sessionsInQuadrant": row.get("sessionsInQuadrant")}
             # -RV5 / -RV3: only a stock in the top N by relative volume, at `min` x or more.
             rk = strategy["params"].get("relVolRank")
             ranked = ranker.rank(symbol, minute) if rk else None
@@ -443,6 +468,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 ledger.skip()
                 return None
 
+            if sector_seen is not None:
+                position.context["sector"] = sector_seen
             if ranked is not None:
                 position.context["relVolRank"] = {"ratio": round(ranked[0], 3), "rank": ranked[1],
                                                   "of": ranked[2], "top": rk["top"], "min": rk["min"]}
@@ -753,12 +780,15 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     costs.configure(spread_ticks)
     # -RV5 / -RV3: volume history read fresh for every run - the downloader may have backfilled since.
     relrank.forget(conn)
+    # -SEC1 / -SEC2 / -SEC6: the sector chain, rebuilt first if the archive has a newer day, read once.
+    # The worker passes no log; the build's two lines go to its journal instead.
+    sector_book = sectors.for_run(conn, strategies, log=log or print)
 
     for i, day in enumerate(days, 1):
         if ledger is not None:
             ledger.start_day(day)
         day_positions, notes = replay_session(conn, day, strategies, floors, log=log,
-                                              setups=chosen, ledger=ledger)
+                                              setups=chosen, ledger=ledger, sector_book=sector_book)
         if ledger is not None:
             # Anything the day's replay did not book minute by minute is booked here,
             # at the end of its day.
@@ -801,5 +831,8 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         "ledger": ledger.report() if ledger is not None else None,
         "spreadTicks": int(spread_ticks or 0),
     }
+    if sector_book is not None:
+        # Which sector chain the filter read - sectors.py rebuilds it whenever the archive moves on.
+        report["sectorData"] = {k: str(v) for k, v in (sector_book.meta or {}).items()}
     costs.configure(0)
     return positions, report

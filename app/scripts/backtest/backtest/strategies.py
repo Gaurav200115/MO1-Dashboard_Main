@@ -423,17 +423,71 @@ FILTER_VARIANTS = tuple(_filtered(base, suffix, tag, extra)
                         for suffix, tag, extra in FILTERS
                         for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA))
 
-ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
-                  BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
-                  BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                  NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
-                  OPEN_S1_0930, OPEN_S1_0945) + FILTER_VARIANTS
-STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
+# Sector filters (2026-12-16, Gaurav, after the study of the 375 paper trades: trades in stocks whose
+# sector was Lagging lost money, so trade only stocks whose sector is in the right phase). The
+# sector's quadrant is the desk's rotation (lib/sector/rotation.ts) on the chain rebuilt from the
+# archive (sectors.py), read at the close of the trading day BEFORE the trade. A stock whose sector
+# has no index (Realty, Chemicals, Telecom ... under 8 members) is skipped on both sides - his call.
+#
+#   -SEC1  long only when the sector is Leading, short only when it is Lagging
+#   -SEC2  long only when the sector is Leading, short only when it is Weakening   (his idea)
+#   -SEC6  long in any sector but a Lagging one, short in any sector
+#
+# On the desk's A/B/C (long v14 / short v10, frozen at v1 like -P15), on ATR600's A/B/C and on
+# ATR600U's A/C - each with its rule, exits and caps unchanged, ONE filter added. A refused signal
+# spends its setup, as any gate refusal does. Each variant is its own book, so it runs on its own:
+# compare it with a run of the same legs without the filter over the same dates.
+ALL_QUADRANTS = ["leading", "improving", "weakening", "lagging"]
+SECTOR_FILTERS = (
+    ("SEC1", "sector: long Leading, short Lagging", {"LONG": ["leading"], "SHORT": ["lagging"]}),
+    ("SEC2", "sector: long Leading, short Weakening", {"LONG": ["leading"], "SHORT": ["weakening"]}),
+    ("SEC6", "sector: long not Lagging, short any",
+     {"LONG": ["leading", "improving", "weakening"], "SHORT": list(ALL_QUADRANTS)}),
+)
+# (base rule, the base's book) - the book names the variant's own book: desk-sec1, atr-stop-600-sec1 ...
+SECTOR_BASES = (
+    (BREAKOUT_RETRACE_21EMA, "desk"), (BREAKDOWN_RETRACE_21EMA, "desk"),
+    (BREAKOUT_RETRACE_21EMA_ATR600, "atr-stop-600"), (BREAKDOWN_RETRACE_21EMA_ATR600, "atr-stop-600"),
+    (BREAKOUT_RETRACE_21EMA_U, "atr600-u"), (BREAKDOWN_RETRACE_21EMA_U, "atr600-u"),
+)
+
+
+def _sector_filtered(base, base_book, suffix, tag, allowed):
+    """`base` copied and frozen at version 1, with the sector filter in its params."""
+    base = copy.deepcopy(base)
+    out = {
+        "id": f"{base['id']}-{suffix.lower()}",
+        "version": 1,
+        "name": f"{base['name']} [{tag}]",
+        "backtestOnly": True,
+        "book": f"{base_book}-{suffix.lower()}",
+        "setups": [f"{s}-{suffix}" for s in base["setups"]],
+        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
+        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
+        "legs": {f"{s}-{suffix}": leg_of(base, s) for s in base["setups"]},
+        "params": dict(base["params"], sectorFilter=copy.deepcopy(allowed)),
+        "risk": base["risk"],
+    }
+    if "legRisk" in base:
+        out["legRisk"] = base["legRisk"]
+    return out
 
 
 def leg_of(strategy, setup):
     """The state-machine leg a setup runs: "A-ADR" is leg A measured with the ADR ruler."""
     return strategy.get("legs", {}).get(setup, setup)
+
+
+SECTOR_VARIANTS = tuple(_sector_filtered(base, book, suffix, tag, allowed)
+                        for suffix, tag, allowed in SECTOR_FILTERS
+                        for base, book in SECTOR_BASES)
+
+ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
+                  BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
+                  BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
+                  NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
+                  OPEN_S1_0930, OPEN_S1_0945) + FILTER_VARIANTS + SECTOR_VARIANTS
+STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
 def risk_of(strategy, setup):
@@ -478,6 +532,11 @@ def book_of(strategy):
 # with A-ATR600U would be two versions of A watching the same stocks). Each strategy still keeps
 # its own per-stock state: a stock may take an A-ATR600U and a B-ATR600 trade on the same day.
 BOOK_FAMILY = {"atr-stop-600": "atr600", "atr600-u": "atr600"}
+# The sector-filtered ATR600 / ATR600U books pair the same way, one filter at a time: A-ATR600U-SEC1 and
+# C-ATR600U-SEC1 may run with B-ATR600-SEC1.
+for _suffix, _, _ in SECTOR_FILTERS:
+    BOOK_FAMILY[f"atr-stop-600-{_suffix.lower()}"] = f"atr600-{_suffix.lower()}"
+    BOOK_FAMILY[f"atr600-u-{_suffix.lower()}"] = f"atr600-{_suffix.lower()}"
 
 
 def family_of(book):
@@ -543,9 +602,9 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3) and the NIFTY legs (-NATR2) are alternatives, "
-                         "not additions - replay each set in a run of its own (A-ATR600U / C-ATR600U may run "
-                         "with B-ATR600)")
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3, -SEC1, -SEC2, -SEC6) and the NIFTY "
+                         "legs (-NATR2) are alternatives, not additions - replay each set in a run of its own "
+                         "(A-ATR600U / C-ATR600U may run with B-ATR600, and the same with one -SEC filter)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]
         twice = sorted({leg for leg in legs if legs.count(leg) > 1})

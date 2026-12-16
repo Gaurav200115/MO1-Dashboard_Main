@@ -67,3 +67,11 @@ PROGRESS_EVERY = 1
 
 # Safety rail: refuse a range longer than this many calendar days in one run.
 MAX_RANGE_DAYS = 400
+
+# ---------------- the sector chain (backtest/sectors.py, 2026-12-16) ----------------
+#
+# Where the rebuilt sector indices start. The quadrant needs about 110 sessions of history before
+# it exists, so a chain from January 2025 has quadrants from about mid-2025 - a full year and more
+# for the -SEC1 / -SEC2 / -SEC6 runs. A trade day without a quadrant is refused, never guessed.
+# Changing this rebuilds the chain before the next run that reads it.
+SECTOR_FROM = "2025-01-01"

@@ -32,7 +32,8 @@ export interface SetupOption {
   standalone?: boolean;
   /**
    * Which book the leg trades on. A run holds exactly one: the desk's own legs
-   * ("desk"), a variant of them ("atr-stop-600", "atr600-u", "desk-p15", "desk-rv5", "desk-rv3"), NIFTY's
+   * ("desk"), a variant of them ("atr-stop-600", "atr600-u", "desk-p15", "desk-rv5", "desk-rv3", and the
+   * sector filters "desk-sec1", "atr-stop-600-sec1", "atr600-u-sec1" ... -sec2, -sec6), NIFTY's
    * ("nifty-atr2"), or a standalone rule ("open-s1").
    * Mirrors `book_of` in backtest/strategies.py.
    */
@@ -315,6 +316,76 @@ const FILTER_VARIANTS: SetupOption[] = ENTRY_FILTERS.flatMap((f) =>
   }))
 );
 
+/*
+ * Sector filters (2026-12-16): trade only stocks whose sector is in the right phase. The quadrant is
+ * the desk's rotation (lib/sector/rotation.ts) on the sector chain rebuilt from the VPS archive
+ * (backtest/sectors.py, Mongo sector_index_vps - the "Sector data (VPS)" card on this page), read at
+ * the close of the trading day before the trade. A stock whose sector has no index is skipped.
+ * On the desk's A/B/C (long v14 / short v10), ATR600's A/B/C and ATR600U's A/C, each frozen at v1
+ * with ONE filter added. Python: `SECTOR_FILTERS` / `SECTOR_BASES` in backtest/strategies.py;
+ * tests/test_sector_filter.py checks these match.
+ */
+const SECTOR_RULE =
+  "The sector's quadrant at the previous session's close, on the sector chain rebuilt from the VPS archive; a stock whose sector has no index (under 8 members) is skipped.";
+
+const SECTOR_FILTERS = [
+  {
+    suffix: "SEC1",
+    name: "sector: long Leading, short Lagging",
+    tag: "Sector · long Leading · short Lagging",
+    description: `Long only when the stock's sector is Leading, short only when it is Lagging. ${SECTOR_RULE}`,
+  },
+  {
+    suffix: "SEC2",
+    name: "sector: long Leading, short Weakening",
+    tag: "Sector · long Leading · short Weakening",
+    description: `Long only when the stock's sector is Leading, short only when it is Weakening. ${SECTOR_RULE}`,
+  },
+  {
+    suffix: "SEC6",
+    name: "sector: long not Lagging, short any",
+    tag: "Sector · long not Lagging · short any",
+    description: `Long in any sector that is not Lagging, short in any sector. ${SECTOR_RULE}`,
+  },
+];
+
+/** The books the sector filters are built on, besides the desk's own legs. */
+const SECTOR_BASE_BOOKS = ["atr-stop-600", "atr600-u"];
+
+function sectorVariants(): SetupOption[] {
+  const bases: SetupOption[] = [
+    ...DESK_LEGS.map((l) => ({
+      setup: l.leg,
+      strategy: l.strategy,
+      strategyName: l.name,
+      version: 1,
+      label: l.label,
+      side: l.side,
+      option: l.option,
+      description: "The desk's rule (long v14 / short v10).",
+      book: "desk",
+    })),
+    ...BACKTEST_ONLY.filter((s) => SECTOR_BASE_BOOKS.includes(s.book)),
+  ];
+  return SECTOR_FILTERS.flatMap((f) =>
+    bases.map((b) => ({
+      setup: `${b.setup}-${f.suffix}`,
+      strategy: `${b.strategy}-${f.suffix.toLowerCase()}`,
+      strategyName: `${b.strategyName} [${f.name}]`,
+      version: 1,
+      label: `${b.label} (${f.tag})`,
+      side: b.side,
+      option: b.option,
+      description: `${f.description} Rule: ${b.description}`,
+      backtestOnly: true,
+      book: `${b.book}-${f.suffix.toLowerCase()}`,
+      tag: f.tag,
+    }))
+  );
+}
+
+const SECTOR_VARIANTS = sectorVariants();
+
 export function listSetups(): SetupOption[] {
   const out: SetupOption[] = [];
   for (const strategy of activeStrategies()) {
@@ -333,7 +404,7 @@ export function listSetups(): SetupOption[] {
     }
   }
   out.sort((a, b) => a.setup.localeCompare(b.setup));
-  return [...out, ...BACKTEST_ONLY, ...FILTER_VARIANTS];
+  return [...out, ...BACKTEST_ONLY, ...FILTER_VARIANTS, ...SECTOR_VARIANTS];
 }
 
 /**
@@ -341,12 +412,18 @@ export function listSetups(): SetupOption[] {
  * ATR600's B - one version of each leg. Mirrors `BOOK_FAMILY` in backtest/strategies.py.
  */
 const BOOK_FAMILY: Record<string, string> = { "atr-stop-600": "atr600", "atr600-u": "atr600" };
+// The sector-filtered ATR600 / ATR600U books pair the same way, one filter at a time.
+for (const f of SECTOR_FILTERS) {
+  const s = f.suffix.toLowerCase();
+  BOOK_FAMILY[`atr-stop-600-${s}`] = `atr600-${s}`;
+  BOOK_FAMILY[`atr600-u-${s}`] = `atr600-${s}`;
+}
 
 export function bookFamily(book: string | undefined): string | undefined {
   return book == null ? book : (BOOK_FAMILY[book] ?? book);
 }
 
-/** The leg a setup runs: "A-ATR600U" is leg A. */
+/** The leg a setup runs: "A-ATR600U" is leg A, "A-ATR600U-SEC1" too. */
 export function legOf(setup: string): string {
   return setup.split("-")[0];
 }
@@ -362,7 +439,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3) and the NIFTY legs (-NATR2) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3, -SEC1, -SEC2, -SEC6) and the NIFTY legs (-NATR2) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600, and the same with one -SEC filter)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

@@ -107,6 +107,9 @@ def trade_document(position, run_id):
     # -RV5 / -RV3: the stock's relative volume and its place among the watched stocks at the signal.
     if context.get("relVolRank"):
         trigger["relVolRank"] = dict(context["relVolRank"])
+    # -SEC1 / -SEC2 / -SEC6: the stock's sector and its quadrant at the previous close (sectors.py).
+    if context.get("sector"):
+        trigger["sector"] = dict(context["sector"])
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
     what = None
