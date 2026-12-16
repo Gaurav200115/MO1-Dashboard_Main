@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArchiveCoverage, BacktestRun } from "@/lib/backtest/store";
 import { bookFamily, instrumentOf, legOf, type Instrument, type SetupOption } from "@/lib/backtest/setups";
+import SectorDataVps from "./SectorDataVps";
 
 /**
  * Asking for a backtest, watching it run, and finding one that was already run.
@@ -198,6 +199,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             note={note}
             onRun={submit}
           />
+          <SectorDataVps />
           <Runs runs={reply.runs ?? []} onOpenRun={onOpenRun} onChanged={load} />
         </div>
       )}
@@ -229,6 +231,7 @@ const PINNED_BOOKS = [
   "desk-p15",
   "desk-rv5",
   "desk-rv3",
+  ...["sec1", "sec2", "sec6"].flatMap((s) => [`desk-${s}`, `atr-stop-600-${s}`, `atr600-u-${s}`]),
 ];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [

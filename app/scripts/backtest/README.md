@@ -19,6 +19,7 @@ python run.py coverage                      what the archive actually holds
 python run.py levels  --day 2026-10-15      the overnight levels for one session
 python run.py session --day 2026-10-15      replay one session and print the trades
 python run.py daycheck --day 2026-12-09     the desk's stocks that day: its numbers vs the archive + ATR600U on them
+python run.py sectors                       rebuild the sector indices from cm_bhavcopy into Mongo (see below)
 python run.py now   --from A --to B         replay a range here and now
 python run.py queue --from A --to B         hand it to the worker instead
 python run.py recharge                      re-price every stored run's charges at today's rates
@@ -212,6 +213,42 @@ mixed with the desk's legs: `--setups A-P15 B-P15 C-P15`, `A-RV5 B-RV5 C-RV5`, `
 
 `tests/test_entry_filters.py`.
 
+## Sector data from the archive, and the sector filters -SEC1 / -SEC2 / -SEC6 (2026-12-16)
+
+**The data** (`sectors.py`, `python run.py sectors [--from D]`). The desk's sector indices rebuilt
+from the archive: the same 200 stocks and sectors (Banks split out of Financial Services; under 8
+members -> no index), free-float market-cap weights from the same screener files, the same chain and
+the same rotation (RS-Ratio / RS-Momentum, 50-session z-scores, 10-session momentum, quadrant at
+100/100) as `lib/sector/series.ts` and `lib/sector/rotation.ts`. A day's return is NSE's close over
+NSE's previous close (`cm_bhavcopy`; NSE adjusts the previous close on an ex-date, so a split is not
+a crash). From `settings.SECTOR_FROM` (2025-01-01) - quadrants exist from about mid-2025, after 108
+sessions. Stored in Mongo `sector_index_vps` (one document per date and index, with its quadrant)
+and `backtest_meta` "sector-vps" (the summary, and how closely it agrees with the live chain
+`sector_index_daily` on the days both hold). The live chain is read for that check only and never
+written. The Backtest page shows it all in the "Sector data (VPS)" card.
+
+A -SEC run rebuilds it first whenever the archive has a newer day than the stored chain (a full
+rebuild, a few seconds), so after the first `run.py sectors` nothing needs running by hand.
+
+**The filters** (`SECTOR_FILTERS` in strategies.py): the sector's quadrant at the close of the
+trading day BEFORE the trade. A stock whose sector has no index is skipped on both sides.
+
+| Filter | Long only when the sector is | Short only when the sector is |
+|---|---|---|
+| -SEC1 | Leading | Lagging |
+| -SEC2 | Leading | Weakening |
+| -SEC6 | Leading, Improving or Weakening (not Lagging) | any |
+
+On the desk's A/B/C (`A-SEC1 B-SEC1 C-SEC1`), ATR600's (`A-ATR600-SEC1 ...`) and ATR600U's A/C
+(`A-ATR600U-SEC1 C-ATR600U-SEC1`, which may run with `B-ATR600-SEC1` as the unfiltered ones do), the
+same for SEC2 and SEC6 - 24 setups, each rule frozen at v1 with the filter its only change. Each is a
+book of its own: compare a -SEC run with the same legs unfiltered over the same dates. A refused
+signal spends its setup ("long in a lagging sector", "sector has no index", "no sector quadrant for
+the day before"). Each trade stores `trigger.sector` {sector, quadrant, asOf, rsRatio, rsMomentum,
+sessionsInQuadrant}; the run's report stores which chain it read (`sectorData`).
+
+`tests/test_sector_filter.py`.
+
 ## Hold study: what if we had held? (`run.py holdstudy --run R [R ...]`, 2026-12-15)
 
 Should some trades be kept 2-3 days beside the intraday desk? Before building a swing leg,
@@ -338,6 +375,7 @@ python tests/test_costs.py       realistic costs: spread at close, step-cost gat
 python tests/test_charges.py     charges per trade and run.py recharge
 python tests/test_what_if.py     every trade under the live exit and the 1.5R break-even
 python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
+python tests/test_sector_filter.py  the sector chain from cm_bhavcopy, the quadrants, -SEC1 / -SEC2 / -SEC6
 python tests/test_desk_v13.py    the desk's v13 / v9: ATR600U on A and C (+ real pullback first), B unchanged
 python tests/test_desk_v14.py    the desk's v14 / v10: the wick rule on A's and C's break and re-break
 python tests/test_open_s1.py     S1-0930 / S1-0945: open below P, 1-min close below S1, 1:1 trail
