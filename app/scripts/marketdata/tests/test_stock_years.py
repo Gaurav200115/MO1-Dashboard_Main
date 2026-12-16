@@ -459,6 +459,14 @@ check("a purpose with a stray comma is read whole", ca["SURYAROSNI"][2], "DIV - 
 check("... and its dividend is 2.50, not 2", ca["SURYAROSNI"][10], 2.5)
 check("the next row is untouched", (ca["TCS"][2], ca["TCS"][10]), ("INTERIM DIVIDEND - RS 10 PER SHARE", 10.0))
 check("dividend 'RS 2.50' still reads", nse.parse_purpose("DIVIDEND - RS 2.50 PER SHARE")[3], 2.5)
+for label, files in (("an empty file", {"Pd010222.csv": "x\n", "Bc010222.csv": ""}),
+                     ("a file of blank lines", {"Bc010222.csv": "\r\n\r\n"}),
+                     ("no file at all", {"Pd010222.csv": "x\n"})):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n, body in files.items():
+            z.writestr(n, body)
+    check(f"corporate actions, {label}: no rows, no crash", nse.corporate_action_rows(buf.getvalue(), dt.date(2022, 2, 1)), [])
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:
