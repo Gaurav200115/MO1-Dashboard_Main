@@ -212,10 +212,13 @@ def corporate_action_rows(content, d):
     """(symbol, ex_date, purpose_key, series, company, record_date, purpose_raw, action_type,
         ratio_from, ratio_to, dividend_amount, first_seen) for equity series with an ex-date."""
     def bc(names):   # bcDDMMYYYY.csv now, BcDDMMYY.csv in older packages
-        return next(n for n in names if n.lower().startswith("bc") and n.lower().endswith(".csv"))
+        return next((n for n in names if n.lower().startswith("bc") and n.lower().endswith(".csv")), None)
     with zipfile.ZipFile(io.BytesIO(content)) as z:
-        text = z.read(bc(z.namelist())).decode("latin-1")
-    lines = [r for r in csv.reader(io.StringIO(text)) if r]
+        name = bc(z.namelist())
+        text = z.read(name).decode("latin-1") if name else ""
+    lines = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+    if not lines:        # some days' packages carry an empty file, or none: no corporate actions that day
+        return []
     head = [c.strip() for c in lines[0]]
     at, width = head.index("PURPOSE"), len(head)
     fixed = []
