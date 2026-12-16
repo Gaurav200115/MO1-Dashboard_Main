@@ -86,12 +86,25 @@ def execute(run, conn, db):
         f"{counts.get('rejected', 0)} refused")
 
 
+def end_transaction(conn):
+    """psycopg keeps a transaction open after any read until commit/rollback. Left open while the
+    worker sleeps, it holds share locks on the archive tables, and the downloader - which needs a
+    moment of exclusive access to start (schema) and to compress chunks - waits behind it for
+    hours (2026-12-16). So the worker never sleeps inside a transaction."""
+    try:
+        conn.rollback()
+    except Exception as exc:
+        log(f"could not end the archive transaction: {exc}")
+
+
 def publish_coverage(conn, db):
     """Refreshes the archive snapshot the dashboard shows beside the date pickers."""
     try:
         results.save_coverage(db, archive.archive_coverage(conn))
     except Exception as exc:                       # a snapshot is not worth failing over
         log(f"could not publish coverage: {exc}")
+    finally:
+        end_transaction(conn)
 
 
 def poll_once(conn, db):
@@ -155,12 +168,14 @@ def main():
                     # plenty and keeps the poll loop cheap.
                     if idle % max(1, 3600 // S.POLL_SECONDS) == 0:
                         publish_coverage(conn, db)
+                    end_transaction(conn)
                     time.sleep(S.POLL_SECONDS)
             except KeyboardInterrupt:
                 log("stopped")
                 return 0
             except Exception as exc:
                 log(f"worker error: {exc}")
+                end_transaction(conn)
                 time.sleep(S.POLL_SECONDS)
 
 

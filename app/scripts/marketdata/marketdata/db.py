@@ -12,9 +12,28 @@ def connect():
     return psycopg.connect(need("DATABASE_URL"))
 
 
-def init_schema(conn):
-    conn.execute(SCHEMA.read_text(encoding="utf-8"))
-    conn.commit()
+class SchemaLocked(Exception):
+    """Another session holds the archive tables, so the schema script could not take its locks."""
+
+
+def init_schema(conn, wait="2min"):
+    """The schema script's ALTER TABLEs need a moment of exclusive access, even when there is nothing
+    to add. A session left idle in a transaction blocks that for as long as it stays open (the backtest
+    worker, 2026-12-16: hours, silently) - so wait at most `wait`, then say who is in the way."""
+    conn.execute(f"SET LOCAL lock_timeout = '{wait}'")   # this transaction only: ends with it
+    try:
+        conn.execute(SCHEMA.read_text(encoding="utf-8"))
+        conn.commit()
+    except psycopg.errors.LockNotAvailable:
+        conn.rollback()
+        holders = conn.execute(
+            "SELECT pid, coalesce(nullif(application_name, ''), usename), state, "
+            "date_trunc('second', now() - xact_start) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL "
+            "ORDER BY xact_start").fetchall()
+        conn.rollback()
+        raise SchemaLocked("; ".join(f"pid {p} ({who}, {state}, transaction open {age})"
+                                     for p, who, state, age in holders) or "unknown") from None
 
 
 def insert_rows(conn, table, columns, rows, fill=None, key=None):
