@@ -114,7 +114,14 @@ def main():
         return
     run_id = f"{S.PROFILE}-{now:%Y%m%d-%H%M%S}"
     conn = db.connect()
-    db.init_schema(conn)
+    try:
+        db.init_schema(conn)
+    except db.SchemaLocked as e:              # systemd starts it again in 5 minutes
+        say(f"STOPPED - another session holds the archive tables: {e}")
+        progress.write_waiting("Waiting for another program to let go of the archive tables "
+                               "(usually the backtest worker) - retrying every 5 minutes")
+        conn.close()
+        sys.exit(3)
     if not conn.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_ID,)).fetchone()[0]:
         say("another backfill is already running - exiting")
         return
