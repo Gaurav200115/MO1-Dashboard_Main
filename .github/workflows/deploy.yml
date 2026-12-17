@@ -55,5 +55,19 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
 
+      # Up to 5 tries, 20 s each to connect. Deploys on 11 and 12 Dec 2026 failed once with an SSH
+      # timeout and passed on a re-run, so a dropped connection is retried here instead of failing
+      # the job after ssh's own ~2 minute wait. Exit code 255 is ssh failing to connect; any other
+      # code is deploy.sh's own result and is returned at once, never retried.
       - name: Run ~/deploy.sh on the VPS
-        run: ssh -i ~/.ssh/deploy_key ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            code=0
+            ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+                -i ~/.ssh/deploy_key ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} || code=$?
+            if [ "$code" -ne 255 ]; then exit "$code"; fi
+            echo "Attempt $attempt: could not reach the VPS (ssh exit 255)."
+            if [ "$attempt" -lt 5 ]; then sleep 30; fi
+          done
+          echo "The VPS did not answer on port 22 in 5 tries - check that it is up and that its firewall / fail2ban is not dropping GitHub's runners."
+          exit 1
