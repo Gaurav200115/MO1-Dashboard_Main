@@ -1,26 +1,33 @@
 import type { Metadata } from "next";
-import { Archivo, IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const archivo = Archivo({
-  subsets: ["latin"],
-  weight: ["600", "700", "800"],
+// The fonts live in ./fonts (latin subset, from Google Fonts) instead of
+// next/font/google, so a build never depends on reaching Google. On 17 Dec 2026
+// Google started serving IBM Plex Sans from URLs with no file extension, which
+// crashes next/font/google in Next 15.5 and broke every build. Archivo and Plex
+// Sans are variable fonts: one file carries every weight.
+const archivo = localFont({
+  src: [{ path: "./fonts/archivo-var.woff2", weight: "600 800", style: "normal" }],
   variable: "--font-archivo",
   display: "swap",
 });
 
-const plexSans = IBM_Plex_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const plexSans = localFont({
+  src: [{ path: "./fonts/plex-sans-var.woff2", weight: "400 600", style: "normal" }],
   variable: "--font-plex-sans",
   display: "swap",
 });
 
-const plexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const plexMono = localFont({
+  src: [
+    { path: "./fonts/plex-mono-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/plex-mono-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/plex-mono-600.woff2", weight: "600", style: "normal" },
+  ],
   variable: "--font-plex-mono",
   display: "swap",
+  adjustFontFallback: false,
 });
 
 export const metadata: Metadata = {
