@@ -223,7 +223,10 @@ the same rotation (RS-Ratio / RS-Momentum, 50-session z-scores, 10-session momen
 NSE's previous close (`cm_bhavcopy`; NSE adjusts the previous close on an ex-date, so a split is not
 a crash). Exactly the last year (`settings.SECTOR_WINDOW_DAYS` = 365), rolling: it ends on the
 archive's latest day and every rebuild drops the days that fall out. The quadrant needs 108 sessions
-of history, so only about the last 7 months carry one - a -SEC trade before that is refused. Stored in Mongo `sector_index_vps` (one document per date and index, with its quadrant)
+of history, so only about the last 7 months carry one. A -SEC run covers only those sessions (2026-12-17):
+the runner replays just the days whose previous close has a quadrant (`sector_days` in runner.py, the
+report's `sectorData.replayedFrom/To`), the API moves an earlier start up to the first of them, and
+the Backtest page fills in those dates when a -SEC leg is picked. Stored in Mongo `sector_index_vps` (one document per date and index, with its quadrant)
 and `backtest_meta` "sector-vps" (the summary, and how closely it agrees with the live chain
 `sector_index_daily` on the days both hold). The live chain is read for that check only and never
 written. The Backtest page shows it all in the "Sector data (VPS)" card.

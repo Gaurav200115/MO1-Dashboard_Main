@@ -449,6 +449,11 @@ export function mixError(setupIds: string[]): string | null {
   return null;
 }
 
+/** A leg with a sector filter (-SEC1 / -SEC2 / -SEC6): its run covers only the sector data's window. */
+export function isSectorSetup(id: string): boolean {
+  return SECTOR_VARIANTS.some((s) => s.setup === id);
+}
+
 export function isKnownSetup(id: string): boolean {
   return listSetups().some((s) => s.setup === id);
 }

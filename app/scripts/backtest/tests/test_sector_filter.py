@@ -10,6 +10,7 @@
     refused, the quadrant read at the PREVIOUS session, the sector stored on the trade
   - the variants: the base rule + the filter, v1, own books, the ATR600 family pairing,
     setups.ts lists all 24
+  - a sector run replays only sessions whose previous close has a quadrant (2026-12-17)
 
     py -3.12 tests/test_sector_filter.py
 """
@@ -409,6 +410,25 @@ check("setups.ts pairs the -SEC ATR600 / ATR600U books as Python does",
       (True, True))
 check("runner reads the book once a run", "sector_book = sectors.for_run(conn, strategies, log=log or print)" in
       (Path(__file__).resolve().parents[1] / "backtest" / "runner.py").read_text(encoding="utf-8"), True)
+
+# ---------------- a sector run covers the sector data's window only ----------------
+
+from backtest import runner as R
+
+_d = [dt.date(2026, 5, 25) + dt.timedelta(days=i) for i in range(6)]      # six sessions, calendar-free
+_book = X.SectorBook({"TCS": "Information Technology"},
+                     {(str(_d[1]), "Information Technology"): {"quadrant": "leading"},
+                      (str(_d[2]), "Information Technology"): {"quadrant": "leading"},
+                      (str(_d[3]), "Information Technology"): {"quadrant": "lagging"}})
+_real_prev = R.db.previous_trading_day
+try:
+    R.db.previous_trading_day = lambda conn, day: day - dt.timedelta(days=1)
+    check("only sessions after a quadrant close are replayed", R.sector_days(None, _d, _book), _d[2:5])
+    check("a range wholly before the quadrants: nothing", R.sector_days(None, _d[:2], _book), [])
+    check("an empty range stays empty", R.sector_days(None, [], _book), [])
+finally:
+    R.db.previous_trading_day = _real_prev
+check("quadrant dates", sorted(_book.quadrant_dates()), [str(x) for x in _d[1:4]])
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:

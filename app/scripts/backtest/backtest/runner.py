@@ -754,6 +754,21 @@ def summarise(positions):
     }
 
 
+def sector_days(conn, days, sector_book):
+    """The sessions of `days` whose previous trading day has a sector quadrant - the only ones a
+    sector filter can trade (it reads the quadrant at the close before)."""
+    if not days:
+        return []
+    ready = sector_book.quadrant_dates()
+    kept = []
+    prev = db.previous_trading_day(conn, days[0])
+    for day in days:
+        if prev is not None and str(prev) in ready:
+            kept.append(day)
+        prev = day
+    return kept
+
+
 def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None,
               lot_step=None, spread_ticks=0, fixed_capital=False):
     """Replays every trading day in [start, end]. Returns (positions, report).
@@ -764,7 +779,18 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     """
     strategy_ids, chosen = selection(setup_ids)
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
+    # -SEC1 / -SEC2 / -SEC6: the sector chain, rebuilt first if the archive has a newer day, read once.
+    # The worker passes no log; the build's two lines go to its journal instead.
+    sector_book = sectors.for_run(conn, strategies, log=log or print)
     days = db.trading_days(conn, start, end)
+    if sector_book is not None:
+        # A sector run covers only the sector data's own window (one year, 2026-12-17): a session
+        # before its first quadrant could only refuse every signal, so it is not replayed at all.
+        days = sector_days(conn, days, sector_book)
+        if not days:
+            raise SystemExit(f"no session between {start} and {end} has a sector quadrant the day before "
+                             f"(sector data: quadrants {sector_book.meta.get('quadrantsFrom')} to "
+                             f"{sector_book.meta.get('to')})")
     if not days:
         raise SystemExit(f"no trading days between {start} and {end}")
 
@@ -780,9 +806,6 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     costs.configure(spread_ticks)
     # -RV5 / -RV3: volume history read fresh for every run - the downloader may have backfilled since.
     relrank.forget(conn)
-    # -SEC1 / -SEC2 / -SEC6: the sector chain, rebuilt first if the archive has a newer day, read once.
-    # The worker passes no log; the build's two lines go to its journal instead.
-    sector_book = sectors.for_run(conn, strategies, log=log or print)
 
     for i, day in enumerate(days, 1):
         if ledger is not None:
@@ -834,5 +857,8 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     if sector_book is not None:
         # Which sector chain the filter read - sectors.py rebuilds it whenever the archive moves on.
         report["sectorData"] = {k: str(v) for k, v in (sector_book.meta or {}).items()}
+        # The sessions actually replayed: the asked range cut to the sector data's window.
+        report["sectorData"]["replayedFrom"] = str(days[0])
+        report["sectorData"]["replayedTo"] = str(days[-1])
     costs.configure(0)
     return positions, report

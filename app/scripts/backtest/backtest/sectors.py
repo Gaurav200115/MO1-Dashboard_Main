@@ -478,6 +478,10 @@ class SectorBook:
         self.quadrants = dict(quadrants)                  # (date str, sector) -> stored row
         self.meta = meta or {}
 
+    def quadrant_dates(self):
+        """The closes that carry a quadrant: a session can trade only when the close before it is one."""
+        return {d for d, _ in self.quadrants}
+
     def lookup(self, symbol, as_of):
         """(sector or None, row or None) for `symbol` at the close of `as_of`."""
         sector = self.sector_of.get(symbol)
