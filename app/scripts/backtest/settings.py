@@ -70,8 +70,10 @@ MAX_RANGE_DAYS = 400
 
 # ---------------- the sector chain (backtest/sectors.py, 2026-12-16) ----------------
 #
-# Where the rebuilt sector indices start. The quadrant needs about 110 sessions of history before
-# it exists, so a chain from January 2025 has quadrants from about mid-2025 - a full year and more
-# for the -SEC1 / -SEC2 / -SEC6 runs. A trade day without a quadrant is refused, never guessed.
-# Changing this rebuilds the chain before the next run that reads it.
-SECTOR_FROM = "2025-01-01"
+# How much the rebuilt sector chain holds: exactly the last year, rolling - Gaurav, 2026-12-17 ("the
+# backtest would only be on one year of data"). The window ends on the archive's latest day and starts
+# this many calendar days before it; every rebuild moves it forward and drops the days that fall out.
+# The quadrant needs 108 sessions of history before it exists, so only about the last 7 months of
+# the year carry one: a -SEC trade on an earlier day is refused ("no sector quadrant for the day
+# before"), never guessed. Changing this rebuilds the chain before the next run that reads it.
+SECTOR_WINDOW_DAYS = 365
