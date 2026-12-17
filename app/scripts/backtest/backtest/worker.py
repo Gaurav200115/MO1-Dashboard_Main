@@ -141,6 +141,14 @@ def main():
     results.ensure_indexes(db)
     # One worker: an analysis left "running" was cut off by a restart - queue it again.
     db[analysis.ANALYSIS].update_many({"status": "running"}, {"$set": {"status": "queued"}})
+    # The same for a backtest run (2026-12-17): the auto-deploy restarts this worker when the backtest
+    # code changes, and a run it cut off would otherwise sit at "running" for ever. It replays from
+    # the start; its trades are upserted by id, so nothing is doubled. (A foreground `run.py now` on
+    # the VPS at that very moment would be queued too - harmless, it is the same run.)
+    stranded = db[results.RUNS].update_many({"status": "running"},
+                                            {"$set": {"status": "queued", "error": None}}).modified_count
+    if stranded:
+        log(f"queued again {stranded} run(s) cut off by the last restart")
 
     with archive.connect() as conn:
         publish_coverage(conn, db)

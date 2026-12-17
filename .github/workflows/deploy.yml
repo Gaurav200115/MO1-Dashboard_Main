@@ -1,11 +1,17 @@
-# Build check on every PR into main; build + deploy to the Hostinger VPS on
-# every push to main, or by hand from the Actions tab ("Run workflow").
+# Build check on every PR into main and every push to main.
 #
-# The deploy itself is ~/deploy.sh on the VPS. The SSH key in VPS_SSH_KEY is
-# pinned to that script in the VPS's authorized_keys, so it can trigger a
-# deploy and nothing else.
+# The deploy is no longer done from here (2026-12-17). GitHub's runners stopped reaching the VPS on
+# port 22 from 16 Dec 2026 - connection timed out on every try, 5 tries a run - while the VPS was
+# fine: sshd on :22, firewalld open, fail2ban banning nobody, reachable from a home PC, and no
+# Hostinger firewall. The block is upstream of the VPS. So the VPS deploys itself instead:
+# app/scripts/autodeploy (mo1-autodeploy.timer) looks at origin/main every 2 minutes and runs
+# ~/deploy.sh when there is a new commit - an outgoing fetch that no inbound filter can stop.
+#
+# This build check still runs first on every PR, so a commit that does not build is caught before
+# it is merged - and so before the VPS ever picks it up. The VPS_SSH_KEY / VPS_HOST / VPS_USER /
+# VPS_KNOWN_HOSTS secrets are no longer read and can be deleted.
 
-name: Deploy to VPS
+name: Build check
 
 on:
   push:
@@ -14,16 +20,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Never run two deploys at once; a second push waits for the first to finish.
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
-
 jobs:
   build:
     name: Build check
     # Pinned rather than ubuntu-latest, which GitHub is moving to Ubuntu 26.04
-    # (Oct-Nov 2026). Move both jobs to ubuntu-26.04 deliberately when ready.
+    # (Oct-Nov 2026). Move to ubuntu-26.04 deliberately when ready.
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -41,33 +42,3 @@ jobs:
 
       - run: npm ci
       - run: npm run build
-
-  deploy:
-    name: Deploy
-    needs: build
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Set up SSH
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-
-      # Up to 5 tries, 20 s each to connect. Deploys on 11 and 12 Dec 2026 failed once with an SSH
-      # timeout and passed on a re-run, so a dropped connection is retried here instead of failing
-      # the job after ssh's own ~2 minute wait. Exit code 255 is ssh failing to connect; any other
-      # code is deploy.sh's own result and is returned at once, never retried.
-      - name: Run ~/deploy.sh on the VPS
-        run: |
-          for attempt in 1 2 3 4 5; do
-            code=0
-            ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
-                -i ~/.ssh/deploy_key ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} || code=$?
-            if [ "$code" -ne 255 ]; then exit "$code"; fi
-            echo "Attempt $attempt: could not reach the VPS (ssh exit 255)."
-            if [ "$attempt" -lt 5 ]; then sleep 30; fi
-          done
-          echo "The VPS did not answer on port 22 in 5 tries - check that it is up and that its firewall / fail2ban is not dropping GitHub's runners."
-          exit 1
