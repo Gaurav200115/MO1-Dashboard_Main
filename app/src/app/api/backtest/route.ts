@@ -12,7 +12,8 @@ import {
   readCoverage,
   runTrades,
 } from "@/lib/backtest/store";
-import { isKnownSetup, listSetups, mixError, strategiesFor } from "@/lib/backtest/setups";
+import { isKnownSetup, isSectorSetup, listSetups, mixError, strategiesFor } from "@/lib/backtest/setups";
+import { readSectorWindow } from "@/lib/backtest/sectors";
 import { deleteRunNotes } from "@/lib/strategy/notes";
 import { deleteAnalysis } from "@/lib/backtest/analysis";
 
@@ -52,8 +53,8 @@ export async function GET(request: NextRequest) {
       return ok({ runs: await listRuns(50, { status: 1, setups: 1, from: 1, to: 1, capitalRupees: 1 }) });
     }
 
-    const [runs, coverage] = await Promise.all([listRuns(), readCoverage()]);
-    return ok({ runs, coverage, setups: listSetups() });
+    const [runs, coverage, sectorWindow] = await Promise.all([listRuns(), readCoverage(), readSectorWindow()]);
+    return ok({ runs, coverage, sectorWindow, setups: listSetups() });
   } catch (err) {
     return NextResponse.json(
       { configured: isConfigured(), error: mongoMessage(err) },
@@ -86,7 +87,7 @@ export async function POST(request: NextRequest) {
   }
 
   const ids = Array.isArray(body.setups) ? body.setups.map(String) : [];
-  const from = typeof body.from === "string" ? body.from.trim() : "";
+  let from = typeof body.from === "string" ? body.from.trim() : "";
   const to = typeof body.to === "string" ? body.to.trim() : "";
   // The capital ledger's starting amount; absent or empty means no ledger.
   const capital =
@@ -112,6 +113,30 @@ export async function POST(request: NextRequest) {
   }
   if (capital !== null && (!Number.isFinite(capital) || capital < 1000 || capital > 100_000_000)) {
     return NextResponse.json({ error: "capital must be between ₹1,000 and ₹10 crore" }, { status: 400 });
+  }
+
+  // A sector run covers the sector data's one year only (2026-12-17): before its first quadrant every
+  // signal would be refused, so the start moves up to it. The worker cuts the range again itself.
+  if (ids.some(isSectorSetup)) {
+    let window;
+    try {
+      window = await readSectorWindow();
+    } catch (err) {
+      return NextResponse.json({ error: mongoMessage(err) }, { status: 502 });
+    }
+    if (!window) {
+      return NextResponse.json(
+        { error: "no sector data yet: run `python run.py sectors` on the VPS first" },
+        { status: 400 }
+      );
+    }
+    if (from < window.from) from = window.from;
+    if (from > to) {
+      return NextResponse.json(
+        { error: `a sector run can start ${window.from} at the earliest (sector quadrants from ${window.quadrantsFrom})` },
+        { status: 400 }
+      );
+    }
   }
 
   try {

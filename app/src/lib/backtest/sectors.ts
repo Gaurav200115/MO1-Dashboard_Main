@@ -90,6 +90,38 @@ function isoWeek(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * The dates a sector run can cover (2026-12-17). The sector data is the last year only, and a filter
+ * reads the quadrant at the close before the session, so the first session that can trade is the
+ * one after `quadrantsFrom`. `from` is the calendar day after it - the worker skips a holiday itself.
+ * `to` is the sector data's last close; the session after it still reads that close.
+ */
+export interface SectorWindow {
+  quadrantsFrom: string;
+  from: string;
+  to: string;
+  dataFrom: string;
+}
+
+export async function readSectorWindow(): Promise<SectorWindow | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const meta = (await db
+    .collection(META)
+    .findOne({ _id: META_ID as never }, { projection: { quadrantsFrom: 1, from: 1, to: 1 } })) as unknown as
+    | { quadrantsFrom?: string | null; from?: string; to?: string }
+    | null;
+  if (!meta?.quadrantsFrom || !meta.to || !meta.from) return null;
+  const next = new Date(`${meta.quadrantsFrom}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return {
+    quadrantsFrom: String(meta.quadrantsFrom),
+    from: next.toISOString().slice(0, 10),
+    to: String(meta.to),
+    dataFrom: String(meta.from),
+  };
+}
+
 export async function readVpsSectors(date?: string | null): Promise<VpsSectorView> {
   const db = await getDb();
   const empty: VpsSectorView = { meta: null, dates: [], date: null, rows: [], map: { dates: [], sectors: {} } };

@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArchiveCoverage, BacktestRun } from "@/lib/backtest/store";
-import { bookFamily, instrumentOf, legOf, type Instrument, type SetupOption } from "@/lib/backtest/setups";
+import {
+  bookFamily,
+  instrumentOf,
+  isSectorSetup,
+  legOf,
+  type Instrument,
+  type SetupOption,
+} from "@/lib/backtest/setups";
+import type { SectorWindow } from "@/lib/backtest/sectors";
 import SectorDataVps from "./SectorDataVps";
 
 /**
@@ -24,6 +32,8 @@ interface Reply {
   configured: boolean;
   runs?: BacktestRun[];
   coverage?: { coverage: ArchiveCoverage; updatedAt: string } | null;
+  /** The dates a -SEC run can cover: the sector data's one year, from its first quadrant. */
+  sectorWindow?: SectorWindow | null;
   setups?: SetupOption[];
   error?: string;
 }
@@ -109,16 +119,31 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   // A NIFTY run reads NIFTY's options, so its dates are bounded by those.
   const nifty = instrument === "NIFTY";
   const options = (nifty ? coverage?.indexOptions : coverage?.options) ?? null;
+  // A -SEC run covers the sector data's one year only (2026-12-17): its dates start at the first
+  // session with a quadrant the day before, not at the start of the option archive.
+  const sectorWindow = reply?.sectorWindow ?? null;
+  const sectorRun = picked.some(isSectorSetup);
+  const range = useMemo(() => {
+    if (!options) return null;
+    if (!sectorRun || !sectorWindow) return { from: options.from, to: options.to };
+    return { from: sectorWindow.from > options.from ? sectorWindow.from : options.from, to: options.to };
+  }, [options, sectorRun, sectorWindow]);
+
+  // Picking or dropping the sector legs starts that run's own default dates.
+  useEffect(() => {
+    setFrom("");
+    setTo("");
+  }, [sectorRun]);
 
   useEffect(() => {
-    if (options && !from && !to) {
-      setFrom(options.from);
-      setTo(options.to);
+    if (range && !from && !to) {
+      setFrom(range.from);
+      setTo(range.to);
     }
-  }, [options, from, to]);
+  }, [range, from, to]);
 
   const outOfRange =
-    options && from && to && (from < options.from || to > options.to);
+    range && from && to && (from < range.from || to > range.to);
 
   async function submit() {
     setBusy(true);
@@ -139,12 +164,14 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      const cut = body.run?.from && body.run.from !== from ? `Start moved to ${body.run.from}, the sector data's first quadrant. ` : "";
       setNote(
-        body.created
+        cut +
+        (body.created
           ? "Queued. The worker picks it up within half a minute."
           : body.run?.status === "done"
             ? "Already run — its result is below."
-            : `Already ${body.run?.status}.`
+            : `Already ${body.run?.status}.`)
       );
       await load();
     } catch (err) {
@@ -194,6 +221,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             fixedCapital={fixedCapital}
             onFixedCapital={setFixedCapital}
             coverage={coverage}
+            sectorWindow={sectorRun ? sectorWindow : null}
+            sectorRun={sectorRun}
             outOfRange={!!outOfRange}
             busy={busy}
             note={note}
@@ -258,6 +287,8 @@ function Ask({
   fixedCapital,
   onFixedCapital,
   coverage,
+  sectorWindow,
+  sectorRun,
   outOfRange,
   busy,
   note,
@@ -281,6 +312,8 @@ function Ask({
   fixedCapital: boolean;
   onFixedCapital: (v: boolean) => void;
   coverage: ArchiveCoverage | null;
+  sectorWindow: SectorWindow | null;
+  sectorRun: boolean;
   outOfRange: boolean;
   busy: boolean;
   note: string | null;
@@ -500,6 +533,21 @@ function Ask({
       ) : (
         <Coverage coverage={coverage} outOfRange={outOfRange} />
       )}
+      {sectorRun ? (
+        <p className={`mt-1 text-[11.5px] ${outOfRange ? "text-neg" : "text-muted"}`}>
+          {sectorWindow ? (
+            <>
+              Sector legs: the sector data covers the last year (
+              <span className="font-mono">{sectorWindow.dataFrom}</span> to{" "}
+              <span className="font-mono">{sectorWindow.to}</span>), with quadrants from{" "}
+              <span className="font-mono">{sectorWindow.quadrantsFrom}</span>, so the run starts{" "}
+              <span className="font-mono">{sectorWindow.from}</span>. An earlier start is moved up to it.
+            </>
+          ) : (
+            <>No sector data yet: run <span className="font-mono">python run.py sectors</span> on the VPS first.</>
+          )}
+        </p>
+      ) : null}
       {picked.length === 1 && !nifty ? (
         <p className="mt-2 text-[11.5px] text-muted">
           One leg on its own gets all three position slots. Run together, the legs compete for
