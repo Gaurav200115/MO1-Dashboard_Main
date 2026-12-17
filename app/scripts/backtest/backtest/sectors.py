@@ -31,7 +31,8 @@ have known before the open.
 
 Stored in Mongo `sector_index_vps`, one document per (date, sector), and a summary in
 `backtest_meta` under "sector-vps" - including how closely this chain agrees with the live one
-over the days both cover. Every build is a full rebuild from SECTOR_FROM: a few seconds, and it can
+over the days both cover. Every build is a full rebuild of the last SECTOR_WINDOW_DAYS (one year) up to
+the archive's latest day: a few seconds, and it can
 never leave a chain with a hole in it.
 """
 import datetime as dt
@@ -49,7 +50,7 @@ LIVE_COLLECTION = "sector_index_daily"
 META = "backtest_meta"
 META_ID = "sector-vps"
 # Bump when the method changes, so every stored chain is rebuilt before a run reads it.
-BUILD_VERSION = 1
+BUILD_VERSION = 2                        # v2 (2026-12-17): the rolling one-year window
 
 BENCHMARK = "Nifty 200"
 BASE_LEVEL = 1000.0
@@ -379,21 +380,23 @@ def _mongo():
     return client, results.database(client)
 
 
-def default_start():
-    return dt.date.fromisoformat(S.SECTOR_FROM)
-
-
 def latest_bhavcopy(conn):
     row = conn.execute("SELECT max(trade_date) FROM cm_bhavcopy WHERE series = 'EQ'").fetchone()
     return row[0] if row else None
 
 
-def build(conn, database, start=None, end=None, log=print):
-    """Rebuilds the whole chain from `start` and stores it. Returns the stored summary."""
-    start = start or default_start()
-    end = end or latest_bhavcopy(conn)
+def window_start(end):
+    """The first calendar day of the one-year window that ends on `end`."""
+    return end - dt.timedelta(days=S.SECTOR_WINDOW_DAYS)
+
+
+def build(conn, database, log=print):
+    """Rebuilds the last year of the chain, up to the archive's latest day, and stores it - dropping
+    every stored day that has fallen out of the window. Returns the stored summary."""
+    end = latest_bhavcopy(conn)
     if end is None:
         raise SystemExit("cm_bhavcopy is empty - nothing to build the sectors from")
+    start = window_start(end)
     members, floats = load_universe()
     by_date = read_bhavcopy(conn, [s for s, _ in members], start, end)
     dates, chains, dropped, rejected = build_chain(by_date, members, floats)
@@ -431,7 +434,7 @@ def build(conn, database, start=None, end=None, log=print):
                   if any(rows[i] for rows in rot.values())), None)
     summary = {
         "_id": META_ID, "buildVersion": BUILD_VERSION, "builtAt": dt.datetime.now(dt.timezone.utc),
-        "requestedFrom": str(start),
+        "windowDays": S.SECTOR_WINDOW_DAYS,
         "from": date_str[0], "to": date_str[-1], "sessions": len(dates), "quadrantsFrom": ready,
         "sectors": sorted(n for n in chains if n != BENCHMARK), "benchmark": BENCHMARK,
         "universe": sum(1 for s, _ in members if s in floats), "members": len(members),
@@ -458,9 +461,10 @@ def _fmt(value, places):
 
 
 def needs_build(conn, database):
-    """True when nothing is stored, the method changed, the start moved, or the archive has a newer day."""
+    """True when nothing is stored, the method or the window changed, or the archive has a newer day
+    (which also moves the one-year window forward)."""
     meta = database[META].find_one({"_id": META_ID})
-    if not meta or meta.get("buildVersion") != BUILD_VERSION or meta.get("requestedFrom") != S.SECTOR_FROM:
+    if not meta or meta.get("buildVersion") != BUILD_VERSION or meta.get("windowDays") != S.SECTOR_WINDOW_DAYS:
         return True
     latest = latest_bhavcopy(conn)
     return latest is not None and str(latest) > meta.get("to", "")

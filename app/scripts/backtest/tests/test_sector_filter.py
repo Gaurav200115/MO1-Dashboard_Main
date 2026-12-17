@@ -206,16 +206,21 @@ class FakeDb(dict):
 
 
 class BhavConn:
-    """cm_bhavcopy for 24 stocks over 130 sessions: Metals drifts up, Power down."""
+    """cm_bhavcopy for 24 stocks, one session a calendar day from 2025-01-01: Metals drifts up,
+    Power down. Answers the date range it is asked for, as PostgreSQL would."""
 
-    def __init__(self):
-        self.days = [dt.date(2025, 1, 1) + dt.timedelta(days=i) for i in range(130)]
+    def __init__(self, sessions=130):
+        self.days = [dt.date(2025, 1, 1) + dt.timedelta(days=i) for i in range(sessions)]
+        self.asked_range = None
 
     def execute(self, sql, params=()):
         if "max(trade_date)" in sql:
             return types.SimpleNamespace(fetchone=lambda: (self.days[-1],))
+        self.asked_range = (params[1], params[2])
         rows = []
         for i, day in enumerate(self.days):
+            if not params[1] <= day <= params[2]:
+                continue
             for s, sector in MEMBERS:
                 drift = {"Metals": 1.002, "Power": 0.998}.get(sector, 1.0) * (1 + 0.004 * math.sin(i / 7 + len(s)))
                 prev = 10000
@@ -230,7 +235,7 @@ real_universe = X.load_universe
 X.load_universe = lambda data_dir=None: (MEMBERS, FLOATS)
 try:
     fdb = FakeDb()
-    summary = X.build(BhavConn(), fdb, start=dt.date(2025, 1, 1), log=None)
+    summary = X.build(BhavConn(), fdb, log=None)
     check("build: 130 sessions, 2 sectors, quadrants after the windows fill",
           (summary["sessions"], summary["sectors"], summary["quadrantsFrom"]),
           (130, ["Metals", "Power"], "2025-04-19"))
@@ -246,6 +251,24 @@ try:
     check("the run's book: M4 -> Metals with a quadrant", (sec, row["quadrant"] in X.QUADRANTS), ("Metals", True))
     check("the run's book: R1 (no index)", bk.lookup("R1", "2025-05-10"), (None, None))
     check("the run's book: before the quadrants exist", bk.lookup("M4", "2025-02-01")[1], None)
+
+    # The rolling year: 500 sessions in the archive -> only the last 365 days are read and kept, and a
+    # rebuild drops what fell out of the window.
+    long_conn = BhavConn(500)
+    s2 = X.build(long_conn, fdb, log=None)
+    last = long_conn.days[-1]
+    check("the window: the last 365 days up to the archive's latest day",
+          (long_conn.asked_range, s2["from"], s2["to"], s2["windowDays"]),
+          ((last - dt.timedelta(days=365), last), str(last - dt.timedelta(days=365)), str(last), 365))
+    check("the window: 366 sessions (one a day in this stand-in), quadrants only from session 109",
+          (s2["sessions"], s2["quadrantsFrom"]), (366, str(last - dt.timedelta(days=365 - 108))))
+    check("the rebuild dropped the days before the window",
+          min(d["date"] for d in fdb[X.COLLECTION].docs.values()), str(last - dt.timedelta(days=365)))
+    check("needs_build: the same archive -> no", X.needs_build(long_conn, fdb), False)
+    real_window = X.S.SECTOR_WINDOW_DAYS
+    X.S.SECTOR_WINDOW_DAYS = 300
+    check("needs_build: the window setting changed -> yes", X.needs_build(long_conn, fdb), True)
+    X.S.SECTOR_WINDOW_DAYS = real_window
 finally:
     X.load_universe = real_universe
     if real_replace is not None:

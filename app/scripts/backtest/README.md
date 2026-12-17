@@ -215,14 +215,15 @@ mixed with the desk's legs: `--setups A-P15 B-P15 C-P15`, `A-RV5 B-RV5 C-RV5`, `
 
 ## Sector data from the archive, and the sector filters -SEC1 / -SEC2 / -SEC6 (2026-12-16)
 
-**The data** (`sectors.py`, `python run.py sectors [--from D]`). The desk's sector indices rebuilt
+**The data** (`sectors.py`, `python run.py sectors`). The desk's sector indices rebuilt
 from the archive: the same 200 stocks and sectors (Banks split out of Financial Services; under 8
 members -> no index), free-float market-cap weights from the same screener files, the same chain and
 the same rotation (RS-Ratio / RS-Momentum, 50-session z-scores, 10-session momentum, quadrant at
 100/100) as `lib/sector/series.ts` and `lib/sector/rotation.ts`. A day's return is NSE's close over
 NSE's previous close (`cm_bhavcopy`; NSE adjusts the previous close on an ex-date, so a split is not
-a crash). From `settings.SECTOR_FROM` (2025-01-01) - quadrants exist from about mid-2025, after 108
-sessions. Stored in Mongo `sector_index_vps` (one document per date and index, with its quadrant)
+a crash). Exactly the last year (`settings.SECTOR_WINDOW_DAYS` = 365), rolling: it ends on the
+archive's latest day and every rebuild drops the days that fall out. The quadrant needs 108 sessions
+of history, so only about the last 7 months carry one - a -SEC trade before that is refused. Stored in Mongo `sector_index_vps` (one document per date and index, with its quadrant)
 and `backtest_meta` "sector-vps" (the summary, and how closely it agrees with the live chain
 `sector_index_daily` on the days both hold). The live chain is read for that check only and never
 written. The Backtest page shows it all in the "Sector data (VPS)" card.

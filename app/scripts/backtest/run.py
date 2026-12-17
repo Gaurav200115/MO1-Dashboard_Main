@@ -57,9 +57,9 @@ Every command that replays takes --setups, defaulting to all of them:
                       a stop, and its own option where the archive still holds it -
                       LOGS/hold-study-<runs>/ and Mongo hold_study, read-only otherwise
 
-    sectors [--from D]
-                      rebuild the sector indices from cm_bhavcopy (default from settings
-                      SECTOR_FROM) into Mongo sector_index_vps, with each day's quadrant,
+    sectors
+                      rebuild the sector indices from cm_bhavcopy - the last year, up to the
+                      archive's latest day - into Mongo sector_index_vps, with each day's quadrant,
                       and check them against the live chain - the Backtest page shows them.
                       A -SEC run does this by itself when the archive has a newer day.
 
@@ -363,7 +363,7 @@ def cmd_sectors(args):
     try:
         mdb = results.database(mongo)
         with archive.connect() as conn:
-            summary = sectors.build(conn, mdb, start=args.sector_from)
+            summary = sectors.build(conn, mdb)
     finally:
         mongo.close()
     check = summary.get("check")
@@ -559,10 +559,7 @@ def main():
     p.add_argument("--no-mongo", action="store_true", help="files only, nothing written to Mongo")
     p.set_defaults(fn=cmd_trendstudy)
 
-    p = sub.add_parser("sectors")
-    p.add_argument("--from", dest="sector_from", type=_date, default=None,
-                   help=f"default: settings SECTOR_FROM ({S.SECTOR_FROM})")
-    p.set_defaults(fn=cmd_sectors)
+    sub.add_parser("sectors").set_defaults(fn=cmd_sectors)
 
     p = sub.add_parser("holdstudy")
     p.add_argument("--run", dest="runs", nargs="+", required=True,

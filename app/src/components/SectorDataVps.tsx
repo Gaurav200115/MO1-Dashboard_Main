@@ -125,6 +125,12 @@ export default function SectorDataVps() {
             {meta.sectors.length} sector indices on {meta.universe} weighted stocks · built{" "}
             <span className="font-mono">{meta.builtAt.slice(0, 16).replace("T", " ")} UTC</span>
             <br />
+            <span className="text-ink2">
+              The last year only, rolling with the archive. A quadrant needs 108 sessions of history, so
+              -SEC backtests can trade only from <span className="font-mono">{meta.quadrantsFrom ?? "—"}</span>;
+              their trades on earlier days are refused.
+            </span>
+            <br />
             <span className="text-faint">
               {meta.method} Source: {meta.source}. No index (skipped by the filters):{" "}
               {meta.noIndex.join(", ") || "—"}.
