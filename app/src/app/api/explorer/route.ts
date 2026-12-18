@@ -10,6 +10,7 @@ import {
   spotBars,
   TooManyBars,
 } from "@/lib/marketdata/queries";
+import { niftyChainDates, niftyChainDay } from "@/lib/marketdata/niftyChain";
 import type { Timeframe } from "@/lib/marketdata/types";
 
 export const runtime = "nodejs";
@@ -25,6 +26,8 @@ export const dynamic = "force-dynamic";
  *   GET /api/explorer?view=option&symbol=..&expiry=..&strike=..&type=CE&from=..&to=..&tf=..
  *   GET /api/explorer?view=chain&symbol=SBIN&date=2026-09-15[&expiry=..]   end-of-day chain
  *   GET /api/explorer?view=oi&symbol=SBIN&month=2026-09                OI day by day
+ *   GET /api/explorer?view=niftydates                                  days with NIFTY minute options
+ *   GET /api/explorer?view=niftychain&date=2026-12-17[&expiry=..]      a day of one NIFTY expiry, minute by minute
  *
  * Answers { available: true, data } or { available: false, reason } — the same handled
  * not-available shape /api/marketdata uses, so an unconfigured desk reads as a message.
@@ -82,8 +85,15 @@ async function answer(params: URLSearchParams): Promise<unknown> {
       );
     case "oi":
       return oiMonth(need(params, "symbol", SYMBOL), need(params, "month", MONTH));
+    case "niftydates":
+      return niftyChainDates();
+    case "niftychain":
+      return niftyChainDay(
+        need(params, "date", DAY),
+        params.get("expiry") && DAY.test(params.get("expiry")!) ? params.get("expiry") : null
+      );
     default:
-      throw new BadRequest('"view" must be overview, month, bars, contracts, option, chain or oi');
+      throw new BadRequest('"view" must be overview, month, bars, contracts, option, chain, oi, niftydates or niftychain');
   }
 }
 

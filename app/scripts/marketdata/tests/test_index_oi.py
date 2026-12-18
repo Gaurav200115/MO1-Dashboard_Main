@@ -10,6 +10,8 @@ What this file pins down, with a stand-in database (no PostgreSQL, no Dhan, no N
   - the one-time reset clears the NIFTY done markers once, never again
   - NIFTY spot covers NIFTY's range; stock spot keeps the profile's
   - the bhavcopy walk keeps only NIFTY's rows before the profile's range, and stops at 5 years
+  - (2026-12-18) Dhan's IV is stored; the last INDEX_WIDE_YEARS get the strikes out to ATM+-10, only
+    the extra ones are fetched, each expiry only if Dhan serves it (checked once, remembered)
 
     py -3.12 tests/test_index_oi.py
 """
@@ -56,6 +58,10 @@ rows = minute._option_rows({("NIFTY", D): E}, "NIFTY", "CALL", "ATM")(body, D)
 check("two rows, oi last, in shares", [(r[2], r[3], r[4], r[-1]) for r in rows],
       [(E, 2500000, "CE", 1_300_000), (E, 2500000, "CE", 1_301_300)])
 check("the row matches OPTION_COLUMNS", len(rows[0]), len(minute.OPTION_COLUMNS))
+check("Dhan's IV kept, just before oi", [r[minute.OPTION_COLUMNS.index("iv")] for r in rows], [12.0, 12.1])
+zero_iv = {"data": {"ce": dict(body["data"]["ce"], iv=[0, 12.1])}}
+check("an IV of 0 (nothing to read) is stored as None",
+      [r[-2] for r in minute._option_rows({("NIFTY", D): E}, "NIFTY", "CALL", "ATM")(zero_iv, D)], [None, 12.1])
 no_oi = {"data": {"ce": {k: v for k, v in body["data"]["ce"].items() if k != "oi"}}}
 check("no oi from Dhan: None, not 0",
       [r[-1] for r in minute._option_rows({("NIFTY", D): E}, "NIFTY", "CALL", "ATM")(no_oi, D)], [None, None])
@@ -101,8 +107,9 @@ c = Conn()
 db.insert_rows(c, "option_1min", minute.OPTION_COLUMNS, rows, fill=minute.OPTION_FILL, key=minute.OPTION_KEY)
 ins = next(q for q in c.log if q.startswith("INSERT INTO option_1min"))
 check("option insert: upsert on the primary key, oi filled only where empty",
-      ins.endswith("ON CONFLICT (symbol, expiry_date, strike_paise, option_type, ts) DO UPDATE SET oi = EXCLUDED.oi "
-                   "WHERE (option_1min.oi IS NULL AND EXCLUDED.oi IS NOT NULL)"), True)
+      ins.endswith("ON CONFLICT (symbol, expiry_date, strike_paise, option_type, ts) DO UPDATE SET oi = EXCLUDED.oi, "
+                   "iv = EXCLUDED.iv WHERE (option_1min.oi IS NULL AND EXCLUDED.oi IS NOT NULL) OR "
+                   "(option_1min.iv IS NULL AND EXCLUDED.iv IS NOT NULL)"), True)
 c2 = Conn()
 db.insert_rows(c2, "spot_1min", minute.SPOT_COLUMNS, [(1,)])
 check("every other insert: unchanged, ON CONFLICT DO NOTHING",
@@ -175,6 +182,7 @@ db.set_meta = lambda conn, key, value: meta.__setitem__(key, value)
 pool.run = lambda jobs, fetch, handle, workers, **kw: planned.extend(jobs)
 
 profile_days = days[-3:]                       # the profile's range: the last 3 days only
+orig_wide, S.INDEX_WIDE_YEARS = S.INDEX_WIDE_YEARS, 0     # the +-5 plan alone; the wide band is tested below
 ctx = Ctx(profile_days, index_sessions=days)
 minute.index_options_1min(ctx)
 check("the reset ran once: done markers cleared, remembered", (ctx.conn.deleted, minute.INDEX_OI_RESET in meta),
@@ -197,6 +205,62 @@ ctx_again = Ctx(profile_days, index_sessions=days)
 minute.index_options_1min(ctx_again)
 check("the reset never runs a second time", ctx_again.conn.deleted, 0)
 check("without index_sessions: the profile's days", minute.index_days(Ctx(profile_days)), profile_days)
+S.INDEX_WIDE_YEARS = orig_wide
+
+# ---------------- the wide band: ATM+-10 over the last year (the option chain) ----------------
+check("settings: ATM+-10 over the last 1 year", (S.INDEX_WIDE_BAND, S.INDEX_WIDE_YEARS), (10, 1))
+old_day = days[-1] - dt.timedelta(days=400)
+span = [old_day] + days                         # one day older than a year, then the two weeks
+check("wide days: only the last year", minute.wide_days(span), days)
+S.INDEX_WIDE_YEARS = 0
+check("0 years: off", minute.wide_days(span), [])
+S.INDEX_WIDE_YEARS = orig_wide
+
+# Dhan serves +-10 for the weekly, not for the monthly (as remembered from the band check)
+meta.clear()
+meta[minute.INDEX_OI_RESET] = "done"
+meta["index_band:NIFTY:WEEK1:10"] = 10
+meta["index_band:NIFTY:MONTH1:10"] = 5
+planned.clear()
+marked.clear()
+minute.index_options_1min(Ctx(profile_days, index_sessions=span))
+series_days = {}
+for j in planned:
+    for d in j[6]:
+        series_days.setdefault(j[5], set()).add(d)
+check("+-5 strikes: every day, the old one too", sorted(series_days["WEEK1:ATM+5:CALL"]), span)
+check("ATM+6..ATM+10 weekly: the last year only", sorted(series_days["WEEK1:ATM+10:PUT"]), days)
+check("the weekly's 20 extra series planned", len({s for s in series_days if s.startswith("WEEK1:")}), 42)
+check("the monthly stays at +-5 (Dhan does not serve +-10 for it)",
+      len({s for s in series_days if s.startswith("MONTH1:")}), 22)
+check("no extra series for the monthly", any(s.startswith("MONTH1:ATM+6") for s in series_days), False)
+
+# the band check itself: two calls, ATM+5 against ATM+10, remembered
+class Dhan:
+    def __init__(self, wider):
+        self.wider, self.calls = wider, []
+
+    def post(self, path, payload):
+        self.calls.append(payload["strike"])
+        k = int(payload["strike"][4:])
+        strike = 25000 + 50 * (k if self.wider or k <= 5 else 5)
+        return 200, {"data": {"ce": {"timestamp": [t1, t2], "strike": [strike, strike]}}}, 0.1, ""
+
+
+class BandCtx(Ctx):
+    def log(self, *a):
+        pass
+
+
+meta.clear()
+bctx = BandCtx(profile_days, index_sessions=days)
+bctx.dhan = Dhan(wider=True)
+check("served: +-10, after two calls", (minute.index_band(bctx, "NIFTY", "WEEK", 1), bctx.dhan.calls),
+      (10, ["ATM+5", "ATM+10"]))
+check("remembered: no call the second time", (minute.index_band(bctx, "NIFTY", "WEEK", 1), len(bctx.dhan.calls)),
+      (10, 2))
+bctx.dhan = Dhan(wider=False)
+check("not served (ATM+10 comes back as ATM+5's strike): +-5", minute.index_band(bctx, "NIFTY", "MONTH", 1), 5)
 
 # spot: NIFTY over NIFTY's range, a stock over the profile's
 spot_jobs = []

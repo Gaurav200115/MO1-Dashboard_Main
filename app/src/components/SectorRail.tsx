@@ -26,6 +26,8 @@ export const DOWNLOAD = "__download__";
 export const HIST_MONTHS = "__hist_months__";
 /** History analysis: NIFTY against India VIX. */
 export const HIST_VIX = "__hist_vix__";
+/** History analysis: NIFTY's option chain replayed minute by minute (2026-12-18). */
+export const HIST_CHAIN = "__hist_chain__";
 
 export default function SectorRail({
   sectors,
@@ -218,6 +220,19 @@ export default function SectorRail({
           }`}
         >
           NIFTY vs India VIX
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelect(HIST_CHAIN)}
+          aria-current={active === HIST_CHAIN}
+          title="NIFTY's option chain minute by minute: OI, change in OI, volume, IV and Greeks, with a time slider"
+          className={`flex w-full items-center rounded-[5px] px-2 py-1.5 text-left text-[12.5px] ${
+            active === HIST_CHAIN
+              ? "bg-accentsoft font-semibold text-accent"
+              : "text-ink2 hover:bg-surface2"
+          }`}
+        >
+          NIFTY option chain
         </button>
       </div>
 

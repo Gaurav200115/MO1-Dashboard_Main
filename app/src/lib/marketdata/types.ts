@@ -110,3 +110,39 @@ export interface OiDay {
 }
 
 export type Reply<T> = { available: true; data: T } | { available: false; reason: string };
+
+// ---------------------------------------------------------------- the NIFTY option chain replay
+
+/** A day with NIFTY minute options; `wide` once the strikes out to ATM+-10 are in (the chain). */
+export interface NiftyChainDate {
+  d: string;
+  wide: boolean;
+}
+
+/** One contract's minute bars on the day: `m` is minutes from 09:15 IST (0..374). */
+export interface NiftyChainContract {
+  strike: number;
+  type: "CE" | "PE";
+  /** The day before, from NSE's F&O bhavcopy: the base of Chng and Chng in OI. */
+  prevClose: number | null;
+  prevOi: number | null;
+  m: number[];
+  close: number[];
+  /** Shares traded in the minute. */
+  vol: number[];
+  /** Open interest at the minute, shares. */
+  oi: (number | null)[];
+  /** Dhan's IV, as Dhan sends it; null on rows stored before 2026-12-18. */
+  dhanIv: (number | null)[];
+}
+
+export interface NiftyChainDay {
+  date: string;
+  expiry: string;
+  expiries: string[];
+  prevDate: string | null;
+  lotSize: number | null;
+  /** NIFTY spot close per minute (0..374), null where it has no bar. */
+  spot: (number | null)[];
+  contracts: NiftyChainContract[];
+}

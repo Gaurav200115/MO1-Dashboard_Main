@@ -70,7 +70,12 @@ class Progress:
                 days = minute.index_days(ctx)
                 self.index_from = days[0] if days else None
                 series = len(minute.index_series())    # every expiry's series, monthly duplicates included
-                self.plan[name] = (len(S.INDEX_OPTIONS) * series * len(days), list(S.INDEX_OPTIONS), "%")
+                # + the strikes out to the wide band on its days (the option chain; counted as if Dhan
+                # serves it for both expiries - the band check runs inside the download)
+                extra = (max(0, S.INDEX_WIDE_BAND - S.INDEX_STRIKE_BAND) * 2 * len(S.OPTION_TYPES)
+                         * len(S.INDEX_EXPIRIES))
+                pieces = series * len(days) + extra * len(minute.wide_days(days))
+                self.plan[name] = (len(S.INDEX_OPTIONS) * pieces, list(S.INDEX_OPTIONS), "%")
             elif name == "options_1min" and band:
                 series = (2 * band + 1) * len(S.OPTION_TYPES)
                 pieces = sum(len(days) for days in ctx.option_days.values()) * series
