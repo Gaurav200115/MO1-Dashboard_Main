@@ -97,7 +97,9 @@ def run(ctx):
         idx_days = minute.index_days(ctx)
         idx_rng = (idx_days[0], idx_days[-1])
         out(f"Index options 1-minute, with open interest: {' + '.join(f'{f}{c}' for f, c in S.INDEX_EXPIRIES)}, "
-            f"ATM+-{S.INDEX_STRIKE_BAND}, {idx_n} series a day each, {idx_rng[0]} -> {idx_rng[1]}")
+            f"ATM+-{S.INDEX_STRIKE_BAND}, {idx_n} series a day each, {idx_rng[0]} -> {idx_rng[1]}"
+            + (f"; ATM+-{S.INDEX_WIDE_BAND} from {minute.wide_days(idx_days)[0]} where Dhan serves it"
+               if minute.wide_days(idx_days) else ""))
         idx = list(S.INDEX_OPTIONS)
         for flag, code in S.INDEX_EXPIRIES:
             complete = dict(_q(ctx, """

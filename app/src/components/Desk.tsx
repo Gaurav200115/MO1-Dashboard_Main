@@ -23,6 +23,7 @@ import SectorIndexStrip from "./SectorIndexStrip";
 import DataDownload from "./DataDownload";
 import HistoryMonths from "./HistoryMonths";
 import NiftyVix from "./NiftyVix";
+import NiftyOptionChain from "./NiftyOptionChain";
 import SectorRail, {
   ALL,
   ANALYSIS,
@@ -30,6 +31,7 @@ import SectorRail, {
   BACKTEST,
   CURRENT,
   DOWNLOAD,
+  HIST_CHAIN,
   HIST_MONTHS,
   HIST_VIX,
   OPTIMIZE,
@@ -162,6 +164,7 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
       next === DOWNLOAD ||
       next === HIST_MONTHS ||
       next === HIST_VIX ||
+      next === HIST_CHAIN ||
       next === ROTATION;
     if (!isPanel) {
       setSortKey("chg");
@@ -297,6 +300,8 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
             <HistoryMonths />
           ) : sector === HIST_VIX ? (
             <NiftyVix />
+          ) : sector === HIST_CHAIN ? (
+            <NiftyOptionChain />
           ) : sector === ARCHIVE ? (
             <LevelArchive active />
           ) : sector === SPECIAL || sector === CURRENT ? (

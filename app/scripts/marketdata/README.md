@@ -11,7 +11,7 @@ Downloads NIFTY 200 market data into PostgreSQL (TimescaleDB) on the VPS, every 
 | Corporate actions, F&O ban list | NSE | every day |
 | Spot, 1-minute | Dhan | all 200 (last 5 years) + NIFTY |
 | Options, 1-minute, monthly expiry, ATM±3, calls + puts | Dhan | the 60 most traded F&O stocks (contracts), re-chosen every month, last 5 years |
-| NIFTY options, 1-minute, weekly expiry, ATM±5, calls + puts | Dhan | NIFTY, every day (for the opening-range backtest) |
+| NIFTY options, 1-minute, weekly + monthly expiry, ATM±5 (ATM±10 over the last year), calls + puts, OI + IV | Dhan | NIFTY, every day (backtests, option chain) |
 
 - **Code** lives here and is deployed with the dashboard. **Secrets and runtime files** live in
   `/opt/marketdata` on the VPS (`.env`, Dhan token, logs, `progress/progress.json`) - never in git.
@@ -63,6 +63,22 @@ Estimate, 4 older years: options ~312 million rows, **~17 GB** (59 bytes a row m
 2026-12-15), ~833,000 series-days, **~25 nights**; spot ~3-4 GB; F&O + CM files ~0.5 GB.
 Survivorship: Dhan serves only instruments still trading, so older months are ranked among today's
 NIFTY 200 F&O stocks. `tests/test_stock_years.py`.
+
+## NIFTY option chain: ATM±10 over the last year, with Dhan's IV (2026-12-18)
+
+`index_options_1min` now fetches NIFTY's strikes out to **ATM±10** (`INDEX_WIDE_BAND`) over the last
+**1 year** (`INDEX_WIDE_YEARS`, or `MARKETDATA_INDEX_WIDE_YEARS` in `.env`; 0 = off). Days before that
+keep ATM±5. Only the extra strikes (ATM±6..±10) are downloaded; the ±5 already stored stays. Before
+the first wide download, two Dhan calls per expiry check that Dhan really serves ATM+10 (`index_band`,
+remembered in `meta` as `index_band:NIFTY:<expiry>:10`); an expiry it does not serve stays at ±5.
+
+Every option row now also keeps **Dhan's IV** (`option_1min.iv`, as Dhan sends it; null on rows
+stored before 18 Dec 2026). The dashboard's **History analysis -> NIFTY option chain** replays a day
+minute by minute; its IV and Greeks are calculated there from the prices (synthetic future, Black-76),
+so every stored day has them; Dhan's IV is only used to check how close they are.
+
+To fetch NIFTY first, put `MARKETDATA_DATASETS=index_options_1min` in `/opt/marketdata/.env` (the NSE
+files still run first); delete the line afterwards to go back to everything.
 
 ## NIFTY options with open interest, weekly + monthly, 5 years (2026-11-30)
 

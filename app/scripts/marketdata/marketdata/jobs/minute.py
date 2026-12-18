@@ -12,7 +12,7 @@ from ..nse import paise
 INTRADAY = "/charts/intraday"
 ROLLING = "/charts/rollingoption"
 SPOT_WINDOW = 85           # Dhan allows 90 days per intraday call
-OPTION_FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]   # iv not stored
+OPTION_FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]   # iv stored from 2026-12-18
 SIDE = {"CALL": ("ce", "CE"), "PUT": ("pe", "PE")}
 NOT_YET = "Dhan had no bars for today yet - fetched again later"
 SPOT_COLUMNS = ["ts", "symbol", "open_paise", "high_paise", "low_paise", "close_paise", "volume"]
@@ -62,7 +62,7 @@ def _todo(ctx, dataset, symbol, series, days=None):
 def _bars_by_day(block):
     """{date: [(epoch, o, h, l, c, v, ...)]} for the minutes 09:15-15:29."""
     out = {}
-    keys = [k for k in ("open", "high", "low", "close", "volume", "strike", "spot", "oi") if k in block]
+    keys = [k for k in ("open", "high", "low", "close", "volume", "strike", "spot", "oi", "iv") if k in block]
     for i, ep in enumerate(block["timestamp"]):
         if pool.in_session(ep):
             out.setdefault(pool.ist_day(ep), []).append((ep, *[block[k][i] for k in keys]))
@@ -222,9 +222,9 @@ def _option_payload(sid, offset, opt, a, b, instrument="OPTSTK", flag=S.EXPIRY_F
 
 
 OPTION_COLUMNS = ["ts", "symbol", "expiry_date", "strike_paise", "option_type", "strike_offset", "open_paise",
-                  "high_paise", "low_paise", "close_paise", "volume", "spot_paise", "oi"]
+                  "high_paise", "low_paise", "close_paise", "volume", "spot_paise", "iv", "oi"]
 OPTION_KEY = ["symbol", "expiry_date", "strike_paise", "option_type", "ts"]   # option_1min's primary key
-OPTION_FILL = ["oi"]       # filled in on rows stored before open interest was kept
+OPTION_FILL = ["oi", "iv"]   # filled in on rows stored before open interest / IV were kept
 
 
 def _expiry_of(ctx, instrument, symbols, flag, code, start=None, end=None):
@@ -264,13 +264,19 @@ def _option_rows(expiry_of, sym, opt, offset):
         i = {k: n + 1 for n, k in enumerate(keys)}
         return [(_ts(b[0]), sym, expiry, paise(b[i["strike"]]), kind, off, paise(b[i["open"]]),
                  paise(b[i["high"]]), paise(b[i["low"]]), paise(b[i["close"]]), int(b[i["volume"]] or 0),
-                 paise(b[i["spot"]]), _oi(b[i["oi"]]) if "oi" in i else None) for b in by_day.get(d, [])]
+                 paise(b[i["spot"]]), _iv(b[i["iv"]]) if "iv" in i else None,
+                 _oi(b[i["oi"]]) if "oi" in i else None) for b in by_day.get(d, [])]
     return rows_for_day
 
 
 def _oi(value):
     """Open interest as whole shares, or None when Dhan sent none."""
     return None if value is None else int(round(value))
+
+
+def _iv(value):
+    """Dhan's implied volatility as it sends it, or None when it sent none (or a zero: no trade to read)."""
+    return None if value is None or value == 0 else float(value)
 
 
 def strike_band(ctx):
@@ -371,10 +377,64 @@ def stock_days(ctx):
 
 
 def index_series(band=None):
-    """[(flag, code, offset, opt, series)] - every NIFTY series downloaded each day."""
+    """[(flag, code, offset, opt, series)] - every NIFTY series downloaded each day (ATM+-INDEX_STRIKE_BAND)."""
     band = S.INDEX_STRIKE_BAND if band is None else band
     return [(flag, code, offset, opt, f"{flag}{code}:{offset}:{opt}")
             for flag, code in S.INDEX_EXPIRIES for offset in _offsets(band) for opt in S.OPTION_TYPES]
+
+
+def wide_days(days):
+    """The days of `days` that get the wide band (the option chain): the last INDEX_WIDE_YEARS years."""
+    if not days or S.INDEX_WIDE_YEARS <= 0 or S.INDEX_WIDE_BAND <= S.INDEX_STRIKE_BAND:
+        return []
+    first = days[-1] - dt.timedelta(days=round(365.25 * S.INDEX_WIDE_YEARS)) + dt.timedelta(days=1)
+    return [d for d in days if d >= first]
+
+
+def index_band(ctx, sym, flag, code):
+    """INDEX_WIDE_BAND if Dhan really serves it for this NIFTY expiry, else INDEX_STRIKE_BAND. Decided
+    once with two calls (ATM+band vs ATM+wide on the latest day) and remembered in the `meta` table."""
+    narrow, wide = S.INDEX_STRIKE_BAND, S.INDEX_WIDE_BAND
+    if wide <= narrow:
+        return narrow
+    key = f"index_band:{sym}:{flag}{code}:{wide}"
+    known = db.get_meta(ctx.conn, key)
+    if known:
+        return int(known)
+    d = index_days(ctx)[-1]
+    answers = {}
+    for k in (narrow, wide):
+        payload = _option_payload(ctx.security_id[sym], f"ATM+{k}", "CALL", d, d, instrument="OPTIDX",
+                                  flag=flag, code=code)
+        status, body, took, err = ctx.dhan.post(ROLLING, payload)
+        ctx.log("index_options_1min", f"{sym} {flag}{code} band check ATM+{k}", str(d), status, 0, took)
+        block = _arrays(body, "ce") if status == 200 else None
+        answers[k] = dict(zip(block["timestamp"], block["strike"])) if block else {}
+    common = set(answers[narrow]) & set(answers[wide])
+    wider = sum(answers[wide][t] > answers[narrow][t] for t in common)
+    band = wide if common and wider >= 0.9 * len(common) else narrow
+    db.set_meta(ctx.conn, key, band)
+    ctx.conn.commit()
+    say(f"index band: Dhan {'serves' if band == wide else 'does NOT serve'} ATM+-{wide} for {sym} {flag}{code} "
+        f"({wider}/{len(common)} minutes wider than ATM+{narrow} on {d}) -> ATM+-{band} for the last "
+        f"{S.INDEX_WIDE_YEARS:g} year(s)")
+    return band
+
+
+def index_plan(ctx, sym, days):
+    """[(flag, code, offset, opt, series, series_days)] for one index: ATM+-INDEX_STRIKE_BAND on every day,
+    and the strikes out to the wide band (when Dhan serves it for that expiry) on the wide days only."""
+    wide = wide_days(days)
+    out = [(f, c, o, t, s, days) for f, c, o, t, s in index_series()]
+    if not wide:
+        return out
+    for flag, code in S.INDEX_EXPIRIES:
+        band = index_band(ctx, sym, flag, code)
+        for k in range(S.INDEX_STRIKE_BAND + 1, band + 1):
+            for offset in (f"ATM-{k}", f"ATM+{k}"):
+                for opt in S.OPTION_TYPES:
+                    out.append((flag, code, offset, opt, f"{flag}{code}:{offset}:{opt}", wide))
+    return out
 
 
 def same_as_first(expiries, sym, d, flag_code):
@@ -401,9 +461,10 @@ def reset_for_oi(ctx):
 
 
 def index_options_1min(ctx):
-    """NIFTY options -> option_1min (symbol NIFTY), with open interest: every expiry in
+    """NIFTY options -> option_1min (symbol NIFTY), with open interest and IV: every expiry in
     INDEX_EXPIRIES (the nearest weekly and the nearest monthly), ATM+-INDEX_STRIKE_BAND, calls and
-    puts, every trading day of the last INDEX_YEARS years.
+    puts, every trading day of the last INDEX_YEARS years - and out to ATM+-INDEX_WIDE_BAND over the
+    last INDEX_WIDE_YEARS years (the option chain, 2026-12-18).
 
     Done markers go under their own dataset name, so the stock-option counts (14 series a stock-day,
     chosen by liquidity) are not disturbed. A day on which the monthly is the weekly is marked done
@@ -425,8 +486,8 @@ def index_options_1min(ctx):
 
     jobs, same = [], 0
     for sym in S.INDEX_OPTIONS:
-        for flag, code, offset, opt, series in index_series(band):
-            todo = _todo(ctx, "index_options_1min", sym, series, days)
+        for flag, code, offset, opt, series, series_days in index_plan(ctx, sym, days):
+            todo = _todo(ctx, "index_options_1min", sym, series, series_days)
             dup = [d for d in todo if same_as_first(expiries, sym, d, (flag, code))]
             for d in dup:                         # the weekly's rows hold this contract already
                 db.mark_done(ctx.conn, "index_options_1min", sym, series, d, 0)
@@ -437,8 +498,11 @@ def index_options_1min(ctx):
     ctx.conn.commit()
     jobs.sort(key=lambda j: (j[6][0], j[0]))
     names = " + ".join(f"{f}{c}" for f, c in S.INDEX_EXPIRIES)
+    wide = wide_days(days)
     say(f"index options: {'/'.join(S.INDEX_OPTIONS)} {names} x ATM+-{band} x {'/'.join(S.OPTION_TYPES)}, "
-        f"{days[0]} -> {days[-1]}, {len(jobs)} jobs planned, {sum(len(j[6]) for j in jobs)} series-days left"
+        f"{days[0]} -> {days[-1]}"
+        + (f" (ATM+-{S.INDEX_WIDE_BAND} where Dhan serves it from {wide[0]})" if wide else "")
+        + f", {len(jobs)} jobs planned, {sum(len(j[6]) for j in jobs)} series-days left"
         + (f" ({same} monthly series-days are the weekly's contract - no call)" if same else ""))
     t0 = time.monotonic()
 

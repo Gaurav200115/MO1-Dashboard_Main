@@ -85,6 +85,11 @@ INDEX_YEARS = 5             # NIFTY's own range, longer than the profile's: the 
                             # before the profile's range keep only NIFTY's rows, to stay small)
 INDEX_STRIKE_BAND = 5       # ATM-5..ATM+5 = 11 strikes x CE/PE = 22 series a day. Dhan serves up to
                             # ATM+-10 for index options; +-5 (250 NIFTY points) was measured in Stage 1
+INDEX_WIDE_BAND = 10        # the NIFTY option chain (2026-12-18): the last INDEX_WIDE_YEARS years get
+INDEX_WIDE_YEARS = 1        # ATM+-10 (21 strikes x CE/PE = 42 series a day per expiry); older days
+                            # keep ATM+-5. Only the extra strikes are fetched - the +-5 already stored
+                            # stays. Checked once with two Dhan calls per expiry (index_band); if Dhan
+                            # does not serve it, that expiry stays at +-5. 0 years = off
 
 # ---------------- failed pieces ----------------
 MAX_ATTEMPTS = 6            # tries per failed piece (about 3 nights: one in the run + one retry pass);
