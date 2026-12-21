@@ -68,3 +68,76 @@ export async function liveEntriesOn(): Promise<boolean> {
   const state = await readMode();
   return liveAllowed() && state.mode === "live" && !state.halted;
 }
+
+/**
+ * One desk's switch: where it lives on disk and which server setting allows it.
+ *
+ * The Zerodha desk's store is the functions above, unchanged. The Kotak desk (Stage 1 of the
+ * Kotak move, 2026-12-21) has its own: its own file, its own KOTAK_LIVE_ALLOWED, its own cap -
+ * so turning one broker on can never turn the other on, and a signal never buys twice by
+ * accident once both accounts hold money.
+ */
+export interface ModeStore {
+  /** The server setting that must be "true", by name - for the messages. */
+  allowedVar: string;
+  allowed: () => boolean;
+  read: () => Promise<ModeState>;
+  write: (next: ModeState) => Promise<ModeState>;
+  entriesOn: () => Promise<boolean>;
+  maxOpen: () => number;
+}
+
+export const kiteModeStore: ModeStore = {
+  allowedVar: "LIVE_ALLOWED",
+  allowed: liveAllowed,
+  read: readMode,
+  write: writeMode,
+  entriesOn: liveEntriesOn,
+  maxOpen: liveMaxOpen,
+};
+
+/**
+ * The Kotak desk's switch, in `.kite/live-kotak/mode.json`.
+ *
+ *   KOTAK_LIVE_ALLOWED=true   without it the Kotak switch cannot be turned on
+ *   KOTAK_LIVE_MAX_OPEN=1     Kotak positions open at once
+ */
+export const kotakModeStore: ModeStore = (() => {
+  const ref = globalThis as typeof globalThis & { __kotakExecutionMode?: ModeState };
+  const kotakFile = () => path.resolve(process.cwd(), RUNTIME_DIR, "live-kotak", "mode.json");
+  const allowed = () => process.env.KOTAK_LIVE_ALLOWED?.trim().toLowerCase() === "true";
+  const read = async (): Promise<ModeState> => {
+    if (ref.__kotakExecutionMode) return ref.__kotakExecutionMode;
+    try {
+      const stored = JSON.parse(await readFile(kotakFile(), "utf8")) as Partial<ModeState>;
+      ref.__kotakExecutionMode = {
+        mode: stored.mode === "live" ? "live" : "paper",
+        changedAt: stored.changedAt ?? null,
+        halted: stored.halted ?? null,
+      };
+    } catch {
+      ref.__kotakExecutionMode = { ...DEFAULT };
+    }
+    return ref.__kotakExecutionMode;
+  };
+  const write = async (next: ModeState): Promise<ModeState> => {
+    ref.__kotakExecutionMode = next;
+    await mkdir(path.dirname(kotakFile()), { recursive: true });
+    await writeFile(kotakFile(), JSON.stringify(next, null, 2), { mode: 0o600 });
+    return next;
+  };
+  return {
+    allowedVar: "KOTAK_LIVE_ALLOWED",
+    allowed,
+    read,
+    write,
+    entriesOn: async () => {
+      const state = await read();
+      return allowed() && state.mode === "live" && !state.halted;
+    },
+    maxOpen: () => {
+      const n = Number(process.env.KOTAK_LIVE_MAX_OPEN?.trim());
+      return Number.isInteger(n) && n > 0 ? n : 1;
+    },
+  };
+})();

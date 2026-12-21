@@ -56,6 +56,8 @@ export interface KotakRequest {
   headers: Record<string, string>;
   /** JSON body (login). */
   json?: unknown;
+  /** Form body (orders: a single `jData` field holding the order as JSON). */
+  form?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -67,6 +69,9 @@ export async function kotakRequest<T = unknown>(req: KotakRequest): Promise<Kota
   if (req.json !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(req.json);
+  } else if (req.form !== undefined) {
+    headers["Content-Type"] = "application/x-www-form-urlencoded";
+    body = new URLSearchParams(req.form).toString();
   }
 
   let res: Response;

@@ -5,7 +5,7 @@ import type { EodReport } from "@/lib/eod/types";
 import { getFeed } from "@/lib/kite/feed";
 import { dailyCandles, NoSessionError } from "@/lib/kite/history";
 import { readSession } from "@/lib/kite/session";
-import { liveDesk } from "@/lib/execution/desk";
+import { kotakDesk, liveDesk } from "@/lib/execution/desk";
 import { mongoMessage } from "@/lib/mongo";
 import { readCoverage } from "@/lib/backtest/store";
 import { BarEngine } from "./bars";
@@ -884,6 +884,12 @@ export class StrategyEngine {
           .finally(sent);
       });
 
+      // The same signal to Kotak (Stage 1, 2026-12-21) - only once Zerodha's order is out, so
+      // Kotak never costs the Zerodha order a millisecond. Not waited for: its own desk works it.
+      void kotakDesk()
+        .onEntry(trade, quote)
+        .catch((err) => this.note(`${symbol}: Kotak entry failed — ${message(err)}`));
+
       // The next 60 seconds of this option, tick by tick, for choosing a TTL
       // order's cancel levels later. Read-only, on the websocket, never throws.
       recordSignal(trade, quote.ask);
@@ -957,6 +963,9 @@ export class StrategyEngine {
       void liveDesk()
         .onQuote(trade, quote)
         .catch((err) => this.note(`${trade.symbol}: live watch failed — ${message(err)}`));
+      void kotakDesk()
+        .onQuote(trade, quote)
+        .catch((err) => this.note(`${trade.symbol}: Kotak watch failed — ${message(err)}`));
 
       if (flatten) {
         await this.exit(trade, quote, "eod-flatten");
@@ -1014,6 +1023,9 @@ export class StrategyEngine {
         void liveDesk()
           .onTrail(trade)
           .catch((err) => this.note(`${trade.symbol}: live trail failed — ${message(err)}`));
+        void kotakDesk()
+          .onTrail(trade)
+          .catch((err) => this.note(`${trade.symbol}: Kotak trail failed — ${message(err)}`));
       }
 
       trade.mtm = patch.mtm ?? trade.mtm;
@@ -1062,6 +1074,9 @@ export class StrategyEngine {
     void liveDesk()
       .onExit(trade, quote, reason)
       .catch((err) => this.note(`${trade.symbol}: live exit failed — ${message(err)}`));
+    void kotakDesk()
+      .onExit(trade, quote, reason)
+      .catch((err) => this.note(`${trade.symbol}: Kotak exit failed — ${message(err)}`));
   }
 
   private note(text: string): void {
@@ -1183,6 +1198,9 @@ export async function startStrategies(): Promise<EngineSnapshot[]> {
   void liveDesk()
     .announce()
     .catch((err) => console.warn(`[live] announce failed: ${message(err)}`));
+  void kotakDesk()
+    .announce()
+    .catch((err) => console.warn(`[kotak-live] announce failed: ${message(err)}`));
 
   return snapshots;
 }

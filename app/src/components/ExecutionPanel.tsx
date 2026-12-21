@@ -16,21 +16,31 @@ import type { LivePosition } from "@/lib/execution/types";
 
 const POLL_MS = 10_000;
 
-export default function ExecutionPanel() {
+/**
+ * Two desks since the Kotak move's Stage 1 (2026-12-21): Zerodha's and Kotak's, each with
+ * its own switch, kill switch and orders. Same panel, different endpoint and words.
+ */
+const DESKS = {
+  zerodha: { endpoint: "/api/execution", name: "Live orders", broker: "Zerodha", allowVar: "LIVE_ALLOWED" },
+  kotak: { endpoint: "/api/execution/kotak", name: "Kotak live orders", broker: "Kotak", allowVar: "KOTAK_LIVE_ALLOWED" },
+} as const;
+
+export default function ExecutionPanel({ desk = "zerodha" }: { desk?: keyof typeof DESKS }) {
+  const d = DESKS[desk];
   const [status, setStatus] = useState<DeskStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/execution", { cache: "no-store" });
+      const response = await fetch(d.endpoint, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setStatus((await response.json()) as DeskStatus);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load live status");
     }
-  }, []);
+  }, [d.endpoint]);
 
   useEffect(() => {
     void load();
@@ -41,7 +51,7 @@ export default function ExecutionPanel() {
   const post = async (body: Record<string, string>) => {
     setWorking(true);
     try {
-      const response = await fetch("/api/execution", {
+      const response = await fetch(d.endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -59,7 +69,7 @@ export default function ExecutionPanel() {
 
   const turnOn = () => {
     const typed = window.prompt(
-      "Real orders will be sent to Zerodha with real money.\n\nType LIVE to switch live orders on."
+      `Real orders will be sent to ${d.broker} with real money.\n\nType LIVE to switch ${d.broker} live orders on.`
     );
     if (typed === null) return;
     void post({ action: "mode", mode: "live", confirm: typed.trim() });
@@ -68,14 +78,14 @@ export default function ExecutionPanel() {
   const turnOff = () => void post({ action: "mode", mode: "paper" });
 
   const kill = () => {
-    if (!window.confirm("KILL SWITCH: switch live orders off and exit every live position now?")) return;
+    if (!window.confirm(`KILL SWITCH: switch ${d.broker} live orders off and exit every ${d.broker} position now?`)) return;
     void post({ action: "kill" });
   };
 
   if (!status) {
     return error ? (
       <p className="mb-4 rounded-md border border-line bg-surface px-4 py-2.5 text-[11.5px] text-muted">
-        Live orders: {error}
+        {d.name}: {error}
       </p>
     ) : null;
   }
@@ -94,14 +104,14 @@ export default function ExecutionPanel() {
           aria-hidden
         />
         <span className="font-semibold">
-          {on ? "LIVE ORDERS ON" : status.halted ? "Live orders halted" : "Live orders off"}
+          {on ? `${d.name.toUpperCase()} ON` : status.halted ? `${d.name} halted` : `${d.name} off`}
         </span>
         <span className="text-[10px] uppercase tracking-[0.1em] text-muted">
           {on ? `max ${status.maxOpen} open · LIMIT IOC at the ask · MIS` : "paper only"}
         </span>
         {status.halted ? <span className="text-alert">{status.halted}</span> : null}
         {!status.allowed ? (
-          <span className="text-muted">LIVE_ALLOWED is not set on the server - the switch stays off.</span>
+          <span className="text-muted">{d.allowVar} is not set on the server - the switch stays off.</span>
         ) : null}
 
         <span className="ml-auto flex items-center gap-2">
@@ -156,7 +166,7 @@ export default function ExecutionPanel() {
           </tbody>
         </table>
       ) : (
-        <p className="mt-1 text-[11px] text-muted">No live orders today.</p>
+        <p className="mt-1 text-[11px] text-muted">No {d.broker} orders today.</p>
       )}
     </section>
   );

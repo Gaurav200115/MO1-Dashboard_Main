@@ -3,8 +3,9 @@ import { istClock, istDate } from "@/lib/strategy/ist";
 import { fetchPremiums, quoteKey, type PremiumQuote } from "@/lib/strategy/options";
 import type { ExitReason, StrategyTrade } from "@/lib/strategy/types";
 import { kiteBroker } from "./broker";
-import { readDay, saveDay } from "./journal";
-import { liveAllowed, liveEntriesOn, liveMaxOpen, readMode, writeMode, type ExecutionMode } from "./mode";
+import { kotakJournal, readDay, saveDay } from "./journal";
+import { kotakBroker, registerKotakContract, warmKotakOrders } from "@/lib/kotak/orders";
+import { kiteModeStore, kotakModeStore, liveEntriesOn, liveMaxOpen, type ExecutionMode, type ModeStore } from "./mode";
 import { DEFAULT_TICK, entryLimit, exitPrice, limitUnder, orderTag, stopPrices, tickDown } from "./orderMath";
 import { accountOf, checkCapital, describeAccount, describeCapital, type Account } from "@/lib/strategy/capital";
 import {
@@ -91,7 +92,30 @@ export interface DeskDeps {
   account: () => Account;
   /** Starts the background loop. Tests pass a no-op and call `tick()` themselves. */
   schedule: (fn: () => void, ms: number) => (() => void) | null;
+  /** Which broker this desk sends to, for its messages. Zerodha when absent. */
+  venue?: Venue;
+  /** This desk's switch. The Zerodha one (LIVE_ALLOWED, .kite/live/mode.json) when absent. */
+  modeStore?: ModeStore;
+  /** Told about a trade just before its entry is sent - the Kotak desk maps the contract here. */
+  prepare?: (trade: StrategyTrade) => void;
+  /** Run when the desk is live for the day, ahead of the first signal (the Kotak login and contract list). */
+  warmUp?: () => Promise<void>;
 }
+
+/** The words a desk's messages use for its broker. */
+export interface Venue {
+  /** The broker: "refused by Zerodha", "Zerodha holds 250". */
+  broker: string;
+  /** Its API: "no reply from Kite". */
+  api: string;
+  /** Where to square off by hand. */
+  app: string;
+  /** Console prefix. */
+  log: string;
+}
+
+export const ZERODHA_VENUE: Venue = { broker: "Zerodha", api: "Kite", app: "Kite app", log: "[live]" };
+export const KOTAK_VENUE: Venue = { broker: "Kotak", api: "Kotak", app: "Kotak Neo app", log: "[kotak-live]" };
 
 export interface DeskStatus {
   allowed: boolean;
@@ -117,6 +141,14 @@ export class LiveDesk {
   private announcedFor: string | null = null;
 
   constructor(private readonly deps: DeskDeps) {}
+
+  private get v(): Venue {
+    return this.deps.venue ?? ZERODHA_VENUE;
+  }
+
+  private get mode(): ModeStore {
+    return this.deps.modeStore ?? kiteModeStore;
+  }
 
   // ---------------------------------------------------------------- events
 
@@ -145,7 +177,10 @@ export class LiveDesk {
     // keeps the trade, as it does for any refusal.
     const lots = oiLots(quote.oi, trade.instrument.lotSize);
     if (lots != null && lots < MIN_OI_LOTS) {
-      this.log(`${trade.symbol}: OI ${Math.round(lots)} lots < ${MIN_OI_LOTS} - Zerodha blocks MIS limit orders, not sent`);
+      this.log(
+        `${trade.symbol}: OI ${Math.round(lots)} lots < ${MIN_OI_LOTS} - ` +
+          (this.v === ZERODHA_VENUE ? "Zerodha blocks MIS limit orders, not sent" : "Zerodha's rule, kept on this desk too - not sent")
+      );
       this.deps.alert(
         "info",
         `BUY ${trade.instrument.tradingsymbol} not sent: open interest ${Math.round(lots)} lots (${quote.oi} units), under Zerodha's ${MIN_OI_LOTS}-lot minimum for MIS. Paper keeps the trade.`
@@ -169,6 +204,7 @@ export class LiveDesk {
       return;
     }
 
+    this.deps.prepare?.(trade);
     const now = this.deps.now();
     const position: LivePosition = {
       tradeId: trade._id,
@@ -239,7 +275,7 @@ export class LiveDesk {
         await this.save(position);
         this.deps.alert(
           "warning",
-          `BUY ${position.tradingsymbol} x${position.qty} @ ${position.entry.price} refused by Zerodha - ${e.message}`
+          `BUY ${position.tradingsymbol} x${position.qty} @ ${position.entry.price} refused by ${this.v.broker} - ${e.message}`
         );
         return;
       }
@@ -248,7 +284,7 @@ export class LiveDesk {
       await this.save(position);
       this.deps.alert(
         "warning",
-        `BUY ${position.tradingsymbol}: no reply from Kite (${e.message}). Looking it up by tag ${position.entry.tag} before anything else.`
+        `BUY ${position.tradingsymbol}: no reply from ${this.v.api} (${e.message}). Looking it up by tag ${position.entry.tag} before anything else.`
       );
       await this.resolveUnknownEntry(position);
       return;
@@ -325,9 +361,9 @@ export class LiveDesk {
 
   async status(): Promise<DeskStatus> {
     await this.ensureDay();
-    const state = await readMode();
+    const state = await this.mode.read();
     return {
-      allowed: liveAllowed(),
+      allowed: this.mode.allowed(),
       mode: state.mode,
       halted: state.halted,
       maxOpen: this.deps.maxOpen(),
@@ -340,7 +376,7 @@ export class LiveDesk {
   async setMode(mode: ExecutionMode, confirm?: string): Promise<{ ok: true } | { ok: false; error: string }> {
     await this.ensureDay();
     if (mode === "live") {
-      if (!liveAllowed()) return { ok: false, error: "LIVE_ALLOWED is not set to true on the server." };
+      if (!this.mode.allowed()) return { ok: false, error: `${this.mode.allowedVar} is not set to true on the server.` };
       if (confirm !== "LIVE") return { ok: false, error: 'Type LIVE to confirm real orders.' };
     }
     const active = this.positions.filter((p) => ACTIVE.has(p.state));
@@ -350,23 +386,26 @@ export class LiveDesk {
         error: `${active.length} live position(s) still open - let them close, or use the kill switch, before switching.`,
       };
     }
-    const before = await readMode();
-    await writeMode({ mode, changedAt: this.deps.now(), halted: null });
+    const before = await this.mode.read();
+    await this.mode.write({ mode, changedAt: this.deps.now(), halted: null });
     this.deps.alert(
       mode === "live" ? "warning" : "info",
       mode === "live"
         ? `Live orders switched ON from the desk (max ${this.deps.maxOpen()} open).`
         : `Live orders switched OFF from the desk${before.halted ? ` (was halted: ${before.halted})` : ""}. Paper continues.`
     );
-    if (mode === "live") this.ensureLoop();
+    if (mode === "live") {
+      this.ensureLoop();
+      this.warm();
+    }
     return { ok: true };
   }
 
   /** Off, and out: no new live entries, and every live position exited. */
   async kill(): Promise<{ exiting: number }> {
     await this.ensureDay();
-    const state = await readMode();
-    await writeMode({ ...state, mode: "paper", changedAt: this.deps.now(), halted: "kill switch" });
+    const state = await this.mode.read();
+    await this.mode.write({ ...state, mode: "paper", changedAt: this.deps.now(), halted: "kill switch" });
     const active = this.positions.filter((p) => p.state === "open" || p.state === "closing");
     for (const p of this.positions) if (p.state === "entering") this.pendingExit.set(p.tradeId, "manual");
     this.deps.alert(
@@ -388,10 +427,10 @@ export class LiveDesk {
     if (this.positions.some((p) => ACTIVE.has(p.state))) this.ensureLoop();
     if (this.announcedFor === this.loadedFor) return;
     this.announcedFor = this.loadedFor;
-    const state = await readMode();
+    const state = await this.mode.read();
     if (state.mode !== "live") return;
-    if (!liveAllowed()) {
-      this.deps.alert("warning", "Live orders are switched on at the desk but LIVE_ALLOWED is not set - paper only today.");
+    if (!this.mode.allowed()) {
+      this.deps.alert("warning", `Live orders are switched on at the desk but ${this.mode.allowedVar} is not set - paper only today.`);
       return;
     }
     this.deps.alert(
@@ -401,6 +440,17 @@ export class LiveDesk {
         : `Live orders ON today: max ${this.deps.maxOpen()} open, entries one IOC at the ask + 0.3R (no chase), contracts under 500 lots of OI skipped, MIS, exchange stop on every fill; ${describeAccount(this.deps.account())}.`
     );
     this.ensureLoop();
+    if (!state.halted) this.warm();
+  }
+
+  /** The desk's warm-up, if it has one. Never throws: a failure here is said, and the first order tries again. */
+  private warm(): void {
+    if (!this.deps.warmUp) return;
+    this.deps.warmUp().catch((err) => {
+      const text = err instanceof Error ? err.message : String(err);
+      this.log(`warm-up failed - ${text}`);
+      this.deps.alert("warning", `${this.v.broker}: could not get ready for live orders (${text}). The first order will try again.`);
+    });
   }
 
   // ---------------------------------------------------------------- loop
@@ -471,17 +521,17 @@ export class LiveDesk {
         .filter((p) => p.tradingsymbol === symbol && p.state === "open")
         .reduce((sum, p) => sum + p.entry.filledQty, 0);
       const actual = net.get(symbol) ?? 0;
-      if (actual !== expected) problems.push(`${symbol}: Zerodha holds ${actual}, desk expects ${expected}`);
+      if (actual !== expected) problems.push(`${symbol}: ${this.v.broker} holds ${actual}, desk expects ${expected}`);
     }
 
     if (problems.length > 0) {
-      const state = await readMode();
+      const state = await this.mode.read();
       const reason = `position mismatch - ${problems.join("; ")}`;
       if (state.halted !== reason) {
-        await writeMode({ ...state, halted: reason });
+        await this.mode.write({ ...state, halted: reason });
         this.deps.alert(
           "critical",
-          `${reason}. Live entries HALTED; stops already resting stay in place. Check Kite positions, then use the kill switch or square off by hand.`
+          `${reason}. Live entries HALTED; stops already resting stay in place. Check ${this.v.api} positions, then use the kill switch or square off by hand.`
         );
       }
     }
@@ -558,16 +608,16 @@ export class LiveDesk {
       if (!found) continue;
       position.entry.orderId = found.orderId;
       await this.save(position);
-      this.deps.alert("info", `BUY ${position.tradingsymbol}: found at Zerodha by its tag (order ${found.orderId}).`);
+      this.deps.alert("info", `BUY ${position.tradingsymbol}: found at ${this.v.broker} by its tag (order ${found.orderId}).`);
       const final = TERMINAL.has(found.status) ? found : await this.waitFor(found.orderId, ENTRY_WAIT_MS, TERMINAL);
       if (final) await this.applyEntry(position, final);
       return;
     }
-    this.endEntry(position, "not-placed", "no reply, and not in Zerodha's order book by its tag");
+    this.endEntry(position, "not-placed", `no reply, and not in ${this.v.broker}'s order book by its tag`);
     await this.save(position);
     this.deps.alert(
       "warning",
-      `BUY ${position.tradingsymbol}: never reached Zerodha (not found by tag). Not retried - paper keeps the trade.`
+      `BUY ${position.tradingsymbol}: never reached ${this.v.broker} (not found by tag). Not retried - paper keeps the trade.`
     );
   }
 
@@ -763,7 +813,7 @@ export class LiveDesk {
         if (exit.attempts >= MAX_EXIT_ATTEMPTS) {
           this.deps.alert(
             "critical",
-            `${position.tradingsymbol}: exit not going through after ${exit.attempts} tries (${e.message}). Square it off in the Kite app.`
+            `${position.tradingsymbol}: exit not going through after ${exit.attempts} tries (${e.message}). Square it off in the ${this.v.app}.`
           );
         }
         return;
@@ -780,7 +830,7 @@ export class LiveDesk {
       } else if (exit.attempts === MAX_EXIT_ATTEMPTS) {
         this.deps.alert(
           "critical",
-          `${position.tradingsymbol}: exit still not filled after ${exit.attempts} tries at down to ${price}. Square it off in the Kite app.`
+          `${position.tradingsymbol}: exit still not filled after ${exit.attempts} tries at down to ${price}. Square it off in the ${this.v.app}.`
         );
       }
     });
@@ -931,7 +981,7 @@ export class LiveDesk {
   }
 
   private log(text: string): void {
-    console.warn(`[live] ${text}`);
+    console.warn(`${this.v.log} ${text}`);
   }
 }
 
@@ -952,7 +1002,22 @@ function alert(level: AlertLevel, text: string): void {
   });
 }
 
-const globalRef = globalThis as typeof globalThis & { __liveDesk?: LiveDesk };
+/** The Kotak desk's alerts: the same levels, under their own header so the two never read alike. */
+function kotakAlert(level: AlertLevel, text: string): void {
+  const line = `MO1 KOTAK LIVE ${LEVEL_MARK[level]} ${istClock(Date.now())}\n${text}`;
+  (level === "info" ? console.log : console.warn)(`[kotak-live] ${level}: ${text}`);
+  void sendTelegram(line).then((result) => {
+    if (!result.ok) console.warn(`[kotak-live] telegram failed: ${result.reason}`);
+  });
+}
+
+const globalRef = globalThis as typeof globalThis & { __liveDesk?: LiveDesk; __kotakDesk?: LiveDesk };
+
+function everyMs(fn: () => void, ms: number): () => void {
+  const timer = setInterval(fn, ms);
+  timer.unref();
+  return () => clearInterval(timer);
+}
 
 /** The one live desk for this process. */
 export function liveDesk(): LiveDesk {
@@ -975,4 +1040,43 @@ export function liveDesk(): LiveDesk {
     },
   });
   return globalRef.__liveDesk;
+}
+
+/**
+ * The Kotak desk (Stage 1 of the Kotak move, 2026-12-21): the same rules as the Zerodha
+ * desk, the same signals, sent to Kotak Neo instead. Everything that could let one broker
+ * act for the other is its own - the switch (KOTAK_LIVE_ALLOWED, .kite/live-kotak/mode.json),
+ * the cap, the kill switch, the journal (.kite/live-kotak/, Mongo kotak_live_orders) and the
+ * alerts. Prices are Zerodha's until the switch-over (Gaurav, 2026-12-21): one NSE book, and
+ * the paper engine already reads it. The 500-lot open-interest floor and the 2x account rule
+ * apply here as on Zerodha, so both desks see exactly the same signals.
+ */
+export function kotakDesk(): LiveDesk {
+  globalRef.__kotakDesk ??= new LiveDesk({
+    broker: kotakBroker,
+    alert: kotakAlert,
+    now: () => Date.now(),
+    today: () => istDate(),
+    quotes: fetchPremiums,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    load: kotakJournal.readDay,
+    persist: kotakJournal.saveDay,
+    entriesOn: kotakModeStore.entriesOn,
+    maxOpen: kotakModeStore.maxOpen,
+    account: () => accountOf("live"),
+    schedule: everyMs,
+    venue: KOTAK_VENUE,
+    modeStore: kotakModeStore,
+    prepare: (trade) =>
+      registerKotakContract(trade.instrument.tradingsymbol, {
+        underlying: trade.symbol,
+        expiry: trade.instrument.expiry,
+        strike: trade.instrument.strike,
+        type: trade.instrument.type,
+      }),
+    warmUp: async () => {
+      await warmKotakOrders();
+    },
+  });
+  return globalRef.__kotakDesk;
 }

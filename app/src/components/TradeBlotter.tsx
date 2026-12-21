@@ -143,6 +143,7 @@ export default function TradeBlotter({ data }: { data: TradesResult }) {
   return (
     <>
       <ExecutionPanel />
+      <ExecutionPanel desk="kotak" />
       <EngineStrip engines={engines} strategies={strategies} />
 
       <section
