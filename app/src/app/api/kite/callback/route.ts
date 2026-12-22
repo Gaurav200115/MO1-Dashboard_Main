@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { KiteConnect } from "kiteconnect";
 import { requireConfig } from "@/lib/kite/config";
 import { getFeed } from "@/lib/kite/feed";
+import { onKotakData } from "@/lib/marketData";
 import { nextTokenExpiry, writeSession } from "@/lib/kite/session";
 import { pathWithParams, redirectTo } from "@/lib/redirect";
 
@@ -37,8 +38,9 @@ export async function GET(request: NextRequest) {
       expiresAt: nextTokenExpiry(),
     });
 
-    // The socket may be holding yesterday's token, which is now worthless.
-    void getFeed().restart();
+    // The socket may be holding yesterday's token, which is now worthless. (With
+    // MARKET_DATA=kotak the desk's feed is Kotak's, and a Kite sign-in does not touch it.)
+    if (!onKotakData()) void getFeed().restart();
 
     /*
      * The whole daily chain hangs off this handler.

@@ -1,4 +1,5 @@
 import { readSession } from "@/lib/kite/session";
+import { onKotakData } from "@/lib/marketData";
 import { sendTelegram } from "./telegram";
 
 /**
@@ -60,6 +61,11 @@ export function startLoginReminder(): void {
   const arm = () => {
     const timer = setTimeout(() => {
       void (async () => {
+        if (onKotakData()) {
+          // The day starts on Kotak's automatic login (lib/kotak/market.ts); no Kite link needed.
+          console.log("[login] 09:00 Kite reminder skipped - market data is Kotak (MARKET_DATA=kotak)");
+          return;
+        }
         const signedIn = (await readSession()) != null;
         const result = await sendTelegram(reminderText(signedIn, loginUrl()));
         console.log(

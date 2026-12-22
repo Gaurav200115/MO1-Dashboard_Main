@@ -193,7 +193,7 @@ const keys = (...pairs) => pairs.map(([k, t]) => `nse_fo|${tokenOf(k, t)}`).sort
   book.onSpot("RELIANCE", 1348);
   book.recentre();
   check("a move inside the same ATM sends nothing", feed.frames, []);
-  check("stats", book.stats(), { stocks: 1, subscribed: 8, inWindow: 8, held: 0, ticks: 0, recentres: 3, capped: 0 });
+  check("stats", book.stats(), { stocks: 1, subscribed: 8, inWindow: 8, held: 0, warm: 0, ticks: 0, recentres: 3, capped: 0 });
 
   const c1340 = book.find({ underlying: "RELIANCE", expiry: "2026-12-29", strike: 1340, type: "CE" });
   check("no tick yet: no quote", book.quote(c1340), null);
@@ -232,10 +232,23 @@ const keys = (...pairs) => pairs.map(([k, t]) => `nse_fo|${tokenOf(k, t)}`).sort
   const c1360p = book.find({ underlying: "RELIANCE", expiry: "2026-12-29", strike: 1360, type: "PE" });
   feed.frames = [];
   setTimeout(() => feed.tick(tokenOf(1360, "CE"), { ltp: 9.1, bid: 9, ask: 9.2 }), 20);
-  const got = await book.premiums([c1360, c1360p], 120);
-  check("premiums(): waits for a first tick; a silent contract is left out", [...got.keys()], [`nse_fo|${tokenOf(1360, "CE")}`]);
-  check("...and lets both go again afterwards, one frame each way", [book.watching(c1360), book.watching(c1360p), feed.frames],
-    [false, false, [{ sub: keys([1360, "CE"], [1360, "PE"]), unsub: [] }, { sub: [], unsub: keys([1360, "CE"], [1360, "PE"]) }]]);
+  const got = await book.premiums(new Map([["NFO:A", c1360], ["NFO:B", c1360p]]), 120);
+  check("premiums(): waits for a first tick, labelled with the caller's key; a silent contract is left out",
+    [[...got.keys()], got.get("NFO:A")?.key, got.get("NFO:A")?.last], [["NFO:A"], "NFO:A", 9.1]);
+  check("...both subscribed in one frame, and kept after the read", [book.watching(c1360), book.watching(c1360p), feed.frames, book.stats().warm],
+    [true, true, [{ sub: keys([1360, "CE"], [1360, "PE"]), unsub: [] }], 2]);
+  feed.frames = [];
+  clock += 6 * 60_000;
+  const again = await book.premiums(new Map([["NFO:A", c1360]]), 120);
+  check("a re-read (an open position) is instant: no frame", [again.get("NFO:A")?.last, feed.frames], [9.1, []]);
+  clock += 5 * 60_000;
+  book.sweepWarm();
+  check("11 min on: the put unread for 11 min goes, the call read 5 min ago stays", [feed.frames, book.watching(c1360), book.stats().warm],
+    [[{ sub: [], unsub: keys([1360, "PE"]) }], true, 1]);
+  feed.frames = [];
+  clock += 6 * 60_000;
+  book.sweepWarm();
+  check("...and goes 10 min after its own last read", [feed.frames, book.stats().warm], [[{ sub: [], unsub: keys([1360, "CE"]) }], 0]);
   book.stop();
   check("stop() lets everything go", [book.stats().subscribed, feed.watchers.size], [0, 0]);
 }
@@ -279,9 +292,9 @@ check("nearest strike: a tie takes the lower", bookMod.nearestIndex([{ strike: 1
   s.comparer = new shadowMod.ShadowComparer();
   s.date = "2026-12-22";
 
-  feed.tick(tokenOf(1300, "CE"), { ltp: 30, bid: 29.95, ask: 30.05, ltt: clock - 2000 });
-  feed.tick(tokenOf(1320, "CE"), { ltp: 21, bid: 20.9, ask: 21.1, ltt: clock - 9000 });
-  const kite = (key, last, bid, ask, ltt) => [key, { key, last, bid, ask, oi: 1, volume: 1, lastTradeAt: ltt, at: clock }];
+  feed.tick(tokenOf(1300, "CE"), { ltp: 30, bid: 29.95, ask: 30.05, ltt: clock - 2000, oi: 1_000_000 });
+  feed.tick(tokenOf(1320, "CE"), { ltp: 21, bid: 20.9, ask: 21.1, ltt: clock - 9000, oi: 2_000 }); // OI in lots, say
+  const kite = (key, last, bid, ask, ltt) => [key, { key, last, bid, ask, oi: 1_000_000, volume: 1, lastTradeAt: ltt, at: clock }];
   shadowMod.observePremiums(new Map([
     kite("NFO:RELIANCE26DEC1300CE", 30, 29.95, 30.05, clock - 2000),   // the same
     kite("NFO:RELIANCE26DEC1320CE", 21.05, 20.9, 21.15, clock - 4000), // last one tick off, ask differs
@@ -293,6 +306,7 @@ check("nearest strike: a tie takes the lower", bookMod.nearestIndex([{ strike: 1
   check("compared / not watched / no tick / not listed", [o.reads, o.compared, o.notWatched, o.noTick, o.notListed], [5, 2, 1, 1, 1]);
   check("same last / within a tick / bid / ask", [o.lastSame, o.lastWithinTick, o.bidSame, o.askSame], [1, 2, 2, 1]);
   check("trade times: Kite 2, Kotak 2, same second 1", o.tradeTime, { kite: 2, kotak: 2, within1s: 1 });
+  check("OI: same units on one, off by the lot size on the other", o.oi, { both: 2, same: 1, within1pct: 1 });
   check("worst list holds the differing one", o.worst.map((w) => [w.tradingsymbol, w.kite, w.kotak]),
     [["RELIANCE26DEC1320CE", [20.9, 21.15, 21.05], [20.9, 21.1, 21]]]);
   check("the contract outside the window is held from then on", [book.watching(book.find({ underlying: "RELIANCE", expiry: "2026-12-29", strike: 1260, type: "PE" })), s.held.has("RELIANCE26DEC1260PE")], [true, true]);
@@ -304,6 +318,7 @@ check("nearest strike: a tie takes the lower", bookMod.nearestIndex([{ strike: 1
   check("summary: option lines", lines.slice(4), [
     "- option prices, Kite read vs Kotak websocket: 2 compared of 5; last same 50.0% (within a tick 100.0%), bid same 100.0%, ask same 50.0%",
     "- Kotak had no price: 3 (outside the window 1, no tick 1, not in Kotak's list 1); last-trade time on Kite 2, on Kotak 2, same second 1",
+    "- option OI on both: 2; same 50.0%, within 1% 50.0%",
     "- option book: 1 stocks, 7 contracts held (window 6, positions 1), 2 ticks, limit hits 0",
   ]);
   for (const held of s.held.values()) held.release();

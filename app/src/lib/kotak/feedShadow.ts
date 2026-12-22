@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { RUNTIME_DIR } from "@/lib/kite/config";
-import { getFeed } from "@/lib/kite/feed";
+import { getKiteFeed } from "@/lib/kite/feed";
+import { onKotakData } from "../marketData";
 import { sendTelegram } from "@/lib/notify/telegram";
 import type { Quote } from "@/lib/types";
 import { loadedContract, onPremiums, type PremiumQuote } from "../strategy/options";
@@ -85,6 +86,11 @@ export interface OptionCompare {
   askSame: number;
   /** Last-trade time present on Kite / on Kotak / on both and within a second of each other. */
   tradeTime: { kite: number; kotak: number; within1s: number };
+  /**
+   * Open interest on both, the same, within 1%. The entry's 500-lot minimum divides OI by the lot
+   * size, so Kotak's must be in the same units as Kite's (shares, not lots) before the switch.
+   */
+  oi: { both: number; same: number; within1pct: number };
   worst: { tradingsymbol: string; at: string; kite: [number | null, number | null, number]; kotak: [number | null, number | null, number] }[];
 }
 
@@ -100,6 +106,7 @@ export class OptionComparer {
     bidSame: 0,
     askSame: 0,
     tradeTime: { kite: 0, kotak: 0, within1s: 0 },
+    oi: { both: 0, same: 0, within1pct: 0 },
     worst: [],
   };
 
@@ -122,6 +129,11 @@ export class OptionComparer {
     if (kotak.lastTradeAt != null) r.tradeTime.kotak += 1;
     if (kite.lastTradeAt != null && kotak.lastTradeAt != null && Math.abs(kite.lastTradeAt - kotak.lastTradeAt) <= 1_000) {
       r.tradeTime.within1s += 1;
+    }
+    if (kite.oi != null && kotak.oi != null && kite.oi > 0) {
+      r.oi.both += 1;
+      if (kite.oi === kotak.oi) r.oi.same += 1;
+      if (Math.abs(kite.oi - kotak.oi) <= kite.oi * 0.01) r.oi.within1pct += 1;
     }
     const gap = (a: number | null, b: number | null) => (a != null && b != null ? Math.abs(a - b) : 0);
     const worstGap = Math.max(gap(kite.bid, kotak.bid), gap(kite.ask, kotak.ask), gap(kite.last, kotak.last)) / kite.last;
@@ -265,6 +277,7 @@ function describeOptions(o: NonNullable<ShadowReport["options"]>): string[] {
   const lines = [
     `- option prices, Kite read vs Kotak websocket: ${o.compared} compared of ${o.reads}; last same ${pct(o.lastSame, o.compared)} (within a tick ${pct(o.lastWithinTick, o.compared)}), bid same ${pct(o.bidSame, o.compared)}, ask same ${pct(o.askSame, o.compared)}`,
     `- Kotak had no price: ${o.reads - o.compared} (outside the window ${o.notWatched}, no tick ${o.noTick}, not in Kotak's list ${o.notListed}); last-trade time on Kite ${o.tradeTime.kite}, on Kotak ${o.tradeTime.kotak}, same second ${o.tradeTime.within1s}`,
+    `- option OI on both: ${o.oi.both}; same ${pct(o.oi.same, o.oi.both)}, within 1% ${pct(o.oi.within1pct, o.oi.both)}`,
   ];
   if (o.book) {
     lines.push(`- option book: ${o.book.stocks} stocks, ${o.book.subscribed} contracts held (window ${o.book.inWindow}, positions ${o.book.held}), ${o.book.ticks} ticks, limit hits ${o.book.capped}`);
@@ -414,7 +427,7 @@ function startShadow(now: number): void {
   const feed = new KotakFeed({ quotesFile: null, log: "[kotak-shadow]" });
   s.feed = feed;
   s.unhook = [
-    getFeed().onTick((quote, at) => comparer.tick("kite", quote, at)),
+    getKiteFeed().onTick((quote, at) => comparer.tick("kite", quote, at)),
     feed.onTick((quote, at) => comparer.tick("kotak", quote, at)),
     feed.subscribe((event) => {
       if (event.type === "state" && event.state.status === "reconnecting") s.reconnects += 1;
@@ -464,6 +477,10 @@ async function stopShadowOnce(s: ShadowState): Promise<void> {
 export function startKotakFeedShadow(): void {
   const s = shadow();
   if (s.timer || !shadowEnabled()) return;
+  if (onKotakData()) {
+    console.log("[kotak-shadow] not armed - the desk already runs on Kotak data (MARKET_DATA=kotak)");
+    return;
+  }
   const step = () => {
     const now = Date.now();
     const inside = shadowWindow(now);

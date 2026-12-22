@@ -3,6 +3,7 @@ import path from "node:path";
 import { FLUSH_MS, RUNTIME_DIR } from "@/lib/kite/config";
 import type { FeedEvent, FeedState, FeedStatus, TickListener, TickWatcher, WireTick } from "@/lib/kite/feed";
 import type { Quote } from "@/lib/types";
+import { isTradingDay } from "../strategy/expiryRoll";
 import { requireKotakConfig } from "./config";
 import { KotakError } from "./http";
 import { loadKotakMaster } from "./instruments";
@@ -84,11 +85,13 @@ const RECONNECT_BASE_MS = 5_000;
 const RECONNECT_MAX_MS = 60_000;
 const IST_OFFSET_MS = 5.5 * 3_600_000;
 
-/** 09:15-15:30 IST, Monday to Friday: when a silent socket means a dead one. */
+/** 09:15-15:30 IST on an NSE trading day: when a silent socket means a dead one. */
 export function inMarketHours(now: number): boolean {
   const ist = new Date(now + IST_OFFSET_MS);
   const day = ist.getUTCDay();
   if (day === 0 || day === 6) return false;
+  // A weekday holiday sends nothing all day; that silence is not a dead socket.
+  if (!isTradingDay(ist.toISOString().slice(0, 10))) return false;
   const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
   return minutes >= 9 * 60 + 15 && minutes < 15 * 60 + 30;
 }
@@ -149,6 +152,8 @@ export interface KotakFeedOptions {
   quotesFile: string | null;
   /** Console prefix. */
   log: string;
+  /** When set, the feed only connects while this is true (the desk feed: market hours only). */
+  activeWindow?: (now: number) => boolean;
 }
 
 export class KotakFeed {
@@ -298,6 +303,12 @@ export class KotakFeed {
     return this.starting;
   }
 
+  /** Closes the socket and stays down until the next ensureStarted() (outside market hours). */
+  stop(reason: string): void {
+    this.teardown(reason);
+    this.setStatus("stopped", reason);
+  }
+
   async restart(): Promise<FeedState> {
     this.teardown("Restarting");
     this.reconnectAttempts = 0;
@@ -308,6 +319,9 @@ export class KotakFeed {
 
   private async start(): Promise<FeedState> {
     await this.loadCache();
+    if (this.opts.activeWindow && !this.opts.activeWindow(kotakFeedDeps.now())) {
+      return this.setStatus("stopped", "Outside market hours - the Kotak feed runs 08:55-15:40 IST on trading days");
+    }
     try {
       requireKotakConfig();
     } catch {

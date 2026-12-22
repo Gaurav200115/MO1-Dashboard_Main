@@ -2,6 +2,8 @@ import { loadOptionUniverse, type OptionContract } from "@/lib/eod/chain";
 import { kiteClient } from "@/lib/kite/client";
 import { quoteGate } from "@/lib/kite/gate";
 import { readSession } from "@/lib/kite/session";
+import { kotakOptionUniverse, kotakPremiums } from "../kotak/market";
+import { onKotakData } from "../marketData";
 import { tradeExpiry } from "./expiryRoll";
 import { istDate } from "./ist";
 import type { OptionType, TradeInstrument } from "./types";
@@ -48,9 +50,8 @@ async function universe(): Promise<UniverseCache> {
   if (globalRef.__strategyUniverseInFlight) return globalRef.__strategyUniverseInFlight;
 
   const load = (async (): Promise<UniverseCache> => {
-    const session = await readSession();
-    if (!session) throw new Error("No Kite session — cannot resolve option contracts");
-    const byUnderlying = await loadOptionUniverse(session.accessToken);
+    // MARKET_DATA=kotak: Kotak's own contract list, so the symbol and token traded are Kotak's.
+    const byUnderlying = onKotakData() ? await kotakOptionUniverse() : await kiteOptionUniverse();
     const fresh: UniverseCache = { asOf: today, loadedAt: Date.now(), byUnderlying };
     globalRef.__strategyOptionUniverse = fresh;
     return fresh;
@@ -60,6 +61,12 @@ async function universe(): Promise<UniverseCache> {
 
   globalRef.__strategyUniverseInFlight = load;
   return load;
+}
+
+async function kiteOptionUniverse(): Promise<Map<string, OptionContract[]>> {
+  const session = await readSession();
+  if (!session) throw new Error("No Kite session — cannot resolve option contracts");
+  return loadOptionUniverse(session.accessToken);
 }
 
 /**
@@ -239,9 +246,22 @@ export async function fetchPremiums(
   keys: string[],
   opts?: { urgent?: boolean }
 ): Promise<Map<string, PremiumQuote>> {
-  const out = new Map<string, PremiumQuote>();
-  if (keys.length === 0) return out;
+  if (keys.length === 0) return new Map<string, PremiumQuote>();
+  // MARKET_DATA=kotak: from the option book on Kotak's websocket (lib/kotak/market.ts).
+  const out = onKotakData() ? await kotakPremiums(keys) : await kitePremiums(keys, opts);
 
+  for (const listener of premiumListeners()) {
+    try {
+      listener(out);
+    } catch {
+      // an observer; never the desk's problem
+    }
+  }
+  return out;
+}
+
+async function kitePremiums(keys: string[], opts?: { urgent?: boolean }): Promise<Map<string, PremiumQuote>> {
+  const out = new Map<string, PremiumQuote>();
   const session = await readSession();
   if (!session) throw new Error("No Kite session — cannot price options");
 
@@ -271,13 +291,6 @@ export async function fetchPremiums(
     }
   }
 
-  for (const listener of premiumListeners()) {
-    try {
-      listener(out);
-    } catch {
-      // an observer; never the desk's problem
-    }
-  }
   return out;
 }
 

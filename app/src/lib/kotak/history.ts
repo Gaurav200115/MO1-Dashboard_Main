@@ -124,3 +124,22 @@ export async function kotakCandles(
   }
   return [...byTime.values()].sort((a, b) => a.t - b.t);
 }
+
+/**
+ * Kite stamps a 5-minute bar with its start (09:15 for 09:15-09:20), and the desk's bars,
+ * EMAs and ATR assume that. If Kotak stamps with the end instead, the series has a bar at 15:30
+ * and none at 09:15: then every bar is moved back by one interval. Decided from the series itself
+ * (the history check measures it too: scripts/kotak-history-compare.mjs).
+ */
+export function startStamped(candles: Candle[], intervalMin: number): Candle[] {
+  let atOpen = false;
+  let atClose = false;
+  for (const c of candles) {
+    const ist = new Date(c.t + 5.5 * 3_600_000);
+    const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+    if (minutes === 9 * 60 + 15) atOpen = true;
+    if (minutes === 15 * 60 + 30) atClose = true;
+  }
+  if (atOpen || !atClose) return candles;
+  return candles.map((c) => ({ ...c, t: c.t - intervalMin * 60_000 }));
+}

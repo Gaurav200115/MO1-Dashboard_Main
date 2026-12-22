@@ -2,6 +2,8 @@ import { KiteConnect } from "kiteconnect";
 import { requireConfig } from "./config";
 import { historyGate } from "./gate";
 import { resolveInstruments } from "./instruments";
+import { kotakLoginUnavailable, kotakSeries } from "../kotak/market";
+import { onKotakData } from "../marketData";
 import { readSession } from "./session";
 
 export type Range = "1D" | "1W" | "1M" | "1Y";
@@ -72,8 +74,8 @@ function istStamp(ms: number): string {
 }
 
 export class NoSessionError extends Error {
-  constructor() {
-    super("Sign in to Kite to load charts");
+  constructor(message = "Sign in to Kite to load charts") {
+    super(message);
     this.name = "NoSessionError";
   }
 }
@@ -86,6 +88,21 @@ async function loadSeries(
   const key = `${symbol}:${interval}`;
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit.candles;
+
+  // MARKET_DATA=kotak: the same series from Kotak's history API (lib/kotak/market.ts).
+  if (onKotakData()) {
+    let candles: Candle[];
+    try {
+      candles = await kotakSeries(symbol, interval, opts);
+    } catch (err) {
+      if (kotakLoginUnavailable(err)) {
+        throw new NoSessionError(`Kotak login unavailable - ${err instanceof Error ? err.message : String(err)}`);
+      }
+      throw err;
+    }
+    cache.set(key, { candles, expires: Date.now() + TTL_MS[interval] });
+    return candles;
+  }
 
   const session = await readSession();
   if (!session) throw new NoSessionError();

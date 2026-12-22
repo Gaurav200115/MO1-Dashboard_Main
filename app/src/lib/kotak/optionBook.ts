@@ -37,10 +37,15 @@ export const KEEP = 2;
 export const WINDOW_LIMIT = 2_800;
 export const HOLD_LIMIT = 2_950;
 const RECENTRE_MS = 250;
+/** A contract read through premiums() stays subscribed this long after its last read. */
+export const KEEP_WARM_MS = 10 * 60_000;
+const SWEEP_EVERY = 120; // recentre passes: every 30 s
 
 /** What the book needs from the Kotak feed (KotakFeed has all of it). */
 export interface BookFeed {
   onTick(listener: (quote: Quote, arrivedAt: number) => void): () => void;
+  /** The stock prices already in, to centre the windows at once. */
+  snapshot?(): Quote[];
   subscribe(listener: (event: FeedEvent) => void): () => void;
   watchScrip(key: string, onTick: ScripWatcher, opts?: { defer?: boolean }): Unwatch;
   flushSubscriptions(): void;
@@ -107,6 +112,8 @@ export interface BookStats {
   subscribed: number;
   inWindow: number;
   held: number;
+  /** Of those held, read through premiums() in the last 10 minutes. */
+  warm: number;
   ticks: number;
   recentres: number;
   /** Subscriptions refused because the limit was reached. Should stay 0. */
@@ -116,6 +123,10 @@ export interface BookStats {
 export class KotakOptionBook {
   private ladders = new Map<string, Ladder>();
   private byId = new Map<string, KotakContract>();
+  private bySymbol = new Map<string, KotakContract>();
+  /** Contracts read through premiums(): feed key -> last read. Each holds its subscription. */
+  private warm = new Map<string, number>();
+  private passes = 0;
   private subs = new Map<string, Sub>();
   /** Window strikes per "SYMBOL|CE": feed key -> rung index. */
   private windowOf = new Map<string, Map<string, number>>();
@@ -137,10 +148,12 @@ export class KotakOptionBook {
   /** Today's contracts from Kotak's master; the ladders are the series the desk would trade. */
   load(master: KotakMaster, today: string): void {
     this.byId.clear();
+    this.bySymbol.clear();
     this.ladders.clear();
     const byUnderlying = new Map<string, KotakContract[]>();
     for (const c of master.options) {
       this.byId.set(contractId(c), c);
+      this.bySymbol.set(c.tradingsymbol, c);
       if (c.instType !== "OPTSTK" || !master.equities[c.underlying]) continue;
       const list = byUnderlying.get(c.underlying) ?? [];
       list.push(c);
@@ -165,7 +178,11 @@ export class KotakOptionBook {
         if (event.type === "state" && event.state.status !== "live") this.epoch += 1;
       })
     );
-    this.timer = setInterval(() => this.recentre(), RECENTRE_MS);
+    this.timer = setInterval(() => {
+      this.recentre();
+      this.passes += 1;
+      if (this.passes % SWEEP_EVERY === 0) this.sweepWarm();
+    }, RECENTRE_MS);
     this.timer.unref();
   }
 
@@ -179,6 +196,7 @@ export class KotakOptionBook {
     this.subs.clear();
     this.windowOf.clear();
     this.latest.clear();
+    this.warm.clear();
   }
 
   onSpot(symbol: string, ltp: number): void {
@@ -220,6 +238,11 @@ export class KotakOptionBook {
       this.counts.recentres += 1;
       this.feed.flushSubscriptions();
     }
+  }
+
+  /** Kotak's contract by its trading symbol, if it lists one today. */
+  findBySymbol(tradingsymbol: string): KotakContract | null {
+    return this.bySymbol.get(tradingsymbol) ?? null;
   }
 
   /** Kotak's contract for an underlying/expiry/strike/side, if it lists one today. */
@@ -269,40 +292,48 @@ export class KotakOptionBook {
   }
 
   /**
-   * Premiums for contracts, waiting up to `waitMs` for any not priced yet (subscribed on the
-   * spot, then let go again unless something else holds them).
+   * Premiums for contracts, each labelled with the caller's key, waiting up to `waitMs` for any
+   * not priced yet. Every contract read stays subscribed until KEEP_WARM_MS after its last read,
+   * so an open position re-read every 2 s keeps its price wherever the window has moved, and an
+   * entry's contract is not subscribed and dropped again.
    */
-  async premiums(contracts: KotakContract[], waitMs = 1_500): Promise<Map<string, PremiumQuote>> {
-    const out = new Map<string, PremiumQuote>();
-    const missing: KotakContract[] = [];
-    for (const c of contracts) {
-      const q = this.quote(c);
-      if (q) out.set(feedKeyOf(c), q);
-      else missing.push(c);
-    }
-    if (missing.length === 0) return out;
-
-    // Held while waiting, then let go - all in one frame each way. Read before letting go:
-    // letting go of a contract forgets its price.
-    const held: string[] = [];
+  async premiums(wanted: Map<string, KotakContract>, waitMs = 1_500): Promise<Map<string, PremiumQuote>> {
+    const now = this.now();
     let changed = false;
-    for (const c of missing) {
-      if (this.ensure(c, "hold")) changed = true;
-      if (this.subs.has(feedKeyOf(c))) held.push(feedKeyOf(c));
+    for (const contract of wanted.values()) {
+      const key = feedKeyOf(contract);
+      if (!this.warm.has(key)) {
+        if (this.ensure(contract, "hold")) changed = true;
+        if (!this.subs.has(key)) continue; // at the limit: not held, not priced
+      }
+      this.warm.set(key, now);
     }
     if (changed) this.feed.flushSubscriptions();
-    try {
-      await Promise.all(held.map((key) => this.firstTick(key, waitMs)));
-      for (const c of missing) {
-        const q = this.quote(c);
-        if (q) out.set(feedKeyOf(c), q);
-      }
-    } finally {
-      let dropped = false;
-      for (const key of held) if (this.release(key, "hold")) dropped = true;
-      if (dropped) this.feed.flushSubscriptions();
+
+    const out = new Map<string, PremiumQuote>();
+    const waits: Promise<void>[] = [];
+    for (const contract of wanted.values()) {
+      const key = feedKeyOf(contract);
+      if (this.warm.has(key) && !this.quote(contract)) waits.push(this.firstTick(key, waitMs));
+    }
+    if (waits.length > 0) await Promise.all(waits);
+    for (const [label, contract] of wanted) {
+      const q = this.quote(contract, label);
+      if (q) out.set(label, q);
     }
     return out;
+  }
+
+  /** Lets go of contracts not read for KEEP_WARM_MS. Runs every 30 s on the book's timer. */
+  sweepWarm(): void {
+    const cutoff = this.now() - KEEP_WARM_MS;
+    let dropped = false;
+    for (const [key, lastRead] of this.warm) {
+      if (lastRead > cutoff) continue;
+      this.warm.delete(key);
+      if (this.release(key, "hold")) dropped = true;
+    }
+    if (dropped) this.feed.flushSubscriptions();
   }
 
   stats(): BookStats {
@@ -317,6 +348,7 @@ export class KotakOptionBook {
       subscribed: this.subs.size,
       inWindow,
       held,
+      warm: this.warm.size,
       ticks: this.counts.ticks,
       recentres: this.counts.recentres,
       capped: this.counts.capped,
