@@ -6,6 +6,8 @@ import type { Quote } from "@/lib/types";
 import { FLUSH_MS, readConfig, RUNTIME_DIR } from "./config";
 import { resolveInstruments } from "./instruments";
 import { readSession } from "./session";
+import { kotakDeskFeed } from "../kotak/market";
+import { onKotakData } from "../marketData";
 
 export type FeedStatus =
   | "unconfigured"
@@ -490,9 +492,18 @@ function message(err: unknown): string {
 
 const globalRef = globalThis as typeof globalThis & { __kiteFeed?: KiteFeed };
 
-export function getFeed(): KiteFeed {
+/** What the desk reads from a feed - Kite's or Kotak's (lib/kotak/feed.ts) has the same calls. */
+export type DeskFeed = Pick<KiteFeed, "state" | "snapshot" | "subscribe" | "onTick" | "watch" | "ensureStarted" | "restart">;
+
+/** Kite's feed, whichever source the desk is on (the Kotak shadow compares against it). */
+export function getKiteFeed(): KiteFeed {
   globalRef.__kiteFeed ??= new KiteFeed();
   return globalRef.__kiteFeed;
+}
+
+/** The desk's feed: Kite's, or Kotak's with MARKET_DATA=kotak (lib/marketData.ts). */
+export function getFeed(): DeskFeed {
+  return onKotakData() ? kotakDeskFeed() : getKiteFeed();
 }
 
 export type { KiteFeed };

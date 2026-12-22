@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { backfillProgress, planBackfill, runBackfill } from "@/lib/eod/backfill";
+import { onKotakData } from "@/lib/marketData";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +24,13 @@ export async function GET() {
  * request timeout — so this starts it and hands back a progress handle.
  */
 export async function POST(request: NextRequest) {
+  if (onKotakData()) {
+    // Past OI comes from Kite's historical API; Kotak's history has no OI column.
+    return NextResponse.json(
+      { error: "The OI backfill needs Kite's historical open interest - Kotak's history has none. It runs with MARKET_DATA=kite only." },
+      { status: 409 }
+    );
+  }
   const raw = request.nextUrl.searchParams.get("sessions");
   if (!raw) {
     return NextResponse.json(

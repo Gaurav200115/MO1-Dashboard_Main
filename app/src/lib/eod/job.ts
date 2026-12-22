@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { dailyCandles, istDateString } from "@/lib/kite/history";
 import { readSession } from "@/lib/kite/session";
+import { kotakOpenInterest, kotakOptionUniverse } from "@/lib/kotak/market";
+import { dataSessionReady, noSessionDetail, onKotakData } from "@/lib/marketData";
 import type { DeskIndex } from "@/lib/types";
 import { ADR_PERIOD, adrFromCandles } from "./adr";
 import {
@@ -72,9 +74,11 @@ function anchorSymbol(index: DeskIndex): string | null {
 async function scan(force: boolean): Promise<ScanOutcome> {
   const startedAt = Date.now();
 
-  const session = await readSession();
-  if (!session) {
-    return { ran: false, reason: "no-session", detail: "Sign in to Kite first" };
+  // MARKET_DATA=kotak: Kotak's contract list, history and quotes (lib/kotak/market.ts).
+  const kotak = onKotakData();
+  const session = kotak ? null : await readSession();
+  if (kotak ? !(await dataSessionReady()) : !session) {
+    return { ran: false, reason: "no-session", detail: noSessionDetail() };
   }
 
   const index = await loadIndex();
@@ -118,7 +122,7 @@ async function scan(force: boolean): Promise<ScanOutcome> {
 
   console.log(`[eod] scanning for session ${basedOn} (anchor ${anchor})`);
 
-  const universe = await loadOptionUniverse(session.accessToken);
+  const universe = session ? await loadOptionUniverse(session.accessToken) : await kotakOptionUniverse();
 
   type Pending = {
     company: DeskIndex["companies"][number];
@@ -177,7 +181,9 @@ async function scan(force: boolean): Promise<ScanOutcome> {
   }
   console.log(`[eod] ${pending.length} stocks planned, reading OI for ${keys.length} contracts`);
 
-  const { oiByKey, failedBatches } = await fetchOpenInterest(keys, session.accessToken);
+  const { oiByKey, failedBatches } = session
+    ? await fetchOpenInterest(keys, session.accessToken)
+    : await kotakOpenInterest(keys);
 
   const stocks: SpecialStock[] = [];
   let oiLevelsFound = 0;

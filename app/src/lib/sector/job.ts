@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { loadFloatTable } from "@/lib/float";
 import { dailyCandles, NoSessionError, type Candle } from "@/lib/kite/history";
-import { readSession } from "@/lib/kite/session";
+import { dataSessionReady, noSessionDetail } from "@/lib/marketData";
 import type { DeskIndex } from "@/lib/types";
 import { anchorOf, buildSeries } from "./series";
 import { mergeSeries, mirrorSessions, readSeries, writeSeries } from "./store";
@@ -47,8 +47,8 @@ async function loadIndex(): Promise<DeskIndex> {
 }
 
 async function run(force: boolean): Promise<SectorJobOutcome> {
-  const session = await readSession();
-  if (!session) return { ran: false, reason: "no-session", detail: "Sign in to Kite first" };
+  // Kite's token, or Kotak's login with MARKET_DATA=kotak; the candles follow the same switch.
+  if (!(await dataSessionReady())) return { ran: false, reason: "no-session", detail: noSessionDetail() };
 
   const index = await loadIndex();
   const floats = await loadFloatTable(index.companies.map((company) => company.symbol));

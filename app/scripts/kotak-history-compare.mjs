@@ -18,6 +18,10 @@ import { createJiti } from "jiti";
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(app);
 nextEnv.loadEnvConfig(app, false, { info: () => {}, error: console.error });
+// The Kite side is read through the desk's history function, which follows MARKET_DATA: pinned
+// to Kite for this process only (the running app is not affected), or it would compare Kotak
+// with itself. Needs a Kite sign-in today.
+process.env.MARKET_DATA = "kite";
 
 const argv = process.argv.slice(2);
 const limitAt = argv.indexOf("--limit");

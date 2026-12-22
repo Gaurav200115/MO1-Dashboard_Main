@@ -4,7 +4,7 @@ import { readLatestReport } from "@/lib/eod/report";
 import type { EodReport } from "@/lib/eod/types";
 import { getFeed } from "@/lib/kite/feed";
 import { dailyCandles, NoSessionError } from "@/lib/kite/history";
-import { readSession } from "@/lib/kite/session";
+import { dataSessionReady, marketData } from "@/lib/marketData";
 import { kotakDesk, liveDesk } from "@/lib/execution/desk";
 import { mongoMessage } from "@/lib/mongo";
 import { readCoverage } from "@/lib/backtest/store";
@@ -514,8 +514,8 @@ export class StrategyEngine {
         const bars = this.bars.get(symbol);
         return !bars?.seeded && bars?.seedError === NO_SESSION;
       }) || [...this.adrMissing.values()].includes(NO_SESSION);
-    if (!waiting || !(await readSession())) return;
-    console.log(`[strategy:${this.strategy.id}] Kite session found — retrying EMA / ADR warm-up`);
+    if (!waiting || !(await dataSessionReady())) return;
+    console.log(`[strategy:${this.strategy.id}] ${marketData() === "kotak" ? "Kotak login" : "Kite session"} found — retrying EMA / ADR warm-up`);
     void this.warm();
   }
 

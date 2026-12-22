@@ -77,5 +77,16 @@ export async function register(): Promise<void> {
      */
     const { startKotakFeedShadow } = await import("@/lib/kotak/feedShadow");
     startKotakFeedShadow();
+
+    /*
+     * MARKET_DATA=kotak (lib/marketData.ts): the desk's Kotak feed up 08:55-15:40 IST on
+     * trading days, and the daily chain started at 08:30 IST - Kotak's login is automatic, so a
+     * clock replaces the Kite sign-in as the morning trigger.
+     */
+    const { onKotakData } = await import("@/lib/marketData");
+    if (onKotakData()) {
+      const { startKotakMarket } = await import("@/lib/kotak/market");
+      startKotakMarket(() => kickDailyStartup("kotak-morning"));
+    }
   }
 }
