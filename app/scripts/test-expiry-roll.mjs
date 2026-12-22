@@ -46,7 +46,15 @@ check("index options never roll", R.tradeExpiry("NIFTY", "2026-11-20", NOV, seri
 check("no later series: stays on the near one", R.tradeExpiry("MARUTI", "2026-11-20", NOV, [NOV]), NOV);
 check("the roll is the very next series, not a later one", R.tradeExpiry("MARUTI", "2026-11-20", NOV, [JAN, DEC, NOV]), DEC);
 check("holiday list covers 2026", R.holidaysKnown("2026-11-20"), true);
-check("2027 not yet listed (weekends only)", R.holidaysKnown("2027-01-04"), false);
+check("holiday list covers 2027", R.holidaysKnown("2027-01-04"), true);
+check("2028 not yet listed (weekends only)", R.holidaysKnown("2028-01-04"), false);
+
+// 2027: March series expires Tue 30 Mar; Good Friday (Fri 26 Mar) falls inside its last days.
+const MAR27 = "2027-03-30", APR27 = "2027-04-27";
+check("Republic Day 2027 is not a trading day", R.isTradingDay("2027-01-26"), false);
+check("Thu 25 Mar 2027 is E-2 across Good Friday", R.tradingDaysLeft("2027-03-25", MAR27), 2);
+check("so 25 Mar rolls to April", R.tradeExpiry("TCS", "2027-03-25", MAR27, [MAR27, APR27]), APR27);
+check("and Wed 24 Mar (E-3) does not", R.tradeExpiry("TCS", "2027-03-24", MAR27, [MAR27, APR27]), MAR27);
 
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
