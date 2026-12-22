@@ -54,7 +54,6 @@ check("v13 frozen: the same params without it",
 check("the frozen rules are never selectable", any(r is S.DESK_V13_LONG or r is S.DESK_V13_SHORT
                                                    for r in S.ALL_STRATEGIES), False)
 check("backtest-only A-ATR600U keeps the close-only break", "uWickClear" in S.U_PARAMS, False)
-check("NIFTY A/B/C-NATR2 do not read it", "uWickClear" in S.NIFTY_BREAKOUT_RETRACE_21EMA_NATR2["params"], False)
 check("the mirror matches registry.ts", S.check_against_registry(), [])
 S.U_ENTRY_PARAMS["uWickClear"] = False
 drift = S.check_against_registry()

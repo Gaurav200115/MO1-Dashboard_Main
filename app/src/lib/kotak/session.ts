@@ -40,6 +40,8 @@ export interface KotakSession {
   /** Per-account API host from tradeApiValidate, e.g. https://e22.kotaksecurities.com. No trailing slash. */
   baseUrl: string;
   dataCenter: string | null;
+  /** The account's market-data websocket (https form, from tradeApiValidate). Absent on sessions from before 22 Dec. */
+  feedUrl?: string | null;
   mintedAt: number;
   /** Earlier of the token's own `exp` and the end of the IST day it was minted on. */
   expiresAt: number;
@@ -55,7 +57,7 @@ export interface LoginResult {
 }
 
 interface LoginReply {
-  data?: { token?: string; sid?: string; baseUrl?: string; dataCenter?: string; kType?: string };
+  data?: { token?: string; sid?: string; baseUrl?: string; dataCenter?: string; feedUrl?: string; kType?: string };
 }
 
 interface State {
@@ -207,6 +209,7 @@ async function doLogin(notify: boolean): Promise<LoginResult> {
       sid: trade.sid,
       baseUrl: trade.baseUrl.replace(/\/+$/, ""),
       dataCenter: trade.dataCenter ?? null,
+      feedUrl: trade.feedUrl ?? null,
       mintedAt,
       expiresAt: sessionExpiry(trade.token, mintedAt),
       configHash: hash,
