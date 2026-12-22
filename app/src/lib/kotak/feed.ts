@@ -138,6 +138,12 @@ function bytesOf(data: unknown): Uint8Array | null {
 
 type Listener = (event: FeedEvent) => void;
 
+/** A watched F&O contract's raw Kotak tick, and when it arrived. */
+export type ScripWatcher = (tick: ScripTick, arrivedAt: number) => void;
+
+/** Ends one watch. `defer` leaves the unsubscribe for the next flushSubscriptions(). */
+export type Unwatch = (opts?: { defer?: boolean }) => void;
+
 export interface KotakFeedOptions {
   /** Where the last quotes are kept for a restart's first paint. Null: not kept (the shadow). */
   quotesFile: string | null;
@@ -164,7 +170,10 @@ export class KotakFeed {
   /** "nse_cm|2885" -> desk symbol. */
   private keyToSymbol = new Map<string, string>();
   private keys: string[] = [];
-  private watched = new Map<string, Set<TickWatcher>>();
+  private watched = new Map<string, Set<ScripWatcher>>();
+  /** Subscription changes not sent yet: many watches at once go out as one frame per 200 keys. */
+  private pendingSub = new Set<string>();
+  private pendingUnsub = new Set<string>();
 
   private status: FeedStatus = "stopped";
   private detail: string | null = null;
@@ -224,24 +233,34 @@ export class KotakFeed {
   }
 
   /**
-   * Streams one F&O contract (Kotak's nse_fo token) to `onTick` until the returned function is
-   * called. Kotak's tokens are per segment, so an option's key can never be a desk stock's
-   * (nse_cm) and unwatching it never drops one.
+   * Streams one F&O contract (Kotak's nse_fo token) to `onTick` in Kite's tick shape, until the
+   * returned function is called - the tick tape's call. Kotak's tokens are per segment, so an
+   * option's key can never be a desk stock's (nse_cm) and unwatching it never drops one.
    */
   watch(token: number | string, onTick: TickWatcher): () => void {
-    const key = `nse_fo|${token}`;
     if (!String(token).trim()) return () => {};
+    const stop = this.watchScrip(`nse_fo|${token}`, (tick) => onTick(wireTickFrom(tick)));
+    return () => stop();
+  }
+
+  /**
+   * Streams one contract's raw Kotak ticks ("nse_fo|41882") until the returned function is
+   * called. With `defer`, the subscribe waits for flushSubscriptions(), so a caller watching many
+   * contracts at once (the option book at the open) sends one frame per 200 keys, not one each.
+   */
+  watchScrip(key: string, onTick: ScripWatcher, opts?: { defer?: boolean }): Unwatch {
     let set = this.watched.get(key);
-    const isNew = !set;
     if (!set) {
       set = new Set();
       this.watched.set(key, set);
+      // Unwatched and watched again before a flush: Kotak never heard of either.
+      if (!this.pendingUnsub.delete(key)) this.pendingSub.add(key);
     }
     set.add(onTick);
-    if (isNew) this.sendFrames(scripFrames("subscribeScrips", [key]));
+    if (!opts?.defer) this.flushSubscriptions();
 
     let done = false;
-    return () => {
+    return (stopOpts) => {
       if (done) return;
       done = true;
       const current = this.watched.get(key);
@@ -249,8 +268,25 @@ export class KotakFeed {
       current.delete(onTick);
       if (current.size > 0) return;
       this.watched.delete(key);
-      this.sendFrames(scripFrames("unsubscribeScrips", [key]));
+      if (!this.pendingSub.delete(key)) this.pendingUnsub.add(key);
+      if (!stopOpts?.defer) this.flushSubscriptions();
     };
+  }
+
+  /** Sends the subscription changes waiting from deferred watches and unwatches. */
+  flushSubscriptions(): void {
+    const unsub = [...this.pendingUnsub];
+    const sub = [...this.pendingSub];
+    this.pendingUnsub.clear();
+    this.pendingSub.clear();
+    // Not connected: nothing to send - the (re)connect subscribes everything in `watched`.
+    if (unsub.length) this.sendFrames(scripFrames("unsubscribeScrips", unsub));
+    if (sub.length) this.sendFrames(scripFrames("subscribeScrips", sub));
+  }
+
+  /** Instruments subscribed or about to be: desk stocks plus watched contracts. Kotak allows 3,000. */
+  subscribedCount(): number {
+    return this.keys.length + this.watched.size;
   }
 
   async ensureStarted(): Promise<FeedState> {
@@ -368,6 +404,9 @@ export class KotakFeed {
         this.authFailures = 0;
         this.reconnectAttempts = 0;
         if (this.authTimer) clearTimeout(this.authTimer);
+        // Everything at once; whatever was waiting for a flush is in `watched` already.
+        this.pendingSub.clear();
+        this.pendingUnsub.clear();
         const keys = [...this.keys, ...this.watched.keys()];
         for (const frame of scripFrames("subscribeScrips", keys)) socket.send(frame);
         this.setStatus("live", null);
@@ -392,10 +431,9 @@ export class KotakFeed {
 
       const watchers = this.watched.get(msg.key);
       if (watchers) {
-        const wire = wireTickFrom(msg);
         for (const watcher of watchers) {
           try {
-            watcher(wire);
+            watcher(msg, now);
           } catch {
             // one broken watcher must not cost the desk its prices
           }

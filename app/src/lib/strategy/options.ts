@@ -27,6 +27,8 @@ interface UniverseCache {
 const globalRef = globalThis as typeof globalThis & {
   __strategyOptionUniverse?: UniverseCache | null;
   __strategyUniverseInFlight?: Promise<UniverseCache> | null;
+  __strategyContractIndex?: { loadedAt: number; bySymbol: Map<string, OptionContract & { underlying: string }> } | null;
+  __strategyPremiumListeners?: Set<PremiumListener>;
 };
 
 /**
@@ -164,6 +166,42 @@ export async function resolveAtm(
   };
 }
 
+/**
+ * A Kite trading symbol's contract (underlying, expiry, strike, side), from the contract list
+ * already loaded today - never loads it. Null before the first load or for an unknown symbol.
+ * The Kotak shadow uses it to find the same contract on Kotak (2026-12-22).
+ */
+export function loadedContract(tradingsymbol: string): (OptionContract & { underlying: string }) | null {
+  const cached = globalRef.__strategyOptionUniverse;
+  if (!cached || cached.asOf !== istDate()) return null;
+  let index = globalRef.__strategyContractIndex;
+  if (!index || index.loadedAt !== cached.loadedAt) {
+    const bySymbol = new Map<string, OptionContract & { underlying: string }>();
+    for (const [underlying, contracts] of cached.byUnderlying) {
+      for (const contract of contracts) bySymbol.set(contract.tradingsymbol, { ...contract, underlying });
+    }
+    index = { loadedAt: cached.loadedAt, bySymbol };
+    globalRef.__strategyContractIndex = index;
+  }
+  return index.bySymbol.get(tradingsymbol) ?? null;
+}
+
+type PremiumListener = (quotes: Map<string, PremiumQuote>) => void;
+
+function premiumListeners(): Set<PremiumListener> {
+  return (globalRef.__strategyPremiumListeners ??= new Set());
+}
+
+/**
+ * Sees every premium read the desk makes, after it is made (2026-12-22: the Kotak shadow
+ * compares each one with Kotak's websocket price for the same contract). A listener must be
+ * quick; it cannot change or delay what the desk gets, and one that throws is ignored.
+ */
+export function onPremiums(listener: PremiumListener): () => void {
+  premiumListeners().add(listener);
+  return () => premiumListeners().delete(listener);
+}
+
 export function quoteKey(instrument: Pick<TradeInstrument, "tradingsymbol">): string {
   return `NFO:${instrument.tradingsymbol}`;
 }
@@ -233,6 +271,13 @@ export async function fetchPremiums(
     }
   }
 
+  for (const listener of premiumListeners()) {
+    try {
+      listener(out);
+    } catch {
+      // an observer; never the desk's problem
+    }
+  }
   return out;
 }
 
