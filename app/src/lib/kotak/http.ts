@@ -6,6 +6,7 @@
  *   login (observed) {"stCode":401,"errMsg":"Invalid MPIN","status":"failure"}
  *   validation       {"error":[{"code":"400","message":"Missing required field 'Mpin'"}]}
  *   data / orders    {"stat":"Not_Ok","emsg":"Invalid instrument/code","stCode":1009}
+ *   history          {"status":"ERROR","fault":{"code":400,"message":"Invalid interval value"}}
  * plus plain HTTP 401/403/429/5xx. `kotakFailure` reads all of them into one KotakError.
  *
  * Error text is Kotak's own message and status code only. Request headers and bodies (the
@@ -109,14 +110,23 @@ export function kotakFailure(status: number, body: unknown, rawText = ""): Kotak
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
 
   const firstError = Array.isArray(b.error) ? (b.error[0] as Record<string, unknown> | undefined) : undefined;
-  const code = str(b.stCode) ?? str(b.errorCode) ?? str(b.code) ?? str(firstError?.code);
+  const fault = b.fault && typeof b.fault === "object" ? (b.fault as Record<string, unknown>) : undefined;
+  const code = str(b.stCode) ?? str(b.errorCode) ?? str(b.code) ?? str(firstError?.code) ?? str(fault?.code);
   const message =
-    str(b.errMsg) ?? str(b.emsg) ?? str(b.message) ?? str(firstError?.message) ?? str(b.error) ?? str(b.Error);
+    str(b.errMsg) ??
+    str(b.emsg) ??
+    str(b.message) ??
+    str(firstError?.message) ??
+    str(fault?.message) ??
+    str(b.error) ??
+    str(b.Error);
 
   const bodySaysError =
     b.stat === "Not_Ok" ||
     b.status === "error" ||
     b.status === "failure" ||
+    b.status === "ERROR" ||
+    fault !== undefined ||
     firstError !== undefined ||
     (code !== null && !["200", "1000"].includes(code) && message !== null);
 

@@ -70,5 +70,12 @@ export async function register(): Promise<void> {
      */
     const { startLoginReminder } = await import("@/lib/notify/loginReminder");
     startLoginReminder();
+
+    /*
+     * Kotak's feed beside Kite's, compared minute by minute (Kotak move, Stage 2). Only with
+     * KOTAK_FEED_SHADOW=true; nothing on the desk reads it.
+     */
+    const { startKotakFeedShadow } = await import("@/lib/kotak/feedShadow");
+    startKotakFeedShadow();
   }
 }
