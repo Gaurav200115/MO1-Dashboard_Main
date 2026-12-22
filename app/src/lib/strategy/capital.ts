@@ -9,8 +9,10 @@
  *
  * The account is a number Gaurav sets (for now - reading it from the broker can come later):
  *
- *   PAPER_ACCOUNT_RUPEES   the paper desk's account (forward test)
- *   LIVE_ACCOUNT_RUPEES    the real account, for live orders
+ *   PAPER_ACCOUNT_RUPEES         the paper desk's account (forward test)
+ *   LIVE_ACCOUNT_RUPEES          the real account, for live orders
+ *   KOTAK_LIVE_ACCOUNT_RUPEES    the Kotak account, for the Kotak desk's live orders (2026-12-22);
+ *                                unset, it is LIVE_ACCOUNT_RUPEES, as before
  *
  * both in app/.env.local on the VPS. Unset, each falls back to DEFAULT_ACCOUNT_RUPEES and the desk
  * says so: paper ₹70,000 (his pick, 2026-12-11: ₹35,000 usable, ₹70,000 in all); live ₹40,000 (his
@@ -22,15 +24,19 @@
 /** The account holds this many times what trades may use. */
 export const ACCOUNT_MULTIPLE = 2;
 
-export type AccountKind = "paper" | "live";
+export type AccountKind = "paper" | "live" | "kotak";
 
 /** Used when the setting is missing. */
-export const DEFAULT_ACCOUNT_RUPEES: Record<AccountKind, number> = { paper: 70_000, live: 40_000 };
+export const DEFAULT_ACCOUNT_RUPEES: Record<AccountKind, number> = { paper: 70_000, live: 40_000, kotak: 40_000 };
 
 const ENV: Record<AccountKind, string> = {
   paper: "PAPER_ACCOUNT_RUPEES",
   live: "LIVE_ACCOUNT_RUPEES",
+  kotak: "KOTAK_LIVE_ACCOUNT_RUPEES",
 };
+
+/** Where a kind falls back to before the default: the Kotak account is the live one until set apart. */
+const FALLBACK: Partial<Record<AccountKind, AccountKind>> = { kotak: "live" };
 
 export interface Account {
   kind: AccountKind;
@@ -40,14 +46,25 @@ export interface Account {
   usable: number;
   /** False when the setting is missing or not a positive number and the default is used. */
   set: boolean;
+  /** Set when the number is another kind's setting (the Kotak account read from LIVE_ACCOUNT_RUPEES). */
+  from?: string;
 }
 
 export function accountOf(kind: AccountKind, env: Record<string, string | undefined> = process.env): Account {
-  const raw = env[ENV[kind]]?.trim().replace(/[,_\s]/g, "");
-  const n = raw ? Number(raw) : NaN;
-  const set = Number.isFinite(n) && n > 0;
-  const rupees = set ? n : DEFAULT_ACCOUNT_RUPEES[kind];
-  return { kind, rupees, usable: rupees / ACCOUNT_MULTIPLE, set };
+  const own = rupeesFrom(env[ENV[kind]]);
+  const fallback = FALLBACK[kind];
+  if (own == null && fallback) {
+    const shared = accountOf(fallback, env);
+    return { ...shared, kind, from: shared.set ? ENV[fallback] : undefined };
+  }
+  const rupees = own ?? DEFAULT_ACCOUNT_RUPEES[kind];
+  return { kind, rupees, usable: rupees / ACCOUNT_MULTIPLE, set: own != null };
+}
+
+function rupeesFrom(raw: string | undefined): number | null {
+  const cleaned = raw?.trim().replace(/[,_\s]/g, "");
+  const n = cleaned ? Number(cleaned) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 export interface CapitalCheck {
@@ -85,6 +102,6 @@ export function describeCapital(c: CapitalCheck): string {
 export function describeAccount(a: Account): string {
   return (
     `${a.kind} account ${inr(a.rupees)} -> trades may hold ${inr(a.usable)} at once (2x account rule)` +
-    (a.set ? "" : ` - ${ENV[a.kind]} not set, using the default`)
+    (a.from ? ` - ${ENV[a.kind]} not set, using ${a.from}` : a.set ? "" : ` - ${ENV[a.kind]} not set, using the default`)
   );
 }

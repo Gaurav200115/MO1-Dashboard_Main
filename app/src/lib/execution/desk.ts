@@ -1063,7 +1063,8 @@ export function kotakDesk(): LiveDesk {
     persist: kotakJournal.saveDay,
     entriesOn: kotakModeStore.entriesOn,
     maxOpen: kotakModeStore.maxOpen,
-    account: () => accountOf("live"),
+    // KOTAK_LIVE_ACCOUNT_RUPEES, or LIVE_ACCOUNT_RUPEES while that is unset (2026-12-22).
+    account: () => accountOf("kotak"),
     schedule: everyMs,
     venue: KOTAK_VENUE,
     modeStore: kotakModeStore,

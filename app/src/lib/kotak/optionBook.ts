@@ -50,6 +50,8 @@ export interface BookFeed {
   watchScrip(key: string, onTick: ScripWatcher, opts?: { defer?: boolean }): Unwatch;
   flushSubscriptions(): void;
   subscribedCount(): number;
+  /** The connection's status, if the feed can tell: a read does not wait for a first tick from a feed that is down. */
+  state?(): { status: string };
 }
 
 export interface ContractRef {
@@ -312,7 +314,10 @@ export class KotakOptionBook {
 
     const out = new Map<string, PremiumQuote>();
     const waits: Promise<void>[] = [];
+    const status = this.feed.state?.()?.status;
+    const down = status != null && status !== "live";
     for (const contract of wanted.values()) {
+      if (down) break;
       const key = feedKeyOf(contract);
       if (this.warm.has(key) && !this.quote(contract)) waits.push(this.firstTick(key, waitMs));
     }

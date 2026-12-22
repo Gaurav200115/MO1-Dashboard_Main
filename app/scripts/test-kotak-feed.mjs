@@ -243,6 +243,12 @@ Object.assign(feedMod.kotakFeedDeps, {
   clock += 31_000;
   feed["watchSilence"]();
   check("31 s of nothing at 10:30 IST: reconnecting", [sock4.closed, feed.state().status], [true, "reconnecting"]);
+
+  // A restart goes down and up and says so (2026-12-22): the option book drops the old connection's prices on it.
+  const states = [];
+  feed.subscribe((e) => { if (e.type === "state") states.push(e.state.status); });
+  await feed.restart();
+  check("restart() tells the listeners it went down, then connecting", states.slice(0, 2), ["stopped", "connecting"]);
   feed.dispose();
 }
 check("market hours", [

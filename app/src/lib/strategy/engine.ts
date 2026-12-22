@@ -74,6 +74,23 @@ const TRACK_MS = 2_000;
  */
 const REWARM_MS = 30_000;
 const NO_SESSION = "no Kite session";
+/**
+ * MARKET_DATA=kotak only (2026-12-22): a warm-up that failed for a passing reason (a timeout, a
+ * busy history API) is tried again this many times a day, this far apart. Kite mode is unchanged.
+ */
+const TRANSIENT_RETRIES = 5;
+const TRANSIENT_RETRY_MS = 120_000;
+
+/** A warm-up failure that another try might fix: not a missing session, not too little history. */
+export function transientWarmupFailure(reason: string | null | undefined): boolean {
+  if (!reason) return false;
+  return (
+    reason !== NO_SESSION &&
+    reason !== "EMA did not warm" &&
+    !/^only \d+ settled bars/.test(reason) &&
+    !reason.startsWith("fewer than ")
+  );
+}
 
 /**
  * Minute-close rules decide this long after each minute boundary (2026-12-12). Until then a
@@ -177,6 +194,8 @@ export class StrategyEngine {
   private warming: Promise<void> | null = null;
   /** A warm-up was asked for while one was running; run one more pass after it. */
   private warmAgain = false;
+  /** Kotak mode: today's retries of warm-ups that failed for a passing reason. */
+  private transientRetry = { date: "", count: 0, lastAt: 0 };
   /**
    * ADR rules: symbols whose ADR is still missing after warm-up, and why. Only
    * "no Kite session" is retried — too little history does not fix itself
@@ -514,8 +533,33 @@ export class StrategyEngine {
         const bars = this.bars.get(symbol);
         return !bars?.seeded && bars?.seedError === NO_SESSION;
       }) || [...this.adrMissing.values()].includes(NO_SESSION);
-    if (!waiting || !(await dataSessionReady())) return;
-    console.log(`[strategy:${this.strategy.id}] ${marketData() === "kotak" ? "Kotak login" : "Kite session"} found — retrying EMA / ADR warm-up`);
+    if (waiting && (await dataSessionReady())) {
+      console.log(`[strategy:${this.strategy.id}] ${marketData() === "kotak" ? "Kotak login" : "Kite session"} found — retrying EMA / ADR warm-up`);
+      void this.warm();
+      return;
+    }
+    if (marketData() === "kotak") this.retryTransientWarmup();
+  }
+
+  /** Kotak mode: warm again after a passing failure, up to TRANSIENT_RETRIES a day, 2 min apart. */
+  private retryTransientWarmup(): void {
+    const failing =
+      [...this.plans.keys()].filter((symbol) => {
+        const bars = this.bars.get(symbol);
+        return !bars?.seeded && transientWarmupFailure(bars?.seedError);
+      }).length + [...this.adrMissing.values()].filter((reason) => transientWarmupFailure(reason)).length;
+    if (failing === 0) return;
+    const today = istDate();
+    const retry = this.transientRetry;
+    if (retry.date !== today) Object.assign(retry, { date: today, count: 0, lastAt: 0 });
+    const now = Date.now();
+    if (retry.count >= TRANSIENT_RETRIES || now - retry.lastAt < TRANSIENT_RETRY_MS) return;
+    retry.count += 1;
+    retry.lastAt = now;
+    console.log(
+      `[strategy:${this.strategy.id}] ${failing} EMA / ADR warm-up(s) failed for a passing reason — ` +
+        `retry ${retry.count} of ${TRANSIENT_RETRIES}`
+    );
     void this.warm();
   }
 

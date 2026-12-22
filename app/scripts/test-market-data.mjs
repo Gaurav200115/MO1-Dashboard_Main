@@ -112,9 +112,11 @@ const master = {
 };
 
 class FakeFeed {
-  constructor() { this.watchers = new Map(); this.frames = []; }
+  constructor() { this.watchers = new Map(); this.frames = []; this.listeners = []; this.status = "live"; }
   onTick() { return () => {}; }
-  subscribe() { return () => {}; }
+  subscribe(fn) { this.listeners.push(fn); return () => {}; }
+  state() { return { status: this.status }; }
+  setStatus(status) { this.status = status; for (const fn of this.listeners) fn({ type: "state", state: { status } }); }
   snapshot() { return [{ symbol: "RELIANCE", ltp: 1302 }]; }
   watchScrip(key, fn, opts) {
     this.watchers.set(key, fn);
@@ -134,6 +136,7 @@ class FakeFeed {
 const session = { token: "t", sid: "s", baseUrl: "https://e22", dataCenter: "E22", feedUrl: null, mintedAt: 0, expiresAt: Date.now() + 3_600_000, configHash: "x" };
 const calls = { candles: [], quotes: [] };
 let loginRefused = false;
+let quotesFail = false;
 const fakeFeed = new FakeFeed();
 Object.assign(market.kotakMarketDeps, {
   withSession: async (work) => {
@@ -152,7 +155,11 @@ Object.assign(market.kotakMarketDeps, {
   },
   quotes: async (_s, keys) => {
     calls.quotes.push(keys);
-    return { quotes: new Map(keys.map((k, i) => [k, { key: k, oi: (i + 1) * 1000 }])), failures: [{ keys: ["x"], kind: "rate", message: "slow down" }], calls: 1 };
+    if (quotesFail) throw new KotakError("server", "quotes down");
+    return {
+      quotes: new Map(keys.map((k, i) => [k, { key: k, oi: (i + 1) * 1000, ltp: 30 + i, bid: 29.9 + i, ask: 30.1 + i, volume: 7, at: 42 }])),
+      failures: [{ keys: ["x"], kind: "rate", message: "slow down" }], calls: 1,
+    };
   },
   feed: () => fakeFeed,
 });
@@ -208,6 +215,43 @@ Object.assign(market.kotakMarketDeps, {
   check("OI from Kotak's quotes: asked by nse_fo token, answered under the scan's keys",
     [calls.quotes[0], [...result.oiByKey.entries()], result.failedBatches],
     [["nse_fo|1003", "nse_fo|1004"], [[near(1300, "CE"), 1000], [near(1300, "PE"), 2000]], 1]);
+}
+
+// The socket down (2026-12-22): an open position's read falls back to REST quotes; an entry does not.
+{
+  const inst = await options.resolveAtm("RELIANCE", 1304, "CE");
+  const key = options.quoteKey(inst);
+  calls.quotes.length = 0;
+  fakeFeed.setStatus("reconnecting");
+  let t0 = Date.now();
+  const entry = await options.fetchPremiums([key], { urgent: true });
+  check("socket down: an entry gets no price (REST has no last-trade time) and does not sit out the 1.5 s wait",
+    [entry.size, calls.quotes.length, Date.now() - t0 < 500], [0, 0, true]);
+  t0 = Date.now();
+  const held = await options.fetchPremiums([key]);
+  const r = held.get(key);
+  check("socket down: a position's read comes from REST quotes, by nse_fo token, no last-trade time",
+    [calls.quotes[0], r?.key, r?.last, r?.bid, r?.ask, r?.oi, r?.lastTradeAt, Date.now() - t0 < 500],
+    [["nse_fo|1003"], key, 30, 29.9, 30.1, 1000, null, true]);
+  quotesFail = true;
+  const none = await options.fetchPremiums([key]);
+  check("REST failing too: an empty answer, not an error", none.size, 0);
+  quotesFail = false;
+  fakeFeed.setStatus("live");
+  fakeFeed.tick(1003, { ltp: 31.7, bid: 31.65, ask: 31.8, ltt: Date.now() - 1000, oi: 760000 });
+  const back = await options.fetchPremiums([key]);
+  check("socket back: the book's price again, no REST call", [back.get(key)?.last, calls.quotes.length], [31.7, 2]);
+}
+
+// Warm-up failures the engine retries on Kotak (2026-12-22): passing ones only.
+{
+  const { transientWarmupFailure } = await jiti.import(path.join(src, "lib/strategy/engine.ts"));
+  check("retried: a timeout, a server error",
+    [transientWarmupFailure("Kotak history timed out"), transientWarmupFailure("Kotak server error 502")], [true, true]);
+  check("not retried: no session, too little history, an EMA that cannot warm, nothing wrong",
+    [transientWarmupFailure("no Kite session"), transientWarmupFailure("only 12 settled bars, need 21"),
+      transientWarmupFailure("EMA did not warm"), transientWarmupFailure("fewer than 14 sessions of history"), transientWarmupFailure(null)],
+    [false, false, false, false, false]);
 }
 
 // The feed: Kotak's for the desk, down outside the window.

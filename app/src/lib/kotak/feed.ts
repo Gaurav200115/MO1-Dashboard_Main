@@ -306,7 +306,6 @@ export class KotakFeed {
   /** Closes the socket and stays down until the next ensureStarted() (outside market hours). */
   stop(reason: string): void {
     this.teardown(reason);
-    this.setStatus("stopped", reason);
   }
 
   async restart(): Promise<FeedState> {
@@ -556,8 +555,9 @@ export class KotakFeed {
         // already down
       }
     }
-    this.status = "stopped";
-    this.detail = reason;
+    // Told to listeners (2026-12-22): the option book drops prices from the old connection on
+    // any non-live state, and a restart used to go down and up without saying so.
+    this.setStatus("stopped", reason);
   }
 
   private flush(): void {
