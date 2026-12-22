@@ -5,13 +5,10 @@ import type { ArchiveCoverage, BacktestRun } from "@/lib/backtest/store";
 import {
   bookFamily,
   instrumentOf,
-  isSectorSetup,
   legOf,
   type Instrument,
   type SetupOption,
 } from "@/lib/backtest/setups";
-import type { SectorWindow } from "@/lib/backtest/sectors";
-import SectorDataVps from "./SectorDataVps";
 
 /**
  * Asking for a backtest, watching it run, and finding one that was already run.
@@ -32,8 +29,6 @@ interface Reply {
   configured: boolean;
   runs?: BacktestRun[];
   coverage?: { coverage: ArchiveCoverage; updatedAt: string } | null;
-  /** The dates a -SEC run can cover: the sector data's one year, from its first quadrant. */
-  sectorWindow?: SectorWindow | null;
   setups?: SetupOption[];
   error?: string;
 }
@@ -119,21 +114,16 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   // A NIFTY run reads NIFTY's options, so its dates are bounded by those.
   const nifty = instrument === "NIFTY";
   const options = (nifty ? coverage?.indexOptions : coverage?.options) ?? null;
-  // A -SEC run covers the sector data's one year only (2026-12-17): its dates start at the first
-  // session with a quadrant the day before, not at the start of the option archive.
-  const sectorWindow = reply?.sectorWindow ?? null;
-  const sectorRun = picked.some(isSectorSetup);
-  const range = useMemo(() => {
-    if (!options) return null;
-    if (!sectorRun || !sectorWindow) return { from: options.from, to: options.to };
-    return { from: sectorWindow.from > options.from ? sectorWindow.from : options.from, to: options.to };
-  }, [options, sectorRun, sectorWindow]);
-
-  // Picking or dropping the sector legs starts that run's own default dates.
-  useEffect(() => {
-    setFrom("");
-    setTo("");
-  }, [sectorRun]);
+  const range = useMemo(
+    () => (options ? { from: options.from, to: options.to } : null),
+    [options]
+  );
+  // The instruments with a rule to run: NIFTY has none since -NATR2 was removed (2026-12-21),
+  // so its switch is hidden until a NIFTY rule is added again.
+  const instruments = useMemo(
+    () => INSTRUMENTS.filter((i) => (reply?.setups ?? []).some((s) => instrumentOf(s) === i.value)),
+    [reply]
+  );
 
   useEffect(() => {
     if (range && !from && !to) {
@@ -164,9 +154,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      const cut = body.run?.from && body.run.from !== from ? `Start moved to ${body.run.from}, the sector data's first quadrant. ` : "";
       setNote(
-        cut +
         (body.created
           ? "Queued. The worker picks it up within half a minute."
           : body.run?.status === "done"
@@ -204,6 +192,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
         <div className="flex flex-col gap-5 px-4 py-4">
           <Ask
             instrument={instrument}
+            instruments={instruments}
             onInstrument={chooseInstrument}
             setups={(reply.setups ?? []).filter((s) => instrumentOf(s) === instrument)}
             picked={picked}
@@ -221,14 +210,11 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             fixedCapital={fixedCapital}
             onFixedCapital={setFixedCapital}
             coverage={coverage}
-            sectorWindow={sectorRun ? sectorWindow : null}
-            sectorRun={sectorRun}
             outOfRange={!!outOfRange}
             busy={busy}
             note={note}
             onRun={submit}
           />
-          <SectorDataVps />
           <Runs runs={reply.runs ?? []} onOpenRun={onOpenRun} onChanged={load} />
         </div>
       )}
@@ -238,13 +224,10 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
 
 /**
  * The legs picked when an instrument is chosen: the desk's own live legs for
- * the stocks, A/B/C-NATR2 for NIFTY. Other backtest-only rules are never
- * picked for you.
+ * the stocks. Backtest-only rules are never picked for you.
  */
 function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
-  if (instrument === "NIFTY") {
-    return setups.filter((s) => s.book === "nifty-atr2").map((s) => s.setup);
-  }
+  if (instrument === "NIFTY") return [];
   return setups.filter((s) => !s.backtestOnly && instrumentOf(s) === "STOCKS").map((s) => s.setup);
 }
 
@@ -252,16 +235,7 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * Strategy groups kept visible in the picker however old: every backtest rule
  * still in the code.
  */
-const PINNED_BOOKS = [
-  "atr-stop-600",
-  "nifty-atr2",
-  "atr600-u",
-  "open-s1",
-  "desk-p15",
-  "desk-rv5",
-  "desk-rv3",
-  ...["sec1", "sec2", "sec6"].flatMap((s) => [`desk-${s}`, `atr-stop-600-${s}`, `atr600-u-${s}`]),
-];
+const PINNED_BOOKS = ["atr-stop-600", "atr600-u"];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
   { value: "STOCKS", label: "Stocks", hint: "NIFTY 200 stock options (the top 100 archived each month)" },
@@ -270,6 +244,7 @@ const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
 
 function Ask({
   instrument,
+  instruments,
   onInstrument,
   setups,
   picked,
@@ -287,14 +262,13 @@ function Ask({
   fixedCapital,
   onFixedCapital,
   coverage,
-  sectorWindow,
-  sectorRun,
   outOfRange,
   busy,
   note,
   onRun,
 }: {
   instrument: Instrument;
+  instruments: typeof INSTRUMENTS;
   onInstrument: (i: Instrument) => void;
   setups: SetupOption[];
   picked: string[];
@@ -312,8 +286,6 @@ function Ask({
   fixedCapital: boolean;
   onFixedCapital: (v: boolean) => void;
   coverage: ArchiveCoverage | null;
-  sectorWindow: SectorWindow | null;
-  sectorRun: boolean;
   outOfRange: boolean;
   busy: boolean;
   note: string | null;
@@ -336,12 +308,13 @@ function Ask({
 
   return (
     <div className="rounded-[5px] border border-line bg-sunken p-3">
+      {instruments.length > 1 ? (
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <span className="text-[10px] font-bold uppercase tracking-[0.13em] text-muted">
           Instrument
         </span>
         <div className="flex gap-1" role="radiogroup" aria-label="Instrument">
-          {INSTRUMENTS.map((i) => (
+          {instruments.map((i) => (
             <button
               key={i.value}
               type="button"
@@ -363,6 +336,7 @@ function Ask({
           {INSTRUMENTS.find((i) => i.value === instrument)?.hint}
         </span>
       </div>
+      ) : null}
       <div className="mb-3 flex flex-wrap items-end gap-4">
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1 text-[10px] font-bold uppercase tracking-[0.13em] text-muted">
@@ -533,21 +507,6 @@ function Ask({
       ) : (
         <Coverage coverage={coverage} outOfRange={outOfRange} />
       )}
-      {sectorRun ? (
-        <p className={`mt-1 text-[11.5px] ${outOfRange ? "text-neg" : "text-muted"}`}>
-          {sectorWindow ? (
-            <>
-              Sector legs: the sector data covers the last year (
-              <span className="font-mono">{sectorWindow.dataFrom}</span> to{" "}
-              <span className="font-mono">{sectorWindow.to}</span>), with quadrants from{" "}
-              <span className="font-mono">{sectorWindow.quadrantsFrom}</span>, so the run starts{" "}
-              <span className="font-mono">{sectorWindow.from}</span>. An earlier start is moved up to it.
-            </>
-          ) : (
-            <>No sector data yet: run <span className="font-mono">python run.py sectors</span> on the VPS first.</>
-          )}
-        </p>
-      ) : null}
       {picked.length === 1 && !nifty ? (
         <p className="mt-2 text-[11.5px] text-muted">
           One leg on its own gets all three position slots. Run together, the legs compete for

@@ -418,8 +418,7 @@ def report(rows, skipped, total, run_ids):
          "           priced trade (optN of them: strike still in the archive and not expired) - theta included.",
          "           BIASED: the archive keeps strikes near each day's price only, so the big movers - the",
          "           trades a swing leg is for - are the ones that drop out. Read the stock columns first.",
-         "  rel. volume here = today 09:15..entry over the MEAN of the last 10 sessions (as the trend study);",
-         "           not the -RV5 / -RV3 rank (median of 20 sessions), so its bands are not theirs",
+         "  rel. volume here = today 09:15..entry over the MEAN of the last 10 sessions (as the trend study)",
          "  pick / check   d3 mean on the first 2/3 of days vs the last 1/3 - an edge should show in both",
          f"  (few) = under {LOW_SAMPLE} trades: too few to trust",
          "", HEAD, _line("ALL", ok, cut)]

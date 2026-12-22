@@ -19,7 +19,6 @@ python run.py coverage                      what the archive actually holds
 python run.py levels  --day 2026-10-15      the overnight levels for one session
 python run.py session --day 2026-10-15      replay one session and print the trades
 python run.py daycheck --day 2026-12-09     the desk's stocks that day: its numbers vs the archive + ATR600U on them
-python run.py sectors                       rebuild the sector indices from cm_bhavcopy into Mongo (see below)
 python run.py now   --from A --to B         replay a range here and now
 python run.py queue --from A --to B         hand it to the worker instead
 python run.py recharge                      re-price every stored run's charges at today's rates
@@ -196,62 +195,15 @@ Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not 
 - v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
   `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
 
-## Backtest-only entry filters: -P15, -RV5, -RV3 (2026-12-15)
+## Removed 2026-12-21
 
-The desk's A / B / C as they trade today (long v14 / short v10), frozen at v1, each with ONE entry
-filter added (`FILTERS` in strategies.py). Exits, levels, skews, 3 open, 1 a stock a day, 13:00 and
-15:15 are the desk's. A refused signal spends its setup, like any gate refusal. One book each, never
-mixed with the desk's legs: `--setups A-P15 B-P15 C-P15`, `A-RV5 B-RV5 C-RV5`, `A-RV3 B-RV3 C-RV3`.
-
-- **-P15** - the option's premium at entry (the fill price) must be Rs 15 or more (`runner._fill`,
-  "premium under Rs 15").
-- **-RV5 / -RV3** - the stock must rank in the top 5 / top 3 of the day's watched stocks by relative
-  volume at the signal minute, at 1.5x or more (`relrank.py`): volume 09:15..signal minute today over
-  the median of the same window in the last 20 sessions. No history for the stock -> refused. Each
-  trade stores `trigger.relVolRank` {ratio, rank, of, top, min}. Earlier sessions are read once per
-  stock and day and cached for the run's connection.
-
-`tests/test_entry_filters.py`.
-
-## Sector data from the archive, and the sector filters -SEC1 / -SEC2 / -SEC6 (2026-12-16)
-
-**The data** (`sectors.py`, `python run.py sectors`). The desk's sector indices rebuilt
-from the archive: the same 200 stocks and sectors (Banks split out of Financial Services; under 8
-members -> no index), free-float market-cap weights from the same screener files, the same chain and
-the same rotation (RS-Ratio / RS-Momentum, 50-session z-scores, 10-session momentum, quadrant at
-100/100) as `lib/sector/series.ts` and `lib/sector/rotation.ts`. A day's return is NSE's close over
-NSE's previous close (`cm_bhavcopy`; NSE adjusts the previous close on an ex-date, so a split is not
-a crash). Exactly the last year (`settings.SECTOR_WINDOW_DAYS` = 365), rolling: it ends on the
-archive's latest day and every rebuild drops the days that fall out. The quadrant needs 108 sessions
-of history, so only about the last 7 months carry one. A -SEC run covers only those sessions (2026-12-17):
-the runner replays just the days whose previous close has a quadrant (`sector_days` in runner.py, the
-report's `sectorData.replayedFrom/To`), the API moves an earlier start up to the first of them, and
-the Backtest page fills in those dates when a -SEC leg is picked. Stored in Mongo `sector_index_vps` (one document per date and index, with its quadrant)
-and `backtest_meta` "sector-vps" (the summary, and how closely it agrees with the live chain
-`sector_index_daily` on the days both hold). The live chain is read for that check only and never
-written. The Backtest page shows it all in the "Sector data (VPS)" card.
-
-A -SEC run rebuilds it first whenever the archive has a newer day than the stored chain (a full
-rebuild, a few seconds), so after the first `run.py sectors` nothing needs running by hand.
-
-**The filters** (`SECTOR_FILTERS` in strategies.py): the sector's quadrant at the close of the
-trading day BEFORE the trade. A stock whose sector has no index is skipped on both sides.
-
-| Filter | Long only when the sector is | Short only when the sector is |
-|---|---|---|
-| -SEC1 | Leading | Lagging |
-| -SEC2 | Leading | Weakening |
-| -SEC6 | Leading, Improving or Weakening (not Lagging) | any |
-
-On the desk's A/B/C (`A-SEC1 B-SEC1 C-SEC1`), ATR600's (`A-ATR600-SEC1 ...`) and ATR600U's A/C
-(`A-ATR600U-SEC1 C-ATR600U-SEC1`, which may run with `B-ATR600-SEC1` as the unfiltered ones do), the
-same for SEC2 and SEC6 - 24 setups, each rule frozen at v1 with the filter its only change. Each is a
-book of its own: compare a -SEC run with the same legs unfiltered over the same dates. A refused
-signal spends its setup ("long in a lagging sector", "sector has no index", "no sector quadrant for
-the day before"). Each trade stores `trigger.sector` {sector, quadrant, asOf, rsRatio, rsMomentum,
-sessionsInQuadrant}; the run's report stores which chain it read (`sectorData`).
-
-`tests/test_sector_filter.py`.
+S1-0930 / S1-0945, the entry filters -P15 / -RV5 / -RV3, the sector filters (-SEC1 / -SEC2 / -SEC6 on
+the desk, ATR600 and ATR600U, with the sector chain `sectors.py` / `run.py sectors` that fed them) and
+NIFTY's -NATR2 - Gaurav, 2026-12-21. Their code, tests and this README's sections on them are on the
+branch `archive/removed-strategies-2026-12-21`. The engine's NIFTY path (index options, re-arm, the
+day cap across setups, no-expiry-day) stays, unused by any rule now; `tests/test_lot_growth.py` keeps
+it exercised with a test-local NIFTY rule. Stored runs of the removed rules stay in Mongo but can no
+longer be re-run or analysed.
 
 ## Hold study: what if we had held? (`run.py holdstudy --run R [R ...]`, 2026-12-15)
 
@@ -308,17 +260,6 @@ Trades record `context.lots`; the ledger's day rows carry `lots`, its report `lo
 `lots`. The lot step joins the run id only when set (`|lotstep=35000`, mirrored in `key.ts`).
 `tests/test_lot_growth.py`, `scripts/test-ledger-ts.mjs`.
 
-## Backtest-only rules: NIFTY on the ATR600 exit (`--setups A-NATR2 B-NATR2 C-NATR2`)
-
-As Gaurav chose it on 2026-11-29. The desk's A, B and C (v12 entry) on NIFTY's weekly options, book
-`nifty-atr2`: the stop in premium points straight off NIFTY's 5-min ATR(14) / 2, the -ATR600 ladder
-(cost at +900, +600 locked at +1,200, then every +600); re-arm after every signal with at most 2
-entries a day across the run's setups (`maxTradesPerDayBook`); **no entries on the weekly expiry
-day** (`skipExpiryDay`, counted as `weekly expiry day - no entries`); the day before trades the
-current weekly. Next week's contract on those days was asked for, but the archive holds only the
-nearest weekly (downloader `INDEX_EXPIRY_FLAG = "WEEK"`, expiry code 1) - revisit when Dhan is
-renewed. `tests/test_nifty_atr.py`.
-
 ## Every trade replayed under two exits (`what_if.py`)
 
 From 2026-11-25 each backtest trade is also replayed - same contract, fill, stop and ladder
@@ -372,17 +313,14 @@ python tests/test_adr.py         the ADR ruler: the band, the calibration, perce
 python tests/test_pivot_skew.py  5x for R1/R3/S1/S3, any for R2/S2/P: the pick and the plans
 python tests/test_step_cost.py   v11 / v7: skip when one price step across the lot is over 0.2R
 python tests/test_atr_stop.py    A/B/C-ATR600: the 5-min ATR, ATR/3 stop, the Rs 600 ladder
-python tests/test_nifty_atr.py   A/B/C-NATR2: NIFTY ATR stop, re-arm, 2 a day, no expiry day
 python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, never down, risk scaled per lot
 python tests/test_ledger.py      the capital ledger: balance, skips, the 2x account rule
 python tests/test_costs.py       realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_charges.py     charges per trade and run.py recharge
 python tests/test_what_if.py     every trade under the live exit and the 1.5R break-even
 python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
-python tests/test_sector_filter.py  the sector chain from cm_bhavcopy, the quadrants, -SEC1 / -SEC2 / -SEC6
 python tests/test_desk_v13.py    the desk's v13 / v9: ATR600U on A and C (+ real pullback first), B unchanged
 python tests/test_desk_v14.py    the desk's v14 / v10: the wick rule on A's and C's break and re-break
-python tests/test_open_s1.py     S1-0930 / S1-0945: open below P, 1-min close below S1, 1:1 trail
 python tests/test_daycheck.py    run.py daycheck: the desk's day against the archive
 python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
@@ -391,7 +329,7 @@ python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade 
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-729 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+717 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

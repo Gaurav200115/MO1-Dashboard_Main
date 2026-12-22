@@ -22,9 +22,22 @@ from settings import GATE_FLOORS
 from backtest import strategies as S
 from backtest.ledger import LOT_STEP_RUPEES, Ledger, scale_risk, scale_strategy
 from backtest.runner import replay_session, run_key
-from backtest.strategies import selection
 
 passed, failed = 0, []
+
+# The whole-session checks run on NIFTY's stand-in archive (fake_nifty). NIFTY's -NATR2 left the registry
+# on 2026-12-21 (archive/removed-strategies-2026-12-21), so the test keeps its own copy of that rule:
+# the engine's NIFTY path and the growing lots are what is under test, not a rule anyone runs.
+NIFTY_RULE = {
+    "id": "test-nifty-atr2", "version": 1, "name": "test NIFTY rule (was -NATR2)", "backtestOnly": True,
+    "instrument": "NIFTY", "book": "test-nifty", "setups": ["A-NATR2", "B-NATR2"],
+    "setupLabels": {"A-NATR2": "NIFTY break & retrace", "B-NATR2": "NIFTY support hold & level cross"},
+    "sides": {"A-NATR2": "LONG", "B-NATR2": "LONG"}, "legs": {"A-NATR2": "A", "B-NATR2": "B"},
+    "params": dict(S.SHARED_PARAMS, pivotMinSkew=dict(S.PIVOT_MIN_SKEW), instrument="NIFTY",
+                   maxTradesPerDay=None, maxTradesPerSymbolPerDay=None, skipStockLiquidity=True,
+                   rearmAfterSignal=True, maxTradesPerDayBook=2, skipExpiryDay=True),
+    "risk": dict(S.ATR600_RISK, atrStopDivisor=2),
+}
 
 
 def check(name, got, want):
@@ -86,10 +99,10 @@ check("the ATR600U stop's cap scales too", (u["lots"], u["rupeesPerTrade"], u["a
       (3, S.U_STOP_RISK["rupeesPerTrade"] * 3, S.U_STOP_RISK["atrMaxRiskRupees"] * 3))
 check("the rule itself is never changed",
       (S.ATR600_RISK["lots"], S.ATR600_RISK["rupeesPerTrade"]), (1, 600))
-st = scale_strategy(S.NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, 2)
+st = scale_strategy(S.BREAKOUT_RETRACE_21EMA_ATR600, 2)
 check("scale_strategy: only the risk", ({k: v for k, v in st.items() if k != "risk"},
                                         st["risk"]["lots"]),
-      ({k: v for k, v in S.NIFTY_BREAKOUT_RETRACE_21EMA_NATR2.items() if k != "risk"}, 2))
+      ({k: v for k, v in S.BREAKOUT_RETRACE_21EMA_ATR600.items() if k != "risk"}, 2))
 
 
 # ---------------- whole sessions ----------------
@@ -98,9 +111,8 @@ TWICE = path([(15, 19, 24000), (20, 24, 24260), (25, 25, 24050), (26, 26, 24075)
 
 
 def run(setups, ledger=None, **kw):
-    strategy_ids, chosen = selection(list(setups))
-    trades, notes = replay_session(NiftyArchive(TWICE, **kw), DAY, [S.STRATEGIES[s] for s in strategy_ids],
-                                   GATE_FLOORS, setups=chosen, ledger=ledger)
+    trades, notes = replay_session(NiftyArchive(TWICE, **kw), DAY, [NIFTY_RULE], GATE_FLOORS,
+                                   setups={NIFTY_RULE["id"]: set(setups)}, ledger=ledger)
     return trades, notes
 
 

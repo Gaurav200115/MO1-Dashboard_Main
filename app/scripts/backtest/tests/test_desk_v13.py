@@ -70,8 +70,6 @@ check("2 lots: A's ladder and cap per lot (1,200 / 2,000), B's 550 too",
       (risk_of(two, "A")["rupeesPerTrade"], risk_of(two, "A")["atrMaxRiskRupees"], risk_of(two, "B")["rupeesPerTrade"],
        risk_of(two, "A")["lots"]), (1200, 2000, 1100, 2))
 check("scaling never touches the registry's copy", LONG["legRisk"]["A"]["rupeesPerTrade"], 600)
-check("NIFTY A/B/C-NATR2 keep the v12 entry", any(k in S.NIFTY_BREAKOUT_RETRACE_21EMA_NATR2["params"] for k in S.U_ENTRY_PARAMS),
-      False)
 
 # ---------------- registry.ts says the same ----------------
 check("the mirror matches registry.ts", S.check_against_registry(), [])

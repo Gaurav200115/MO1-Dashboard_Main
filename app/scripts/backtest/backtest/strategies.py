@@ -13,7 +13,6 @@ runs the rule the live desk ran. Two consequences worth stating plainly:
     and a new entry here - never an edit in place. Stored backtest trades name
     the version they were produced under, exactly as live trades do.
 """
-import copy
 import re
 from pathlib import Path
 
@@ -174,21 +173,6 @@ PIVOT_SKEW_PARAMS = {
 # position.move_to_cost. Backtest only - the live desk does not do this.
 BREAKEVEN_AT_R = 1.5
 
-# The desk's rule on NIFTY's weekly options (nearest expiry - 0 DTE on expiry day), the base of the
-# NIFTY ATR variant below. The overnight scan is the same, on the index: Fibonacci pivots from NIFTY's
-# previous session, confirmed by the NIFTY weekly chain's OI (1.8x, ATM+-8, 0.8% band, per-pivot 5x
-# for R1/R3/S1/S3), ADR from NIFTY's own 14 sessions, the 21 EMA on 5-minute bars. The gate's monthly
-# stock-liquidity proxies do not apply to an index and are skipped; its exact checks (volume, strike
-# OI >= 3% of the chain's heaviest) run on the index options.
-NIFTY_ABC_PARAMS = {
-    # The desk's v12 entry (as when this was built) - not v13's ATR600U entry for A and C.
-    **dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW)),
-    "instrument": "NIFTY",
-    "maxTradesPerDay": None,
-    "maxTradesPerSymbolPerDay": None,
-    "skipStockLiquidity": True,
-}
-
 # The ATR600 exit (2026-11-25, as Gaurav specified it). Backtest only. A, B and C on the entry above.
 #
 #   - The stop is the stock's ATR(14) on 5-minute bars / 3, applied straight to the option premium in
@@ -246,48 +230,6 @@ BREAKDOWN_RETRACE_21EMA_ATR600 = {
     "risk": dict(ATR600_RISK),
 }
 
-# NIFTY on the ATR600 exit (2026-11-29, as Gaurav chose it). Backtest only.
-#
-#   - stop: NIFTY's 5-min ATR(14) / 2, straight in premium points, and the ATR600 ladder: cost at
-#     +900, +600 locked at +1,200, then every +600
-#   - A, B, C on every pivot
-#   - no entries on the weekly expiry day (Tuesday; whatever day it falls on when a holiday moves
-#     it). The archive holds only the nearest weekly's minutes, so expiry day is skipped.
-#   - re-arm after every signal, at most 2 entries a day across the run's setups
-#   - otherwise the NIFTY rule above: levels, ADR retrace, 13:00 cutoff, 15:15 flat, 3 open
-NATR2_TAG = "NIFTY, ATR/2 SL, ladder Rs 600, 2 a day, no expiry day"
-
-NIFTY_ATR_PARAMS = dict(NIFTY_ABC_PARAMS, rearmAfterSignal=True, maxTradesPerDayBook=2,
-                        skipExpiryDay=True)
-
-
-def _nifty_atr(sid, name, tag, book, setups, side, params, divisor):
-    labels = {"A": "NIFTY break & retrace", "B": "NIFTY support hold & level cross",
-              "C": "NIFTY breakdown & retrace"}
-    return {
-        "id": sid,
-        "version": 1,
-        "name": f"{name} [{tag}]",
-        "backtestOnly": True,
-        "instrument": "NIFTY",
-        "book": book,
-        "setups": list(setups),
-        "setupLabels": {s: f"{labels[s[0]]} [{tag}]" for s in setups},
-        "sides": {s: side for s in setups},
-        "legs": {s: s[0] for s in setups},
-        "params": dict(params),
-        "risk": dict(ATR600_RISK, atrStopDivisor=divisor),
-    }
-
-
-_NL, _NS = "NIFTY Level Break -> 21 EMA Retrace", "NIFTY Support Break -> 21 EMA Retrace (Short)"
-NIFTY_BREAKOUT_RETRACE_21EMA_NATR2 = _nifty_atr(
-    "nifty-breakout-retrace-21ema-atr2", _NL, NATR2_TAG, "nifty-atr2", ["A-NATR2", "B-NATR2"], "LONG",
-    NIFTY_ATR_PARAMS, 2)
-NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2 = _nifty_atr(
-    "nifty-breakdown-retrace-21ema-atr2", _NS, NATR2_TAG, "nifty-atr2", ["C-NATR2"], "SHORT",
-    NIFTY_ATR_PARAMS, 2)
-
 # ATR600U (2026-12-09, as Gaurav specified it and named it). Backtest only, A and C (book of its own,
 # together or alone). Levels exactly as -ATR600 (previous session's pivots + OI, 5x skew). The entry,
 # on 1-minute closes after the break of the major level L (signals._a_u / _c_u):
@@ -327,166 +269,16 @@ BREAKDOWN_RETRACE_21EMA_U = {
     "risk": dict(U_RISK),
 }
 
-# Opened below P, 1-minute close below S1 -> ATM put (2026-12-10, Gaurav's rule). Backtest only; its
-# own replay in open_s1.py, whose docstring has the full rule. Stocks, daily Fibonacci P and S1 (no
-# OI confirmation). The stock opens below P and above S1 (a gap under S1 = no trade); the first 1-min
-# close below S1 buys the ATM put, 1 lot. Stop Rs 600 a lot; 1:1 trail with no fixed target: +600 ->
-# cost, +1,200 -> +600, then every +600. One trade a stock a day, no limit on trades open at once
-# (the capital ledger decides), square-off 15:15. Two versions, each run alone: entries till 09:30
-# (S1-0930) or till 09:45 (S1-0945); running trades keep trailing after the cutoff.
-# v2 (2026-12-10, his changes): entries only from the 09:16 candle (a 09:15 close below S1 is
-# ignored, the next one counts); no trade books more than -Rs 600 a lot, spread included.
-OPEN_S1_TAG = "Open < P, 1-min close < S1, SL 600, 1:1 trail"
-
-
-def _open_s1(cutoff):
-    hhmm = cutoff.replace(":", "")
-    setup = f"S1-{hhmm}"
-    return {
-        "id": f"open-below-p-s1-break-{hhmm}",
-        "version": 2,
-        "name": f"Opened below P -> 1-min close below S1 (Short), entries till {cutoff} [{OPEN_S1_TAG}]",
-        "backtestOnly": True,
-        "standalone": True,
-        "replay": "open-s1",
-        "book": "open-s1",
-        "setups": [setup],
-        "setupLabels": {setup: f"Open below P, S1 break till {cutoff}"},
-        "sides": {setup: "SHORT"},
-        "params": {
-            "pivots": "fibonacci",
-            "openBelow": "P",
-            "openAbove": "S1",
-            "breakLevel": "S1",
-            "breakOn": "1-minute close",
-            "firstEntryIst": "09:16",        # the first candle that may enter (09:15's is ignored)
-            "entryCutoffIst": cutoff,        # exclusive: the candle starting the minute before is the last
-            "flattenIst": "15:15",
-            "maxOpenTrades": None,
-            "maxTradesPerSymbolPerDay": 1,
-            "minStrikeOiShare": SHARED_PARAMS["minStrikeOiShare"],
-        },
-        "risk": {
-            "rupeesPerTrade": 600,
-            "maxLossRupees": 600,            # v2: the booked loss never passes Rs 600 a lot, spread included
-            "lots": 1,
-            "moneyness": "ATM",
-            # 1:1 ladder: first rung at +1R puts the stop at cost (lock 0), then one rung behind.
-            "rewardMultiple": 1,
-            "trailStartMultiple": 1,
-            "trailLockMultiple": 0,
-            "trail": "ladder",
-        },
-    }
-
-
-OPEN_S1_0930 = _open_s1("09:30")
-OPEN_S1_0945 = _open_s1("09:45")
-
-# Entry filters (2026-12-15, Gaurav, after the entry-filter research: "minimum premium 15, relative
-# volume top 5, and also a variant with top 3"). Each is the desk's rule as it trades today - long
-# v14 / short v10: A and C ATR600U with the wick rule, B on its Rs 550 ladder - copied and frozen at
-# version 1, with ONE entry filter added. Exits, levels, skews, 3 open, 1 a stock a day, 13:00 and
-# 15:15 are the desk's. A refused signal spends its setup, as any gate refusal does.
-#
-#   -P15  the option's premium at entry must be Rs 15 or more (runner._fill): one price step is too
-#         large a share of a cheap option - where the 6 Dec audit found the spread ate the profit.
-#   -RV5  the stock must be in the top 5 of the stocks watched that day by relative volume at the
-#         signal minute, and at least 1.5x its usual (relrank.py: 09:15..signal minute against the
-#         median of the same window over the last 20 sessions).
-#   -RV3  the same, top 3.
-FILTERS = (("P15", "premium >= Rs 15", {"minPremium": 15}),
-           ("RV5", "top 5 by relative volume", {"relVolRank": {"top": 5, "min": 1.5, "sessions": 20}}),
-           ("RV3", "top 3 by relative volume", {"relVolRank": {"top": 3, "min": 1.5, "sessions": 20}}))
-
-
-def _filtered(base, suffix, tag, extra):
-    """The desk rule `base`, copied and frozen at version 1, with one entry filter in its params."""
-    base = copy.deepcopy(base)
-    return {
-        "id": f"{base['id']}-{suffix.lower()}",
-        "version": 1,
-        "name": f"{base['name']} [{tag}]",
-        "backtestOnly": True,
-        "book": f"desk-{suffix.lower()}",
-        "setups": [f"{s}-{suffix}" for s in base["setups"]],
-        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
-        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
-        "legs": {f"{s}-{suffix}": s for s in base["setups"]},
-        "params": dict(base["params"], **copy.deepcopy(extra)),
-        "risk": base["risk"],
-        "legRisk": base["legRisk"],
-    }
-
-
-FILTER_VARIANTS = tuple(_filtered(base, suffix, tag, extra)
-                        for suffix, tag, extra in FILTERS
-                        for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA))
-
-# Sector filters (2026-12-16, Gaurav, after the study of the 375 paper trades: trades in stocks whose
-# sector was Lagging lost money, so trade only stocks whose sector is in the right phase). The
-# sector's quadrant is the desk's rotation (lib/sector/rotation.ts) on the chain rebuilt from the
-# archive (sectors.py), read at the close of the trading day BEFORE the trade. A stock whose sector
-# has no index (Realty, Chemicals, Telecom ... under 8 members) is skipped on both sides - his call.
-#
-#   -SEC1  long only when the sector is Leading, short only when it is Lagging
-#   -SEC2  long only when the sector is Leading, short only when it is Weakening   (his idea)
-#   -SEC6  long in any sector but a Lagging one, short in any sector
-#
-# On the desk's A/B/C (long v14 / short v10, frozen at v1 like -P15), on ATR600's A/B/C and on
-# ATR600U's A/C - each with its rule, exits and caps unchanged, ONE filter added. A refused signal
-# spends its setup, as any gate refusal does. Each variant is its own book, so it runs on its own:
-# compare it with a run of the same legs without the filter over the same dates.
-ALL_QUADRANTS = ["leading", "improving", "weakening", "lagging"]
-SECTOR_FILTERS = (
-    ("SEC1", "sector: long Leading, short Lagging", {"LONG": ["leading"], "SHORT": ["lagging"]}),
-    ("SEC2", "sector: long Leading, short Weakening", {"LONG": ["leading"], "SHORT": ["weakening"]}),
-    ("SEC6", "sector: long not Lagging, short any",
-     {"LONG": ["leading", "improving", "weakening"], "SHORT": list(ALL_QUADRANTS)}),
-)
-# (base rule, the base's book) - the book names the variant's own book: desk-sec1, atr-stop-600-sec1 ...
-SECTOR_BASES = (
-    (BREAKOUT_RETRACE_21EMA, "desk"), (BREAKDOWN_RETRACE_21EMA, "desk"),
-    (BREAKOUT_RETRACE_21EMA_ATR600, "atr-stop-600"), (BREAKDOWN_RETRACE_21EMA_ATR600, "atr-stop-600"),
-    (BREAKOUT_RETRACE_21EMA_U, "atr600-u"), (BREAKDOWN_RETRACE_21EMA_U, "atr600-u"),
-)
-
-
-def _sector_filtered(base, base_book, suffix, tag, allowed):
-    """`base` copied and frozen at version 1, with the sector filter in its params."""
-    base = copy.deepcopy(base)
-    out = {
-        "id": f"{base['id']}-{suffix.lower()}",
-        "version": 1,
-        "name": f"{base['name']} [{tag}]",
-        "backtestOnly": True,
-        "book": f"{base_book}-{suffix.lower()}",
-        "setups": [f"{s}-{suffix}" for s in base["setups"]],
-        "setupLabels": {f"{s}-{suffix}": f"{base['setupLabels'][s]} [{tag}]" for s in base["setups"]},
-        "sides": {f"{s}-{suffix}": base["sides"][s] for s in base["setups"]},
-        "legs": {f"{s}-{suffix}": leg_of(base, s) for s in base["setups"]},
-        "params": dict(base["params"], sectorFilter=copy.deepcopy(allowed)),
-        "risk": base["risk"],
-    }
-    if "legRisk" in base:
-        out["legRisk"] = base["legRisk"]
-    return out
-
-
 def leg_of(strategy, setup):
     """The state-machine leg a setup runs: "A-ADR" is leg A measured with the ADR ruler."""
     return strategy.get("legs", {}).get(setup, setup)
 
 
-SECTOR_VARIANTS = tuple(_sector_filtered(base, book, suffix, tag, allowed)
-                        for suffix, tag, allowed in SECTOR_FILTERS
-                        for base, book in SECTOR_BASES)
-
+# 2026-12-21 (Gaurav): S1-0930 / S1-0945, -P15 / -RV5 / -RV3, every -SEC1 / -SEC2 / -SEC6 and NIFTY's
+# -NATR2 removed. Their code is kept on the branch archive/removed-strategies-2026-12-21.
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
-                  BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                  NIFTY_BREAKOUT_RETRACE_21EMA_NATR2, NIFTY_BREAKDOWN_RETRACE_21EMA_NATR2,
-                  OPEN_S1_0930, OPEN_S1_0945) + FILTER_VARIANTS + SECTOR_VARIANTS
+                  BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -532,11 +324,6 @@ def book_of(strategy):
 # with A-ATR600U would be two versions of A watching the same stocks). Each strategy still keeps
 # its own per-stock state: a stock may take an A-ATR600U and a B-ATR600 trade on the same day.
 BOOK_FAMILY = {"atr-stop-600": "atr600", "atr600-u": "atr600"}
-# The sector-filtered ATR600 / ATR600U books pair the same way, one filter at a time: A-ATR600U-SEC1 and
-# C-ATR600U-SEC1 may run with B-ATR600-SEC1.
-for _suffix, _, _ in SECTOR_FILTERS:
-    BOOK_FAMILY[f"atr-stop-600-{_suffix.lower()}"] = f"atr600-{_suffix.lower()}"
-    BOOK_FAMILY[f"atr600-u-{_suffix.lower()}"] = f"atr600-{_suffix.lower()}"
 
 
 def family_of(book):
@@ -602,9 +389,8 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -P15, -RV5, -RV3, -SEC1, -SEC2, -SEC6) and the NIFTY "
-                         "legs (-NATR2) are alternatives, not additions - replay each set in a run of its own "
-                         "(A-ATR600U / C-ATR600U may run with B-ATR600, and the same with one -SEC filter)")
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U) are alternatives, not additions - replay "
+                         "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]
         twice = sorted({leg for leg in legs if legs.count(leg) > 1})

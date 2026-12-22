@@ -26,23 +26,6 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups A-ATR600U C-ATR600U B-ATR600
                       ATR600U's A and C with ATR600's B, one book - one version
                       of each leg - backtest only
-    --setups A-P15 B-P15 C-P15  /  A-RV5 B-RV5 C-RV5  /  A-RV3 B-RV3 C-RV3
-                      the desk's rule with one entry filter: option premium >= Rs 15,
-                      or the stock in the day's top 5 / top 3 by relative volume
-                      (>= 1.5x) - backtest only
-    --setups A-SEC1 B-SEC1 C-SEC1  /  A-ATR600-SEC1 B-ATR600-SEC1 C-ATR600-SEC1  /
-             A-ATR600U-SEC1 C-ATR600U-SEC1 (B-ATR600-SEC1)    and the same with SEC2, SEC6
-                      the rule with a sector filter, the sector's quadrant at the previous
-                      close: SEC1 long Leading / short Lagging; SEC2 long Leading / short
-                      Weakening; SEC6 long not Lagging / short any. A stock whose sector has
-                      no index is skipped - backtest only
-    --setups A-NATR2 B-NATR2 C-NATR2
-                      NIFTY weekly on the ATR600 exit, SL = NIFTY 5-min ATR/2,
-                      re-arm, 2 entries a day, none on expiry day - backtest only
-    --setups S1-0930  /  S1-0945 (each alone)
-                      stocks that open below P: 1-min close below S1 -> ATM put,
-                      SL Rs 600, 1:1 trail, entries till 09:30 / 09:45 - backtest only
-
     daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
                       ATR600U (or --setups) replayed on just those - saved in Mongo
                       day_checks
@@ -56,12 +39,6 @@ Every command that replays takes --setups, defaulting to all of them:
                       from the signal day's 15:14 close, in daily ATRs, with and without
                       a stop, and its own option where the archive still holds it -
                       LOGS/hold-study-<runs>/ and Mongo hold_study, read-only otherwise
-
-    sectors
-                      rebuild the sector indices from cm_bhavcopy - the last year, up to the
-                      archive's latest day - into Mongo sector_index_vps, with each day's quadrant,
-                      and check them against the live chain - the Backtest page shows them.
-                      A -SEC run does this by itself when the archive has a newer day.
 
 `levels` and `session` print and store nothing. `now`, `queue`, `daycheck` and `candles` write to
 Mongo.
@@ -354,33 +331,6 @@ def cmd_holdstudy(args):
     return 0
 
 
-def cmd_sectors(args):
-    """Rebuilds the sector chain from the archive into Mongo (sectors.py) and prints the check
-    against the live chain."""
-    from backtest import sectors
-    results = _results()
-    mongo = results.client()
-    try:
-        mdb = results.database(mongo)
-        with archive.connect() as conn:
-            summary = sectors.build(conn, mdb)
-    finally:
-        mongo.close()
-    check = summary.get("check")
-    if not check:
-        print("no live chain (sector_index_daily) to check against")
-        return 0
-    f = sectors._fmt
-    print(f"\nagainst the live chain, {check['from']} .. {check['to']}:")
-    print(f"  {'index':<32}{'days':>6}{'corr':>8}{'gap pp':>8}{'same quadrant':>16}")
-    for row in check["bySector"]:
-        same = ("-" if row["quadrantSamePct"] is None
-                else f"{row['quadrantSamePct']:.0f}% of {row['quadrantDays']}")
-        print(f"  {row['sector'][:31]:<32}{row['days']:>6}{f(row['corr'], 3):>8}"
-              f"{f(row['meanGapPct'], 3):>8}{same:>16}")
-    return 0
-
-
 def cmd_candles(args):
     """The stocks the desk traded on --day: their whole 1-minute day and each trade's option
     minutes, from the archive. Saved in Mongo `trade_candles` (candles.py)."""
@@ -559,7 +509,6 @@ def main():
     p.add_argument("--no-mongo", action="store_true", help="files only, nothing written to Mongo")
     p.set_defaults(fn=cmd_trendstudy)
 
-    sub.add_parser("sectors").set_defaults(fn=cmd_sectors)
 
     p = sub.add_parser("holdstudy")
     p.add_argument("--run", dest="runs", nargs="+", required=True,

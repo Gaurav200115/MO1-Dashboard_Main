@@ -73,8 +73,8 @@ check("A-ATR600U + C-ATR600U + B-ATR600 in one run",
        "breakout-retrace-21ema-atr600": {"B-ATR600"}})
 check("the same leg in both versions is refused",
       (refused(["A-ATR600U", "A-ATR600"]), refused(["C-ATR600U", "C-ATR600", "B-ATR600"])), (True, True))
-check("ATR600U with the desk's own legs or NIFTY's is still refused",
-      (refused(["A-ATR600U", "B"]), refused(["C-ATR600U", "B-NATR2"])), (True, True))
+check("ATR600U with the desk's own legs is still refused",
+      (refused(["A-ATR600U", "B"]), refused(["C-ATR600U", "B"])), (True, True))
 check("-ATR600 alone and ATR600U alone are unchanged",
       (refused(["A-ATR600", "B-ATR600", "C-ATR600"]), refused(["A-ATR600U", "C-ATR600U"])), (False, False))
 

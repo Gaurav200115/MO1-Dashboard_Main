@@ -179,9 +179,6 @@ class FakeArchive:
         if "FROM option_1min" in q:
             return Result(self._option_rows(self.stocks[params[0]], params[2]))
 
-        if "SELECT symbol, ts, volume FROM spot_1min" in q:
-            # relrank.py's earlier sessions: the same 10,000 a minute as the day's bars below.
-            return Result([(s.symbol, minute, 10_000) for s in self.stocks.values() for minute in sorted(s.prices)])
         if "FROM spot_1min" in q and "symbol = ANY" in q:
             rows = []
             for stock in self.stocks.values():
