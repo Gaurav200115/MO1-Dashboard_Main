@@ -1,4 +1,5 @@
 import { readSession } from "@/lib/kite/session";
+import { liveAllowed } from "@/lib/execution/mode";
 import { onKotakData } from "@/lib/marketData";
 import { sendTelegram } from "./telegram";
 
@@ -61,7 +62,9 @@ export function startLoginReminder(): void {
   const arm = () => {
     const timer = setTimeout(() => {
       void (async () => {
-        if (onKotakData()) {
+        // Until Kite ends (7 Jan 2027) Zerodha may still trade on Kotak's prices, and its orders need
+        // the day's Kite sign-in: the reminder stays while LIVE_ALLOWED=true. TEMPORARY - remove at the full move.
+        if (onKotakData() && !liveAllowed()) {
           // The day starts on Kotak's automatic login (lib/kotak/market.ts); no Kite link needed.
           console.log("[login] 09:00 Kite reminder skipped - market data is Kotak (MARKET_DATA=kotak)");
           return;

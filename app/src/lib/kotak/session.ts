@@ -16,10 +16,14 @@ import { secondsLeft, totp } from "./totp";
  *
  * Safety rules, all deliberate:
  * - A refused login (wrong MPIN/TOTP/UCC) is NEVER retried by itself. Repeated wrong MPINs can lock
- *   the account, so the desk stops trying until the process restarts or the env changes, and says so
- *   on Telegram once.
+ *   the account, so the desk stops trying until the KOTAK_ values in the env change, and says so on
+ *   Telegram once. The block is kept on disk (RUNTIME_DIR/kotak/login-guard.json, 2026-12-22), so a
+ *   restart, an autodeploy or a script in another process does not try the same keys again.
  * - Other failures (network, 5xx) may be retried, but never faster than kotakLoginTuning.minGapMs - a TOTP
- *   code is also single-use per 30 s window.
+ *   code is also single-use per 30 s window - and each failure in a row doubles the gap, up to 15 min.
+ *   Telegram is told at the third.
+ * - At most kotakLoginTuning.maxPerHour logins an hour, across every process: anything asking for more
+ *   is a loop, and is refused (with one Telegram line) rather than obeyed.
  * - Every successful login sends a Telegram line (time, IP, data centre) so an unexpected login is
  *   noticed. No secret, token or code ever appears in a message, log line or error.
  * - The session file is 0600 under RUNTIME_DIR/kotak, like Kite's session.json.
@@ -27,8 +31,11 @@ import { secondsLeft, totp } from "./totp";
 
 export const LOGIN_HOST = "https://mis.kotaksecurities.com";
 const NEO_FIN_KEY = "neotradeapi";
-/** Minimum gap between login attempts. Mutable only so tests need not wait 30 s. */
-export const kotakLoginTuning = { minGapMs: 30_000 };
+/** Login pacing. Mutable only so tests need not wait. */
+export const kotakLoginTuning = { minGapMs: 30_000, maxBackoffMs: 15 * 60_000, maxPerHour: 6 };
+const HOUR_MS = 3_600_000;
+/** Failures in a row (not refusals) after which Telegram is told. */
+const FAILURE_ALERT_AT = 3;
 const IST_OFFSET_MS = 5.5 * 3_600_000;
 const DAY_MS = 86_400_000;
 
@@ -83,6 +90,69 @@ function sessionFile(): string {
   return path.resolve(process.cwd(), RUNTIME_DIR, "kotak", "session.json");
 }
 
+/** What every process must respect before logging in: kept on disk, not in memory. */
+interface LoginGuard {
+  /** A credentials refusal for these exact keys (their hash): no login until the keys change. */
+  blocked: { configHash: string; reason: string; at: number } | null;
+  lastAttemptAt: number;
+  /** Failed attempts in a row that were not refusals (network, 5xx, timeouts). */
+  failures: number;
+  /** Attempt times in the last hour. */
+  attempts: number[];
+  /** When the "logins paused" Telegram last went out. */
+  pausedAlertAt: number;
+}
+
+function guardFile(): string {
+  return path.resolve(process.cwd(), RUNTIME_DIR, "kotak", "login-guard.json");
+}
+
+/** The guard file as a person would type it (relative to the app folder unless the runtime dir is absolute). */
+function guardFileShown(): string {
+  return path.join(RUNTIME_DIR, "kotak", "login-guard.json");
+}
+
+async function readGuard(): Promise<LoginGuard> {
+  const empty: LoginGuard = { blocked: null, lastAttemptAt: 0, failures: 0, attempts: [], pausedAlertAt: 0 };
+  try {
+    const raw = JSON.parse(await readFile(guardFile(), "utf8")) as Partial<LoginGuard>;
+    return {
+      blocked: raw.blocked && typeof raw.blocked.configHash === "string" ? raw.blocked : null,
+      lastAttemptAt: Number(raw.lastAttemptAt) || 0,
+      failures: Number(raw.failures) || 0,
+      attempts: Array.isArray(raw.attempts) ? raw.attempts.filter((t) => typeof t === "number") : [],
+      pausedAlertAt: Number(raw.pausedAlertAt) || 0,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+async function writeGuard(guard: LoginGuard): Promise<void> {
+  try {
+    await mkdir(path.dirname(guardFile()), { recursive: true });
+    await writeFile(guardFile(), JSON.stringify(guard, null, 2), { mode: 0o600 });
+  } catch (err) {
+    // The in-memory block still holds for this process.
+    console.warn(`[kotak] login guard not saved: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** Forgets the saved block and pacing (tests; or by hand once the keys are known to be right). */
+export async function clearKotakLoginGuard(): Promise<void> {
+  try {
+    await unlink(guardFile());
+  } catch {
+    // none
+  }
+}
+
+/** The wait owed after `failures` failed attempts in a row. */
+export function loginGap(failures: number): number {
+  const { minGapMs, maxBackoffMs } = kotakLoginTuning;
+  return failures <= 0 ? minGapMs : Math.min(maxBackoffMs, minGapMs * 2 ** failures);
+}
+
 export function configHash(config: KotakConfig): string {
   return createHash("sha256")
     .update([config.consumerKey, config.mobile, config.ucc, config.mpin, config.totpSecret].join("\n"))
@@ -135,12 +205,16 @@ export async function dropKotakSession(): Promise<void> {
  */
 export async function withKotakSession<T>(
   work: (session: KotakSession) => Promise<T>,
-  opts?: { notify?: boolean }
+  opts?: { notify?: boolean; relogin?: boolean }
 ): Promise<T> {
   const session = await ensureKotakSession(opts);
   try {
     return await work(session);
   } catch (err) {
+    // relogin: false - calls authorised by the consumer key alone (quotes, history, the contract
+    // list) use the session only for its baseUrl; a 401/403 from them is not a dead session, and
+    // logging in again would not fix it (2026-12-22: one blocked morning could have meant dozens).
+    if (opts?.relogin === false) throw err;
     if (!(err instanceof KotakError) || (err.kind !== "session" && err.kind !== "ip")) throw err;
     await dropKotakSession();
     const fresh = (await loginKotak(opts)).session;
@@ -163,19 +237,57 @@ async function doLogin(notify: boolean): Promise<LoginResult> {
   const hash = configHash(config);
   const s = state();
 
-  if (s.blocked && s.blocked.configHash === hash) {
-    throw new KotakError(
-      "credentials",
-      `Kotak login stopped after a refusal (${s.blocked.reason}). Fix the KOTAK_ values in .env.local and restart.`
-    );
+  const guard = await readGuard();
+  // This process may know of a refusal the file lost (a failed write): the stricter one wins.
+  if (!guard.blocked && s.blocked) guard.blocked = { ...s.blocked, at: 0 };
+  if (guard.blocked) {
+    if (guard.blocked.configHash === hash) {
+      s.blocked = { configHash: hash, reason: guard.blocked.reason };
+      throw new KotakError(
+        "credentials",
+        `Kotak login stopped after a refusal (${guard.blocked.reason}). Fix the KOTAK_ values in .env.local and restart ` +
+          `(if they are right, delete ${guardFileShown()} and restart).`
+      );
+    }
+    // The keys changed since the refusal: a new attempt is allowed.
+    guard.blocked = null;
+    guard.failures = 0;
   }
   s.blocked = null;
 
-  const sinceLast = Date.now() - s.lastAttemptAt;
-  if (sinceLast < kotakLoginTuning.minGapMs) await sleep(kotakLoginTuning.minGapMs - sinceLast);
+  // Pacing, across every process: an hourly ceiling, then the gap owed after failures.
+  let now = Date.now();
+  guard.attempts = guard.attempts.filter((t) => now - t < HOUR_MS);
+  if (guard.attempts.length >= kotakLoginTuning.maxPerHour) {
+    const next = istClock(Math.min(...guard.attempts) + HOUR_MS);
+    if (notify && now - guard.pausedAlertAt > HOUR_MS) {
+      guard.pausedAlertAt = now;
+      await writeGuard(guard);
+      await sendTelegram(
+        `Kotak: logins PAUSED - ${guard.attempts.length} in the last hour, which means something keeps asking. ` +
+          `Next allowed after ${next} IST. Check the app log for what is failing.`
+      );
+    }
+    throw new KotakError("rate", `Kotak login paused: ${guard.attempts.length} logins in the last hour; next after ${next} IST`);
+  }
+  const wait = Math.max(guard.lastAttemptAt, s.lastAttemptAt) + loginGap(guard.failures) - now;
+  if (wait > 0) {
+    if (wait > kotakLoginTuning.minGapMs) {
+      throw new KotakError(
+        "rate",
+        `Kotak login paused after ${guard.failures} failed attempts in a row; next try after ${istClock(now + wait)} IST`
+      );
+    }
+    await sleep(wait);
+  }
   // A code about to roll over can expire in transit; wait for a fresh one.
   if (secondsLeft() < 3) await sleep(secondsLeft() * 1000 + 250);
-  s.lastAttemptAt = Date.now();
+  now = Date.now();
+  s.lastAttemptAt = now;
+  guard.lastAttemptAt = now;
+  guard.attempts.push(now);
+  // Recorded before Kotak is asked, so another process starting now sees this attempt.
+  await writeGuard(guard);
 
   try {
     const step1 = await kotakRequest<LoginReply>({
@@ -216,6 +328,8 @@ async function doLogin(notify: boolean): Promise<LoginResult> {
     };
     await writeSessionFile(session);
     s.session = session;
+    guard.failures = 0;
+    await writeGuard(guard);
 
     const clientIp = await fetchClientIp(config, session).catch(() => null);
     const clockSkewMs = step2.serverDate != null ? step2.serverDate - Date.now() : null;
@@ -235,13 +349,24 @@ async function doLogin(notify: boolean): Promise<LoginResult> {
     if (refused) {
       const credentialError = new KotakError("credentials", error.message, error.status, error.code);
       s.blocked = { configHash: hash, reason: error.message };
+      guard.blocked = { configHash: hash, reason: error.message, at: Date.now() };
+      await writeGuard(guard);
       if (notify) {
         await sendTelegram(
-          `Kotak: login REFUSED (${error.message}). The desk will not retry - a wrong MPIN repeated can lock ` +
-            `the account. Check the KOTAK_ values in .env.local, then restart.`
+          `Kotak: login REFUSED (${error.message}). The desk will not retry, not even after a restart - a wrong ` +
+            `MPIN repeated can lock the account. Check the KOTAK_ values in .env.local, then restart. ` +
+            `If they are right, delete ${guardFileShown()} (in the app folder), then restart.`
         );
       }
       throw credentialError;
+    }
+    guard.failures += 1;
+    await writeGuard(guard);
+    if (notify && guard.failures === FAILURE_ALERT_AT) {
+      await sendTelegram(
+        `Kotak: login failing - ${guard.failures} attempts in a row (${error.kind}: ${error.message}). ` +
+          `The desk keeps trying, more slowly: next in ${Math.round(loginGap(guard.failures) / 60_000)} min.`
+      );
     }
     throw error;
   }

@@ -118,7 +118,7 @@ Object.assign(feedMod.kotakFeedDeps, {
 // ------------------------------------------------------------ the book against a fake feed
 
 class FakeFeed {
-  constructor() { this.frames = []; this.watchers = new Map(); this.tickL = new Set(); this.stateL = new Set(); this.sub = []; this.unsub = []; this.extra = 0; }
+  constructor() { this.frames = []; this.watchers = new Map(); this.tickL = new Set(); this.stateL = new Set(); this.sub = []; this.unsub = []; this.extra = 0; this.status = "live"; }
   onTick(l) { this.tickL.add(l); return () => this.tickL.delete(l); }
   subscribe(l) { this.stateL.add(l); return () => this.stateL.delete(l); }
   watchScrip(key, fn, opts) {
@@ -132,7 +132,8 @@ class FakeFeed {
   }
   subscribedCount() { return this.watchers.size + this.extra; }
   tick(token, f, at = clock) { this.watchers.get(`nse_fo|${token}`)?.(scrip(token, f), at); }
-  state(status) { for (const l of this.stateL) l({ type: "state", state: { status } }); }
+  state() { return { status: this.status }; }
+  setStatus(status) { this.status = status; for (const l of this.stateL) l({ type: "state", state: { status } }); }
 }
 
 function scrip(token, f) {
@@ -202,9 +203,9 @@ const keys = (...pairs) => pairs.map(([k, t]) => `nse_fo|${tokenOf(k, t)}`).sort
   check("a tick: the desk's premium quote, priced as of the read", book.quote(c1340, "NFO:RELIANCE26DEC1340CE"),
     { key: "NFO:RELIANCE26DEC1340CE", last: 21.5, bid: 21.45, ask: 21.6, oi: 1200000, volume: 90000, lastTradeAt: clock - 8000, at: clock });
 
-  feed.state("reconnecting");
+  feed.setStatus("reconnecting");
   check("after the socket drops, the old price is not current", book.quote(c1340), null);
-  feed.state("live");
+  feed.setStatus("live");
   feed.tick(tokenOf(1340, "CE"), { ltp: 21.55, bid: 21.5, ask: 21.6 });
   check("...until Kotak sends it again", book.quote(c1340)?.last, 21.55);
 
@@ -264,6 +265,23 @@ const keys = (...pairs) => pairs.map(([k, t]) => `nse_fo|${tokenOf(k, t)}`).sort
   check("at 2,800 the window stops growing, but an open position is still held",
     [book.stats().capped, book.stats().subscribed, book.watching(c)], [6, 1, true]);
   release();
+}
+{
+  // The socket down (2026-12-22): premiums() does not sit out the first-tick wait for a feed that is not live.
+  const feed = new FakeFeed();
+  const book = new bookMod.KotakOptionBook(feed, () => clock);
+  book.load(master, "2026-12-22");
+  book.start();
+  const c = book.find({ underlying: "RELIANCE", expiry: "2026-12-29", strike: 1300, type: "CE" });
+  feed.setStatus("reconnecting");
+  const t0 = Date.now();
+  const whileDown = await book.premiums(new Map([["NFO:X", c]]), 1_000);
+  check("socket down: premiums() answers at once, with nothing", [whileDown.size, Date.now() - t0 < 300], [0, true]);
+  feed.setStatus("live");
+  setTimeout(() => feed.tick(tokenOf(1300, "CE"), { ltp: 12.5, bid: 12.45, ask: 12.55 }), 20);
+  const live = await book.premiums(new Map([["NFO:X", c]]), 1_000);
+  check("...and waits for the first tick again once live", live.get("NFO:X")?.last, 12.5);
+  book.stop();
 }
 check("premium from tick: no traded price, no quote; an empty side is null",
   [bookMod.premiumFromTick("k", scrip(1, { ltp: 0 }), 1), bookMod.premiumFromTick("k", scrip(1, { ltp: 5 }), 1).bid], [null, null]);

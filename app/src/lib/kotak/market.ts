@@ -71,7 +71,9 @@ function state(): MarketState {
 
 /** Replaceable for tests. On globalThis, so every copy of this module sees the same one. */
 export const kotakMarketDeps: KotakMarketDeps = (ref.__kotakMarketDeps ??= {
-  withSession: (work) => withKotakSession(work),
+  // Market data is authorised by the consumer key; the session only supplies the account's host.
+  // A 401/403 there is not a dead session, so it must not trigger a new login (2026-12-22).
+  withSession: (work) => withKotakSession(work, { relogin: false }),
   session: () => ensureKotakSession(),
   master: (session) => loadKotakMaster(session),
   candles: kotakCandles,
@@ -124,6 +126,13 @@ export async function kotakLoginReady(): Promise<boolean> {
 }
 
 // ------------------------------------------------------------- the desk feed
+
+/** The desk feed and today's option book if they exist, without making either (the monitor's read). */
+export function kotakMarketParts(): { feed: KotakFeed | null; book: KotakOptionBook | null } {
+  const s = state();
+  const today = istDate(kotakMarketDeps.now());
+  return { feed: s.deskFeed, book: s.book && s.bookDate === today ? s.book : null };
+}
 
 /** The desk's Kotak feed (MARKET_DATA=kotak). One per process; up only inside the window. */
 export function kotakDeskFeed(): KotakFeed {
@@ -238,15 +247,46 @@ export async function kotakBook(): Promise<KotakOptionBook> {
  * Premiums for the desk's quote keys ("NFO:<Kotak trading symbol>"), from the option book.
  * A contract the book is not holding yet is subscribed and given 1.5 s for its first price;
  * one still unpriced is left out, as Kite's /quote leaves out what it cannot price.
+ *
+ * Anything the book cannot price (the socket down or reconnecting, a contract past the
+ * subscription limit) is read from Kotak's REST quotes instead (2026-12-22), so an open
+ * position's stop and target keep being checked. Not for an entry (`entry`): REST quotes carry
+ * no last-trade time, which the entry's book check needs - an entry the socket cannot price is
+ * skipped, as before.
  */
-export async function kotakPremiums(keys: string[]): Promise<Map<string, PremiumQuote>> {
+export async function kotakPremiums(keys: string[], opts?: { entry?: boolean }): Promise<Map<string, PremiumQuote>> {
   const book = await kotakBook();
   const wanted = new Map<string, KotakContract>();
   for (const key of new Set(keys)) {
     const contract = book.findBySymbol(key.startsWith("NFO:") ? key.slice(4) : key);
     if (contract) wanted.set(key, contract);
   }
-  return book.premiums(wanted, FIRST_TICK_WAIT_MS);
+  const out = await book.premiums(wanted, FIRST_TICK_WAIT_MS);
+  if (opts?.entry) return out;
+  const missing = [...wanted].filter(([key]) => !out.has(key));
+  if (missing.length === 0) return out;
+  try {
+    const restKeyOf = new Map<string, string>(missing.map(([key, c]) => [`nse_fo|${c.token}`, key]));
+    const result = await kotakMarketDeps.withSession((session) => kotakMarketDeps.quotes(session, [...restKeyOf.keys()]));
+    for (const [restKey, quote] of result.quotes) {
+      const key = restKeyOf.get(restKey);
+      if (!key || quote.ltp == null || !(quote.ltp > 0)) continue;
+      out.set(key, {
+        key,
+        last: quote.ltp,
+        bid: quote.bid != null && quote.bid > 0 ? quote.bid : null,
+        ask: quote.ask != null && quote.ask > 0 ? quote.ask : null,
+        oi: quote.oi,
+        volume: quote.volume,
+        lastTradeAt: null,
+        at: quote.at,
+      });
+    }
+  } catch (err) {
+    // What the book had still goes back; the next read tries again.
+    console.warn(`[kotak-feed] REST quotes for ${missing.length} unpriced contract(s) failed: ${message(err)}`);
+  }
+  return out;
 }
 
 // ------------------------------------------------------- open interest (EOD)

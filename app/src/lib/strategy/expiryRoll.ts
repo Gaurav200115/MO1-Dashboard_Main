@@ -23,6 +23,10 @@ export const ROLL_TRADING_DAYS_BEFORE_EXPIRY = 2;
 /**
  * NSE equity / F&O trading holidays on weekdays.
  * 2026: from Zerodha's holiday calendar (republishing NSE's), read 21 Nov 2026.
+ * 2027: from Zerodha's holiday calendar, read 22 Dec 2026; the first five match BSE's notice of
+ * 22 Dec 2026 (20261222-8). Holidays on a Saturday or Sunday (Mahashivratri, Maharashtra Day,
+ * Independence Day, Ganesh Chaturthi, Gandhi Jayanti, Dussehra, Diwali Balipratipada, Guru Nanak
+ * Jayanti, Christmas) need no entry - weekends are skipped anyway.
  */
 export const NSE_TRADING_HOLIDAYS: Record<number, string[]> = {
   2026: [
@@ -42,6 +46,18 @@ export const NSE_TRADING_HOLIDAYS: Record<number, string[]> = {
     "2026-11-10", // Diwali Balipratipada
     "2026-11-24", // Guru Nanak Jayanti - why the Nov 2026 series expires Monday 23rd
     "2026-12-25", // Christmas
+  ],
+  2027: [
+    "2027-01-26", // Republic Day
+    "2027-03-10", // Eid-ul-Fitr (Ramzan Eid)
+    "2027-03-22", // Holi
+    "2027-03-26", // Good Friday
+    "2027-04-14", // Dr. Baba Saheb Ambedkar Jayanti
+    "2027-04-15", // Shri Ram Navami
+    "2027-04-19", // Shri Mahavir Jayanti
+    "2027-05-17", // Bakri Eid
+    "2027-06-16", // Moharram
+    "2027-10-29", // Diwali Laxmi Pujan - closed in normal hours (an evening Muhurat session only)
   ],
 };
 

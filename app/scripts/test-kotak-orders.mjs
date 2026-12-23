@@ -210,6 +210,7 @@ async function setup() {
   sess.kotakLoginTuning.minGapMs = 0;
   sess.resetKotakSessionState();
   await sess.dropKotakSession(); // the session file too: each scenario logs in to its own fake
+  await sess.clearKotakLoginGuard(); // and its login pacing (2026-12-22: at most 6 logins an hour)
   orders.resetKotakOrders();
   orders.kotakOrderDeps.today = () => DAY;
   orders.kotakOrderDeps.master = async () => ({ asOf: DAY, files: [], equities: {}, unresolved: [], options: kotak.contracts, stats: {} });
@@ -476,6 +477,22 @@ await setup();
   await desk.kill();
   check("Kotak kill switch: Kotak halted, Zerodha's state untouched",
     [(await mode.kotakModeStore.read()).halted, (await mode.readMode()).halted], ["kill switch", null]);
+}
+
+// ------------------------------------------------- the Kotak account (2026-12-22)
+{
+  const { accountOf, describeAccount } = capitalRule;
+  const own = accountOf("kotak", { KOTAK_LIVE_ACCOUNT_RUPEES: "20,000", LIVE_ACCOUNT_RUPEES: "40000" });
+  check("Kotak account: its own setting, half usable", [own.kind, own.rupees, own.usable, own.set, own.from], ["kotak", 20000, 10000, true, undefined]);
+  const shared = accountOf("kotak", { LIVE_ACCOUNT_RUPEES: "60000" });
+  check("Kotak account unset: the live account's number, and says so",
+    [shared.rupees, shared.set, shared.from, /KOTAK_LIVE_ACCOUNT_RUPEES not set, using LIVE_ACCOUNT_RUPEES/.test(describeAccount(shared))],
+    [60000, true, "LIVE_ACCOUNT_RUPEES", true]);
+  const neither = accountOf("kotak", {});
+  check("neither set: the live default, flagged as the default",
+    [neither.rupees, neither.set, /KOTAK_LIVE_ACCOUNT_RUPEES not set, using the default/.test(describeAccount(neither))], [40000, false, true]);
+  check("the Zerodha live account ignores the Kotak setting",
+    accountOf("live", { KOTAK_LIVE_ACCOUNT_RUPEES: "20000", LIVE_ACCOUNT_RUPEES: "40000" }).rupees, 40000);
 }
 
 // ------------------------------------------------------------------ report

@@ -248,7 +248,8 @@ export async function fetchPremiums(
 ): Promise<Map<string, PremiumQuote>> {
   if (keys.length === 0) return new Map<string, PremiumQuote>();
   // MARKET_DATA=kotak: from the option book on Kotak's websocket (lib/kotak/market.ts).
-  const out = onKotakData() ? await kotakPremiums(keys) : await kitePremiums(keys, opts);
+  // `urgent` is the entry's read: on Kotak it is never filled from REST (no last-trade time there).
+  const out = onKotakData() ? await kotakPremiums(keys, { entry: opts?.urgent }) : await kitePremiums(keys, opts);
 
   for (const listener of premiumListeners()) {
     try {

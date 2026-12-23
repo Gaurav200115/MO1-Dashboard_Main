@@ -87,6 +87,12 @@ export async function register(): Promise<void> {
     if (onKotakData()) {
       const { startKotakMarket } = await import("@/lib/kotak/market");
       startKotakMarket(() => kickDailyStartup("kotak-morning"));
+      /*
+       * Telegram watch (2026-12-22): nobody signs in any more, so a morning that never got going
+       * would go unseen. 09:10 desk ready, feed down/back in market hours, 21:30 scan check.
+       */
+      const { startKotakMonitor } = await import("@/lib/kotak/monitor");
+      startKotakMonitor();
     }
   }
 }

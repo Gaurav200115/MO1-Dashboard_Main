@@ -4,7 +4,7 @@
 //   node scripts/test-kotak-ts.mjs
 //
 // Fixture rows are real lines from Kotak's 2026-12-21 scrip master (public files).
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -190,12 +190,13 @@ const CM_ROWS = [
   sess.kotakLoginTuning.minGapMs = 0;
   const calls = [];
   const replies = [];
-  http.kotakHttp.fetch = async (url, init) => {
+  const fakeKotak = async (url, init) => {
     calls.push({ url, method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : null });
     const next = replies.shift();
     if (!next) throw new Error("unexpected call " + url);
     return new Response(JSON.stringify(next.body), { status: next.status ?? 200, headers: { date: new Date().toUTCString() } });
   };
+  http.kotakHttp.fetch = fakeKotak;
   const tradeToken = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.s`;
   const ok = () => {
     replies.push({ body: { data: { token: "view-token", sid: "view-sid", kType: "View" } } });
@@ -252,6 +253,12 @@ const CM_ROWS = [
   err = null;
   try { await sess.loginKotak({ notify: false }); } catch (e) { err = e; }
   check("second attempt blocked without calling Kotak", [err?.kind, calls.length], ["credentials", 2]);
+  // ...and not after a restart either: the block is kept on disk (2026-12-22).
+  sess.resetKotakSessionState();
+  err = null;
+  try { await sess.loginKotak({ notify: false }); } catch (e) { err = e; }
+  check("block survives a fresh process", [err?.kind, calls.length], ["credentials", 2]);
+  check("block message says how to clear it", /login-guard\.json/.test(err?.message ?? ""), true);
   // Fixing the env lifts the block.
   process.env.KOTAK_MPIN = "222222";
   replies.length = 0;
@@ -266,6 +273,71 @@ const CM_ROWS = [
   err = null;
   try { await sess.loginKotak({ notify: false }); } catch (e) { err = e; }
   check("network failure -> network, not blocked", err?.kind, "network");
+
+  const guardPath = path.join(runtime, "kotak", "login-guard.json");
+  const guardText = () => readFileSync(guardPath, "utf8");
+  const guard = () => JSON.parse(guardText());
+  check("network failure counted on disk, no block", [guard().failures, guard().blocked], [1, null]);
+  check("guard file holds no secret", /654321|222222|consumer-key-xyz|GEZDGNBVGY3TQOJQ|9876543210/.test(guardText()), false);
+
+  // Backoff: each failure in a row doubles the wait; a wait longer than the normal gap is refused, not slept.
+  sess.kotakLoginTuning.minGapMs = 1_000;
+  sess.kotakLoginTuning.maxBackoffMs = 60_000;
+  check("backoff doubles, capped", [0, 1, 3, 10].map((n) => sess.loginGap(n)), [1000, 2000, 8000, 60000]);
+  sess.resetKotakSessionState();
+  let fetches = 0;
+  const down = async () => { fetches += 1; throw new TypeError("fetch failed"); };
+  http.kotakHttp.fetch = down;
+  err = null;
+  try { await sess.loginKotak({ notify: false }); } catch (e) { err = e; }
+  check("after a failure the next try waits 2x the gap: refused at once, Kotak not called",
+    [err?.kind, /next try after \d\d:\d\d IST/.test(err?.message ?? ""), fetches], ["rate", true, 0]);
+
+  // A success clears the failure count.
+  sess.kotakLoginTuning.minGapMs = 0;
+  sess.resetKotakSessionState();
+  http.kotakHttp.fetch = fakeKotak;
+  replies.length = 0;
+  ok();
+  await sess.loginKotak({ notify: false });
+  check("success resets failures on disk", guard().failures, 0);
+
+  // Hourly ceiling, across processes.
+  await sess.clearKotakLoginGuard();
+  sess.resetKotakSessionState();
+  sess.kotakLoginTuning.maxPerHour = 2;
+  fetches = 0;
+  http.kotakHttp.fetch = down;
+  for (let i = 0; i < 2; i += 1) {
+    try { await sess.loginKotak({ notify: false }); } catch { /* network */ }
+  }
+  err = null;
+  try { await sess.loginKotak({ notify: false }); } catch (e) { err = e; }
+  check("hourly cap: third login refused without calling Kotak",
+    [fetches, err?.kind, /2 logins in the last hour/.test(err?.message ?? "")], [2, "rate", true]);
+  sess.resetKotakSessionState();
+  err = null;
+  try { await sess.loginKotak({ notify: false }); } catch (e) { err = e; }
+  check("hourly cap holds in a fresh process", [fetches, err?.kind], [2, "rate"]);
+  sess.kotakLoginTuning.maxPerHour = 6;
+
+  // relogin: false - a 401/403 from a consumer-key call comes straight back, no new login.
+  await sess.clearKotakLoginGuard();
+  sess.resetKotakSessionState();
+  http.kotakHttp.fetch = fakeKotak;
+  calls.length = 0;
+  replies.length = 0;
+  ok();
+  await sess.loginKotak({ notify: false });
+  let tries = 0;
+  err = null;
+  try {
+    await sess.withKotakSession(async () => {
+      tries += 1;
+      throw new http.KotakError("session", "Forbidden", 403);
+    }, { notify: false, relogin: false });
+  } catch (e) { err = e; }
+  check("relogin:false -> error straight back, no new login", [tries, err?.kind, calls.length], [1, "session", 3]);
 }
 
 rmSync(runtime, { recursive: true, force: true });

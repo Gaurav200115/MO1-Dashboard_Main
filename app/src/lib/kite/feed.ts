@@ -19,6 +19,8 @@ export type FeedStatus =
   | "error";
 
 export interface FeedState {
+  /** "kotak" on the Kotak feed (MARKET_DATA=kotak), so the page does not offer a Kite sign-in. Absent on Kite's. */
+  source?: "kotak";
   status: FeedStatus;
   detail: string | null;
   subscribed: number;

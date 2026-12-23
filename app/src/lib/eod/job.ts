@@ -71,7 +71,16 @@ function anchorSymbol(index: DeskIndex): string | null {
  * correctly finds the previous evening's report already present. That is what
  * lets this stand in for a scheduler without one.
  */
-async function scan(force: boolean): Promise<ScanOutcome> {
+interface ScanContext {
+  startedAt: number;
+  session: Awaited<ReturnType<typeof readSession>>;
+  index: DeskIndex;
+  anchor: string;
+  basedOn: string;
+}
+
+/** Which data, which stocks, which session - or why the scan cannot run. */
+async function prepare(): Promise<ScanContext | ScanOutcome> {
   const startedAt = Date.now();
 
   // MARKET_DATA=kotak: Kotak's contract list, history and quotes (lib/kotak/market.ts).
@@ -91,7 +100,27 @@ async function scan(force: boolean): Promise<ScanOutcome> {
     return { ran: false, reason: "no-settled-session", detail: "No completed session yet" };
   }
 
-  const basedOn = istDateString(anchorSettled.t);
+  return { startedAt, session, index, anchor, basedOn: istDateString(anchorSettled.t) };
+}
+
+/**
+ * The scan's report, computed but not written or archived (2026-12-22, the Kotak dry run:
+ * scripts/kotak-eod-dryrun.mjs runs it with MARKET_DATA=kotak beside the desk's own Kite
+ * report, which it must not overwrite). `limit` scans only the first N desk stocks.
+ */
+export async function computeEodReport(opts?: { limit?: number }): Promise<
+  { report: EodReport; failedBatches: number } | ScanOutcome
+> {
+  const ctx = await prepare();
+  if (!("basedOn" in ctx)) return ctx;
+  if (opts?.limit != null) ctx.index = { ...ctx.index, companies: ctx.index.companies.slice(0, opts.limit) };
+  return buildReport(ctx);
+}
+
+async function scan(force: boolean): Promise<ScanOutcome> {
+  const ctx = await prepare();
+  if (!("basedOn" in ctx)) return ctx;
+  const { basedOn } = ctx;
   const existing = force ? null : await readReport(basedOn);
   if (existing) {
     /*
@@ -120,6 +149,20 @@ async function scan(force: boolean): Promise<ScanOutcome> {
     };
   }
 
+  const { report, failedBatches } = await buildReport(ctx);
+  await writeReport(report);
+  await archive(report);
+  console.log(
+    `[eod] ${basedOn}: ${report.stats.qualified} qualified of ${report.stats.scanned} scanned in ${
+      Math.round(report.stats.durationMs / 1000)
+    }s${failedBatches > 0 ? ` (${failedBatches} OI batches failed)` : ""}`
+  );
+
+  return { ran: true, reason: "completed", report };
+}
+
+async function buildReport(ctx: ScanContext): Promise<{ report: EodReport; failedBatches: number }> {
+  const { startedAt, session, index, anchor, basedOn } = ctx;
   console.log(`[eod] scanning for session ${basedOn} (anchor ${anchor})`);
 
   const universe = session ? await loadOptionUniverse(session.accessToken) : await kotakOptionUniverse();
@@ -259,15 +302,7 @@ async function scan(force: boolean): Promise<ScanOutcome> {
     stocks,
   };
 
-  await writeReport(report);
-  await archive(report);
-  console.log(
-    `[eod] ${basedOn}: ${report.stats.qualified} qualified of ${pending.length} scanned in ${
-      Math.round(report.stats.durationMs / 1000)
-    }s${failedBatches > 0 ? ` (${failedBatches} OI batches failed)` : ""}`
-  );
-
-  return { ran: true, reason: "completed", report };
+  return { report, failedBatches };
 }
 
 /**

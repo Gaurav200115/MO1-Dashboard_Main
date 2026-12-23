@@ -19,6 +19,20 @@ function clockIST(ts: number): string {
 
 export default function FeedStatus({ feed }: { feed: FeedSnapshot }) {
   const needsLogin = feed.status === "no-session" || feed.status === "unconfigured";
+  const kotak = feed.source === "kotak";
+
+  // Kotak logs in by itself: nothing to click, only the reason (in the tooltip and on Telegram).
+  if (needsLogin && kotak) {
+    return (
+      <span
+        className="flex items-center gap-1.5 rounded-[3px] border border-alert bg-alertsoft px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.09em] text-alert"
+        title={feed.detail ?? undefined}
+      >
+        <span className="h-[6px] w-[6px] rounded-full bg-alert" aria-hidden />
+        {feed.status === "unconfigured" ? "No Kotak keys" : "Kotak login failed"}
+      </span>
+    );
+  }
 
   if (needsLogin) {
     return (
@@ -49,7 +63,9 @@ export default function FeedStatus({ feed }: { feed: FeedSnapshot }) {
       ? "Reconnecting"
       : feed.status === "error"
         ? "Feed error"
-        : "Connecting"
+        : kotak && feed.status === "stopped"
+          ? "Feed off" // the Kotak feed runs 08:55-15:40 IST on trading days only
+          : "Connecting"
     : open
       ? "Live"
       : "Market closed";
