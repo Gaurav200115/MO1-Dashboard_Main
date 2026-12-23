@@ -279,6 +279,7 @@ Object.assign(market.kotakMarketDeps, {
   });
   const st = await market.kotakDeskFeed().ensureStarted();
   check("outside the window: stopped, no socket, no login", [st.status, sockets], ["stopped", 0]);
+  check("the Kotak feed says it is Kotak's (the page offers no Kite sign-in)", st.source, "kotak");
   const events = [];
   market.kotakDeskFeed().subscribe((e) => events.push(e.type === "state" ? e.state.status : e.type));
   market.kotakDeskFeed().stop("test");

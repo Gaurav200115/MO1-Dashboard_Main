@@ -41,6 +41,9 @@ export async function GET(request: NextRequest) {
     // The socket may be holding yesterday's token, which is now worthless. (With
     // MARKET_DATA=kotak the desk's feed is Kotak's, and a Kite sign-in does not touch it.)
     if (!onKotakData()) void getFeed().restart();
+    // TEMPORARY until Kite ends (7 Jan 2027): on Kotak's prices Zerodha's orders need Kite's contract
+    // list for their symbols - loaded now, so the first entry does not wait for it (execution/kiteSymbols.ts).
+    else void import("@/lib/execution/kiteSymbols").then((m) => m.warmKiteSymbols()).catch(() => {});
 
     /*
      * The whole daily chain hangs off this handler.

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { fetchHistory, NoSessionError, RANGES, type Range } from "@/lib/kite/history";
+import { onKotakData } from "@/lib/marketData";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
   } catch (err) {
     if (err instanceof NoSessionError) {
-      return NextResponse.json({ error: err.message, needsLogin: true }, { status: 401 });
+      // On Kotak the login is automatic: no sign-in link to offer, only the reason.
+      return NextResponse.json({ error: err.message, needsLogin: !onKotakData() }, { status: 401 });
     }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to load candles" },

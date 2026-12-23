@@ -13,6 +13,8 @@ export type ConnectionStatus =
   | "error";
 
 export interface FeedSnapshot {
+  /** "kotak" when the desk's prices come from Kotak (MARKET_DATA=kotak). */
+  source?: "kotak";
   status: ConnectionStatus;
   detail: string | null;
   subscribed: number;

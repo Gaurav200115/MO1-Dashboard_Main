@@ -209,6 +209,7 @@ export class KotakFeed {
 
   state(): FeedState {
     return {
+      source: "kotak",
       status: this.status,
       detail: this.detail,
       subscribed: this.keys.length,

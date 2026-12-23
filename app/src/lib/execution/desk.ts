@@ -3,6 +3,7 @@ import { istClock, istDate } from "@/lib/strategy/ist";
 import { fetchPremiums, quoteKey, type PremiumQuote } from "@/lib/strategy/options";
 import type { ExitReason, StrategyTrade } from "@/lib/strategy/types";
 import { kiteBroker } from "./broker";
+import { kiteBrokerOnDeskSymbols, warmKiteSymbols } from "./kiteSymbols";
 import { kotakJournal, readDay, saveDay } from "./journal";
 import { kotakBroker, registerKotakContract, warmKotakOrders } from "@/lib/kotak/orders";
 import { kiteModeStore, kotakModeStore, liveEntriesOn, liveMaxOpen, type ExecutionMode, type ModeStore } from "./mode";
@@ -1022,7 +1023,10 @@ function everyMs(fn: () => void, ms: number): () => void {
 /** The one live desk for this process. */
 export function liveDesk(): LiveDesk {
   globalRef.__liveDesk ??= new LiveDesk({
-    broker: kiteBroker,
+    // TEMPORARY until Kite ends (7 Jan 2027): with MARKET_DATA=kotak, orders go to Zerodha under
+    // Zerodha's own symbol for the Kotak contract (execution/kiteSymbols.ts). Remove at the full move.
+    broker: kiteBrokerOnDeskSymbols(kiteBroker),
+    warmUp: warmKiteSymbols,
     alert,
     now: () => Date.now(),
     today: () => istDate(),
