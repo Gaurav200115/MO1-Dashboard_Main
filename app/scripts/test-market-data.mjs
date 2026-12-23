@@ -5,7 +5,7 @@
 //   node scripts/test-market-data.mjs
 //
 // Kotak itself is stubbed (kotakMarketDeps); nothing here touches the network.
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -215,6 +215,21 @@ Object.assign(market.kotakMarketDeps, {
   check("OI from Kotak's quotes: asked by nse_fo token, answered under the scan's keys",
     [calls.quotes[0], [...result.oiByKey.entries()], result.failedBatches],
     [["nse_fo|1003", "nse_fo|1004"], [[near(1300, "CE"), 1000], [near(1300, "PE"), 2000]], 1]);
+}
+
+// The Kotak dry run of the nightly scan (P2): computed on Kotak's data, nothing written.
+{
+  const job = await jiti.import(path.join(src, "lib/eod/job.ts"));
+  calls.quotes.length = 0;
+  const result = await job.computeEodReport();
+  const r = result.report;
+  const stock = r?.stocks.find((s) => s.symbol === "RELIANCE");
+  check("computeEodReport on Kotak: the session from Kotak's candles, the one stock with Kotak options scanned",
+    [r?.basedOn, r?.stats.withOptions, r?.stats.scanned, stock?.session.close, stock?.expiry, stock?.atmStrike],
+    ["2026-12-21", 1, 1, 1300, NEAR, 1300]);
+  check("...its chain's OI read from Kotak's quotes by nse_fo token",
+    [calls.quotes[0]?.every((k) => k.startsWith("nse_fo|")), stock?.chain.some((row) => row.callOi > 0)], [true, true]);
+  check("...and the desk's report is not written", existsSync(path.join(process.env.KITE_RUNTIME_DIR, "eod", "latest.json")), false);
 }
 
 // The socket down (2026-12-22): an open position's read falls back to REST quotes; an entry does not.
