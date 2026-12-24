@@ -275,8 +275,12 @@ BREAKDOWN_RETRACE_21EMA_U = {
 # with the real pullback first and the wick rule, B the support hold & level cross), moved to the
 # 1-HOUR chart: the 55 EMA (not the 21) on 1-hour candles, and every check the desk makes on a 1-minute
 # close - the break, the re-break, the close at the EMA, B's cross - made on a 1-hour close instead.
-# Levels as the desk's: the previous session's pivots + OI. Entries till 13:00, one a stock a day,
-# 3 open. hour_swing.py replays it.
+# Levels as the desk's: the previous session's pivots + OI. One a stock a day, 3 open. hour_swing.py
+# replays it.
+#
+# Entries (v2, 2026-12-24, Gaurav: "allow entries till 15:14 instead of 13:00"): on any 1-hour close
+# up to and including 15:14 - the 10:14, 11:14, 12:14, 13:14, 14:14 and 15:14 closes. v1 (13:00, the
+# desk's cutoff) was never run.
 #
 # Held up to 3 sessions (the entry day is the first; out at 15:15 on the third) instead of flat by 15:15.
 #   stop     the stock's 1-hour ATR(14) / 2 under the entry - the ATR read at the entry candle's close
@@ -292,7 +296,7 @@ BREAKDOWN_RETRACE_21EMA_U = {
 #        be held overnight, so C has no stock version.
 H1_TAG = "1-hour, 55 EMA, SL 1h ATR/2, BE at +1 ATR then +1 ATR steps, hold 3 days"
 H1_PARAMS = dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS,
-                 emaPeriod=55, emaIntervalMinutes=60,
+                 emaPeriod=55, emaIntervalMinutes=60, entryCutoffIst="15:15",
                  hourSwing=True, signalBarMinutes=60, holdSessions=3)
 H1_RISK = {
     "lots": 1,
@@ -308,7 +312,7 @@ H1EQ_RISK = dict(H1_RISK, moneyness=None, instrument="EQ", product="CNC", cashPe
 
 H1_LONG = {
     "id": "breakout-retrace-55ema-h1",
-    "version": 1,
+    "version": 2,
     "name": f"Level Break -> 55 EMA Retrace [{H1_TAG}]",
     "backtestOnly": True,
     "book": "h1-option",
@@ -322,7 +326,7 @@ H1_LONG = {
 }
 H1_SHORT = {
     "id": "breakdown-retrace-55ema-h1",
-    "version": 1,
+    "version": 2,
     "name": f"Support Break -> 55 EMA Retrace (Short) [{H1_TAG}]",
     "backtestOnly": True,
     "book": "h1-option",
@@ -336,7 +340,7 @@ H1_SHORT = {
 H1EQ_TAG = "stock, delivery, Rs 35,000 a trade, " + H1_TAG
 H1EQ_LONG = {
     "id": "breakout-retrace-55ema-h1-stock",
-    "version": 1,
+    "version": 2,
     "name": f"Level Break -> 55 EMA Retrace [{H1EQ_TAG}]",
     "backtestOnly": True,
     "book": "h1-stock",

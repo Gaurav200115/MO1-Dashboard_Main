@@ -165,8 +165,8 @@ const BACKTEST_ONLY: SetupOption[] = [
   /*
    * The 1-hour swing (2026-12-24, Gaurav's spec). The desk's A, B and C entries as they run live, on
    * 1-HOUR candles with the 55 EMA (not the 21 on 5-min): every check the desk makes on a 1-minute
-   * close made on a 1-hour close. Levels: the previous session's pivots + OI. Till 13:00, 1 a stock a
-   * day, 3 open. Held up to 3 sessions (out 15:15 on the 3rd; an option also on its expiry day).
+   * close made on a 1-hour close. Levels: the previous session's pivots + OI. Entries on any 1-hour
+   * close up to 15:14 (v2; v1 had the desk's 13:00), 1 a stock a day, 3 open. Held up to 3 sessions (out 15:15 on the 3rd; an option also on its expiry day).
    * SL = the stock's 1-hour ATR(14) / 2; at +1 ATR the SL goes to cost, then up 1 ATR every 1 ATR.
    * Two books, run apart: -H1 the ATM option (ATR in premium points), -H1EQ the stock for delivery,
    * Rs 35,000 a trade (A and B only - a cash short cannot be held overnight).
@@ -194,13 +194,13 @@ const BACKTEST_ONLY: SetupOption[] = [
           : stock
             ? `Level Break → 55 EMA Retrace [stock, delivery, Rs 35,000 a trade, ${tag}]`
             : `Level Break → 55 EMA Retrace [${tag}]`,
-      version: 1,
+      version: 2,
       label,
       side,
       option: side === "LONG" ? "CE" : "PE",
       description:
         `Setup ${setup[0]} exactly as the desk runs it, on 1-hour closes with the 55 EMA (1-hour candles). ` +
-        "Held up to 3 sessions. SL = 1-hour ATR(14) / 2" +
+        "Entries on any 1-hour close up to 15:14. Held up to 3 sessions. SL = 1-hour ATR(14) / 2" +
         (stock ? " on the stock's price; the stock bought for delivery, ₹35,000 a trade. " : " in option premium points; ATM option, 1 lot. ") +
         "At +1 ATR the SL moves to cost, then up 1 ATR for every further 1 ATR.",
       backtestOnly: true,

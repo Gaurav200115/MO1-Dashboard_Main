@@ -138,8 +138,11 @@ desk = S.BREAKOUT_RETRACE_21EMA["params"]
 mine = S.H1_LONG["params"]
 check("entry params are the desk's live ones, but for the EMA and the 1-hour switches",
       {k: v for k, v in mine.items() if k not in ("emaPeriod", "emaIntervalMinutes", "hourSwing",
-                                                  "signalBarMinutes", "holdSessions")},
-      {k: v for k, v in desk.items() if k not in ("emaPeriod", "emaIntervalMinutes")})
+                                                  "signalBarMinutes", "holdSessions", "entryCutoffIst")},
+      {k: v for k, v in desk.items() if k not in ("emaPeriod", "emaIntervalMinutes", "entryCutoffIst")})
+check("v2: entries on any 1-hour close up to 15:14 (cutoff 15:15, strictly before)", mine["entryCutoffIst"], "15:15")
+check("... the desk itself keeps 13:00", desk["entryCutoffIst"], "13:00")
+check("v2 on all three strategies", [st["version"] for st in (S.H1_LONG, S.H1_SHORT, S.H1EQ_LONG)], [2, 2, 2])
 check("55 EMA on 1-hour candles", (mine["emaPeriod"], mine["emaIntervalMinutes"], mine["signalBarMinutes"]),
       (55, 60, 60))
 check("ATR(14) on 1-hour, / 2, cost at +1 ATR, steps of 1 ATR",
@@ -360,6 +363,23 @@ closed, _, _, sessions = run(["B-H1EQ"], FakeDb(stock_path), end=DAYS[0])
 check("a trade opened on the last day of the range runs on to its 3rd session",
       (len(closed), closed[0].exit_at.date(), closed[0].exit_reason), (1, DAYS[2], "time-exit"))
 check("the run counts only the range's sessions", sessions, 1)
+
+# Entries after 13:00 (v2): the first close over R1 on the 13:14 candle, and on the 15:14 candle.
+for (h, m), label in (((13, 14), "13:14"), ((15, 14), "15:14")):
+    def late(day, hh, mm, h=h, m=m):
+        if day != DAYS[0]:
+            return 1026.0
+        return 1018.0 if (hh, mm) < (h, m) else 1025.0
+    closed, _, _, _ = run(["B-H1EQ"], FakeDb(late), end=DAYS[0])
+    check(f"a 1-hour close over the level at {label} is taken",
+          [(p.entry_at.time(), p.entry) for p in closed], [(dt.time(h, m), 1025.0)])
+check("... and the 15:14 entry is held overnight, not flattened at 15:15 the same day",
+      closed[0].exit_at.date() > DAYS[0], True)
+
+# The short 15:15 candle (15:15 to the close) never enters.
+closed, _, _, _ = run(["B-H1EQ"], FakeDb(
+    lambda d, hh, mm: (1018.0 if (hh, mm) < (15, 20) else 1025.0) if d == DAYS[0] else 1018.0), end=DAYS[0])
+check("a move after 15:15 gives no entry", closed, [])
 
 # A short (C) buys the put.
 check("C-H1 buys a put", S.option_type(S.H1_SHORT, "C-H1"), "PE")

@@ -5,7 +5,7 @@ As Gaurav specified it on 2026-12-24 (strategies.py H1_* has the rule in one pla
   entry   the desk's A, B and C exactly as they run live (signals.evaluate_symbol, long v14 / short
           v10 params), fed one closed 1-HOUR candle at a time instead of one 1-minute candle, with
           the 55 EMA on 1-hour candles instead of the 21 EMA on 5-minute ones. Levels as the desk's:
-          the previous session's pivots + OI, rebuilt every morning. Entries till 13:00, one a stock
+          the previous session's pivots + OI, rebuilt every morning. Entries on any 1-hour close up to 15:14, one a stock
           a day, 3 open in the book, and never a second position in a stock already held.
   candles 09:15-10:14, 10:15-11:14, ... 14:15-15:14, then 15:15 to the close - the chart's 1-hour
           candles on NSE. A candle closes with its last minute (10:14); the entry is at that

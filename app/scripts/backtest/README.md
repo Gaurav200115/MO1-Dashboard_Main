@@ -205,8 +205,9 @@ As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H
   2's close at the EMA, the wick rule, B's cross - made on a **1-hour close**. Candles from 09:15
   (09:15-10:14, 10:15-11:14, ... 14:15-15:14, then 15:15 to the close); a candle closes with its last
   minute and the entry is at that close. The EMA and ATR handed to the rule include the candle just
-  closed. Levels as the desk's (previous session's pivots + OI). Entries till 13:00 - so on the
-  10:14, 11:14 and 12:14 closes - one a stock a day, 3 open, never a second position in a stock held.
+  closed. Levels as the desk's (previous session's pivots + OI). Entries on any 1-hour close up
+  to 15:14 (v2, 2026-12-24; v1 had the desk's 13:00 and was never run) - the 10:14, 11:14, 12:14,
+  13:14, 14:14 and 15:14 closes; the short 15:15 candle never enters - one a stock a day, 3 open, never a second position in a stock held.
 - **Hold:** up to **3 sessions**, the entry day the first: out at 15:15 on the third (`time-exit`).
 - **Stop:** the stock's **1-hour ATR(14) / 2** under the entry (the ATR at the entry candle).
   **Ladder:** at +1 ATR the stop goes to cost (`breakeven`); at +2 ATR to +1 ATR, at +3 to +2, and
