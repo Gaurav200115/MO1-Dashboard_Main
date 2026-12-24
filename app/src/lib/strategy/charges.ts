@@ -69,7 +69,31 @@ export const BACKTEST_EQUITY_INTRADAY_RATES = {
   gstPct: 0,
 } as const;
 
-export type ChargeRates = { [K in keyof typeof CHARGE_RATES]: number };
+/**
+ * The stock itself, bought for delivery (backtest A-H1EQ / B-H1EQ, 2026-12-24): equity delivery
+ * statutory rates - STT 0.1% on the buy and on the sell, stamp duty 0.015% on the buy - with Kotak
+ * Neo's no brokerage and no GST. The DP charge on a delivery sale is not included.
+ * scripts/backtest/backtest/charges.py EQUITY_DELIVERY_RATES holds the same numbers;
+ * tests/test_charges.py fails when the two disagree.
+ */
+export const BACKTEST_EQUITY_DELIVERY_RATES = {
+  /** Flat, per executed order. */
+  brokeragePerOrder: 0,
+  /** On the buy side, on the traded value. */
+  sttBuyPct: 0.1,
+  /** On the sell side, on the traded value. */
+  sttSellPct: 0.1,
+  /** NSE, both sides. */
+  exchangePct: 0.00297,
+  /** Per crore of turnover. */
+  sebiPerCrore: 10,
+  /** On the buy side. */
+  stampBuyPct: 0.015,
+  /** On brokerage + exchange charges + SEBI fee. */
+  gstPct: 0,
+} as const;
+
+export type ChargeRates = { [K in keyof typeof CHARGE_RATES]: number } & { sttBuyPct?: number };
 
 /** Who the charges are estimated for, as the page names them. */
 export function brokerName(rates: ChargeRates): string {
@@ -90,7 +114,7 @@ export interface Charges {
 export function roundTripCharges(buyValue: number, sellValue: number, rates: ChargeRates = CHARGE_RATES): Charges {
   const turnover = buyValue + sellValue;
   const brokerage = 2 * rates.brokeragePerOrder;
-  const stt = (sellValue * rates.sttSellPct) / 100;
+  const stt = (sellValue * rates.sttSellPct) / 100 + (buyValue * (rates.sttBuyPct ?? 0)) / 100;
   const exchange = (turnover * rates.exchangePct) / 100;
   const sebi = (turnover * rates.sebiPerCrore) / 1e7;
   const stamp = (buyValue * rates.stampBuyPct) / 100;
@@ -105,13 +129,17 @@ export function tradeCharges(
     buy: { price: number };
     sell: { price: number } | null;
     side?: string;
-    instrument?: { type?: string } | null;
+    instrument?: { type?: string; product?: string | null } | null;
   },
   rates: ChargeRates = CHARGE_RATES
 ): number {
   if (!trade.sell) return 0;
   const entry = trade.buy.price * trade.qty;
   const exit = trade.sell.price * trade.qty;
+  // A backtest stock bought for delivery (A-H1EQ / B-H1EQ): equity delivery rates.
+  if (trade.instrument?.type === "EQ" && trade.instrument.product === "CNC") {
+    return roundTripCharges(entry, exit, BACKTEST_EQUITY_DELIVERY_RATES).total;
+  }
   // A backtest cash trade (A/B/C-EQ): equity intraday rates. `buy` is its entry and `sell` its
   // exit, so a short sold at the entry and bought back at the exit.
   if (trade.instrument?.type === "EQ") {

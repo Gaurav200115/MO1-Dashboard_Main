@@ -269,6 +269,99 @@ BREAKDOWN_RETRACE_21EMA_U = {
     "risk": dict(U_RISK),
 }
 
+# ---------------- 1-hour swing (2026-12-24, as Gaurav specified it) ----------------
+#
+# The desk's A, B and C entries exactly as they run live (long v14 / short v10: A and C the ATR600U way
+# with the real pullback first and the wick rule, B the support hold & level cross), moved to the
+# 1-HOUR chart: the 55 EMA (not the 21) on 1-hour candles, and every check the desk makes on a 1-minute
+# close - the break, the re-break, the close at the EMA, B's cross - made on a 1-hour close instead.
+# Levels as the desk's: the previous session's pivots + OI. One a stock a day, 3 open. hour_swing.py
+# replays it.
+#
+# Entries (v2, 2026-12-24, Gaurav: "allow entries till 15:14 instead of 13:00"): on any 1-hour close
+# up to and including 15:14 - the 10:14, 11:14, 12:14, 13:14, 14:14 and 15:14 closes. v1 (13:00, the
+# desk's cutoff) was never run.
+#
+# Held up to 3 sessions (the entry day is the first; out at 15:15 on the third) instead of flat by 15:15.
+#   stop     the stock's 1-hour ATR(14) / 2 under the entry - the ATR read at the entry candle's close
+#   ladder   once price is 1 ATR in our favour the stop goes to the entry (breakeven); every further
+#            1 ATR it moves up 1 ATR - stop at +1 ATR when price reaches +2 ATR, +2 at +3, and on.
+#
+# Two separate books, never one run:
+#   H1   the ATM option (A, B: call; C: put), 1 lot, the ATR in premium points straight (as ATR600U).
+#        The archive keeps only the nearest monthly, so an option held into expiry day closes at 15:15
+#        that day - there is no next-month contract to roll into.
+#   H1EQ the stock itself, bought for delivery (no leverage) with a fixed Rs 35,000 a trade
+#        (cashPerTradeRupees); the ATR on the stock's price. A and B only: a short sale in cash cannot
+#        be held overnight, so C has no stock version.
+H1_TAG = "1-hour, 55 EMA, SL 1h ATR/2, BE at +1 ATR then +1 ATR steps, hold 3 days"
+H1_PARAMS = dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS,
+                 emaPeriod=55, emaIntervalMinutes=60, entryCutoffIst="15:15",
+                 hourSwing=True, signalBarMinutes=60, holdSessions=3)
+H1_RISK = {
+    "lots": 1,
+    "moneyness": "ATM",
+    "stopBasis": "atr-h1",
+    "atrPeriod": 14,
+    "atrIntervalMinutes": 60,
+    "atrStopDivisor": 2,
+    "breakevenAtAtr": 1,
+    "ladderStepAtr": 1,
+}
+H1EQ_RISK = dict(H1_RISK, moneyness=None, instrument="EQ", product="CNC", cashPerTradeRupees=35000)
+
+H1_LONG = {
+    "id": "breakout-retrace-55ema-h1",
+    "version": 2,
+    "name": f"Level Break -> 55 EMA Retrace [{H1_TAG}]",
+    "backtestOnly": True,
+    "book": "h1-option",
+    "setups": ["A-H1", "B-H1"],
+    "setupLabels": {"A-H1": f"Break & retrace [{H1_TAG}]",
+                    "B-H1": f"Support hold & level cross [{H1_TAG}]"},
+    "sides": {"A-H1": "LONG", "B-H1": "LONG"},
+    "legs": {"A-H1": "A", "B-H1": "B"},
+    "params": dict(H1_PARAMS),
+    "risk": dict(H1_RISK),
+}
+H1_SHORT = {
+    "id": "breakdown-retrace-55ema-h1",
+    "version": 2,
+    "name": f"Support Break -> 55 EMA Retrace (Short) [{H1_TAG}]",
+    "backtestOnly": True,
+    "book": "h1-option",
+    "setups": ["C-H1"],
+    "setupLabels": {"C-H1": f"Breakdown & retrace [{H1_TAG}]"},
+    "sides": {"C-H1": "SHORT"},
+    "legs": {"C-H1": "C"},
+    "params": dict(H1_PARAMS),
+    "risk": dict(H1_RISK),
+}
+H1EQ_TAG = "stock, delivery, Rs 35,000 a trade, " + H1_TAG
+H1EQ_LONG = {
+    "id": "breakout-retrace-55ema-h1-stock",
+    "version": 2,
+    "name": f"Level Break -> 55 EMA Retrace [{H1EQ_TAG}]",
+    "backtestOnly": True,
+    "book": "h1-stock",
+    "setups": ["A-H1EQ", "B-H1EQ"],
+    "setupLabels": {"A-H1EQ": f"Break & retrace [{H1EQ_TAG}]",
+                    "B-H1EQ": f"Support hold & level cross [{H1EQ_TAG}]"},
+    "sides": {"A-H1EQ": "LONG", "B-H1EQ": "LONG"},
+    "legs": {"A-H1EQ": "A", "B-H1EQ": "B"},
+    "params": dict(H1_PARAMS),
+    "risk": dict(H1EQ_RISK),
+}
+
+
+def is_hour_swing(strategy):
+    return bool(strategy["params"].get("hourSwing"))
+
+
+def is_stock(strategy):
+    return strategy["risk"].get("instrument") == "EQ"
+
+
 def leg_of(strategy, setup):
     """The state-machine leg a setup runs: "A-ADR" is leg A measured with the ADR ruler."""
     return strategy.get("legs", {}).get(setup, setup)
@@ -278,7 +371,8 @@ def leg_of(strategy, setup):
 # -NATR2 removed. Their code is kept on the branch archive/removed-strategies-2026-12-21.
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
-                  BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U)
+                  BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
+                  H1_LONG, H1_SHORT, H1EQ_LONG)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 

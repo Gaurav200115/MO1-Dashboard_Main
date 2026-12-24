@@ -195,6 +195,45 @@ Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not 
 - v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
   `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
 
+## Backtest-only rule: the 1-hour swing (`--setups A-H1 B-H1 C-H1` / `--setups A-H1EQ B-H1EQ`)
+
+As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H1_*` in `strategies.py`.
+
+- **Entry:** the desk's A, B and C exactly as they run live (long v14 / short v10 params, the same
+  state machine), but on the **1-hour chart**: the **55 EMA** on 1-hour candles instead of the 21 on
+  5-minute ones, and every check the desk makes on a 1-minute close - the break, way 1's re-break, way
+  2's close at the EMA, the wick rule, B's cross - made on a **1-hour close**. Candles from 09:15
+  (09:15-10:14, 10:15-11:14, ... 14:15-15:14, then 15:15 to the close); a candle closes with its last
+  minute and the entry is at that close. The EMA and ATR handed to the rule include the candle just
+  closed. Levels as the desk's (previous session's pivots + OI). Entries on any 1-hour close up
+  to 15:14 (v2, 2026-12-24; v1 had the desk's 13:00 and was never run) - the 10:14, 11:14, 12:14,
+  13:14, 14:14 and 15:14 closes; the short 15:15 candle never enters - one a stock a day, 3 open, never a second position in a stock held.
+- **Hold:** up to **3 sessions**, the entry day the first: out at 15:15 on the third (`time-exit`).
+- **Stop:** the stock's **1-hour ATR(14) / 2** under the entry (the ATR at the entry candle).
+  **Ladder:** at +1 ATR the stop goes to cost (`breakeven`); at +2 ATR to +1 ATR, at +3 to +2, and
+  on (`trail-stop`). Stop tested on each minute's low before the ladder on its high. A session that
+  opens through the stop fills at its **open** - overnight gaps are real losses here.
+- **Two books, never one run.** `-H1` buys the ATM option, 1 lot, the ATR straight in premium points
+  (as ATR600U), with the option gate and the step-cost gate. The archive holds only the nearest
+  monthly, so an option held into its expiry day is out at 15:15 that day (`expiry`) - no roll. One
+  whose strike leaves ATM±3 closes `out-of-band` at its last price (overnight, that price is the
+  previous evening's). `-H1EQ` buys the stock **for delivery**, no leverage, **Rs 35,000 a trade**
+  (`cashPerTradeRupees`; x lots when lots grow), the ATR on the stock's price, delivery charges
+  (STT 0.1% both sides, stamp 0.015%; no DP charge). A and B only - a cash short cannot be held
+  overnight. With a capital, the 2x rule applies to the stock's value: 3 open trades need Rs 2.1 lakh.
+- The EMA and ATR run across sessions and the whole run, seeded once per stock (4 x 55 candles);
+  a stock back on the month's list after time off is seeded afresh. A corporate action rescales them
+  and closes a position held through it (`corporate-action`). Positions open at the range's end run on
+  to their own exit, without new entries. `run.py session` / `daycheck` refuse it (one session is not
+  a swing). No what-if shadows.
+
+```
+python run.py now --from 2025-12-01 --to 2026-11-30 --setups A-H1 B-H1 C-H1 --capital 70000
+python run.py now --from 2025-12-01 --to 2026-11-30 --setups A-H1EQ B-H1EQ --capital 210000
+```
+
+`tests/test_hour_swing.py`.
+
 ## Removed 2026-12-21
 
 S1-0930 / S1-0945, the entry filters -P15 / -RV5 / -RV3, the sector filters (-SEC1 / -SEC2 / -SEC6 on
@@ -325,6 +364,7 @@ python tests/test_daycheck.py    run.py daycheck: the desk's day against the arc
 python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
 python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessions on, from the 15:14 close
+python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold, both books
 python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```

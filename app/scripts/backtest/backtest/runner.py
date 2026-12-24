@@ -26,7 +26,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, charges, costs, db, what_if
+from . import atr_stop, charges, costs, db, hour_swing, what_if
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -35,7 +35,8 @@ from .gate import CLEAR, assess, contract_tick, fill_price, step_too_costly
 from .levels import chain_window, plan_for_stock
 from .position import apply_bar, close_position, open_position
 from .signals import Ema, evaluate_symbol, initial_state, rearm
-from .strategies import SETUPS, STRATEGIES, leg_of, option_type, risk_of, selection, setup_for_leg
+from .strategies import (SETUPS, STRATEGIES, is_hour_swing, leg_of, option_type, risk_of, selection,
+                         setup_for_leg)
 
 # bars.ts: the seed takes the last emaPeriod * 4 settled bars.
 SEED_BAR_MULTIPLE = 4
@@ -240,6 +241,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     tracks all three phases, because a break that happened while a leg was not
     selected is still a break, but only the selected legs can produce a trade.
     """
+    if any(is_hour_swing(st) for st in strategies):
+        raise SystemExit("the 1-hour swing (-H1 / -H1EQ) holds trades across sessions - replay it with "
+                         "`now` or `queue` over a range, not one session")
     notes = {"signals": 0, "rejected": defaultdict(int), "skipped": defaultdict(int),
              "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
 
@@ -703,6 +707,19 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     """
     strategy_ids, chosen = selection(setup_ids)
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
+
+    # The 1-hour swing (A-H1 / B-H1 / C-H1, A-H1EQ / B-H1EQ): positions held across sessions, so it
+    # is replayed by its own multi-day loop (hour_swing.py), reported in the same shape.
+    if any(is_hour_swing(st) for st in strategies):
+        costs.configure(spread_ticks)
+        try:
+            positions, notes, ledger, sessions = hour_swing.run_range(
+                conn, strategies, chosen, start, end, floors, log=log, on_progress=on_progress,
+                capital=capital, lot_step=lot_step, fixed_capital=fixed_capital)
+        finally:
+            costs.configure(0)
+        return positions, _report(positions, setup_ids, sessions, notes, ledger, spread_ticks)
+
     days = db.trading_days(conn, start, end)
     if not days:
         raise SystemExit(f"no trading days between {start} and {end}")
@@ -767,3 +784,27 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     }
     costs.configure(0)
     return positions, report
+
+
+def _report(positions, setup_ids, sessions, notes, ledger, spread_ticks):
+    """run_range's report for a run replayed outside the session loop (the 1-hour swing)."""
+    gate_counts = defaultdict(int)
+    for p in positions:
+        gate_counts[p.gate] += 1
+    gate_counts["rejected"] = sum(notes["rejected"].values())
+    return {
+        "sessions": sessions,
+        "setups": sorted(setup_ids),
+        "summary": summarise(positions),
+        "summaryExApprox": summarise([p for p in positions if p.gate == CLEAR]),
+        "bySetup": {s: dict(summarise([p for p in positions if p.setup == s]),
+                            signals=notes["bySetup"].get(s, 0))
+                    for s in sorted(setup_ids)},
+        "gateCounts": dict(gate_counts),
+        "rejected": dict(notes["rejected"]),
+        "skipped": dict(notes["skipped"]),
+        "signals": notes["signals"],
+        "incompleteStockDays": notes["incomplete"],
+        "ledger": ledger.report() if ledger is not None else None,
+        "spreadTicks": int(spread_ticks or 0),
+    }
