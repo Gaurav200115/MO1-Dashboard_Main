@@ -133,6 +133,22 @@ def oi_levels(chain, ratio=OI_RATIO):
     return out
 
 
+def top_oi_walls(chain, levels, top):
+    """The OI-wall variants (-WALL3 / -WALL5): only the levels whose dominant side is big, not just lopsided.
+
+    The skew alone calls 600 calls against 100 puts a 6x wall. Here a resistance's call OI must also be
+    among the `top` highest call OI in the chain window, and a support's put OI among the `top` highest
+    put OI. Ranked over every strike in the window, the balanced ones too. A tie shares the better rank.
+    """
+    calls = [call_oi for _, call_oi, _ in chain]
+    puts = [put_oi for _, _, put_oi in chain]
+
+    def rank(value, side):
+        return 1 + sum(1 for other in side if other > value)
+    return [lv for lv in levels
+            if (rank(lv[2], calls) if lv[1] == "resistance" else rank(lv[3], puts)) <= top]
+
+
 def confirm_levels(pivots, levels, close):
     """confluence.ts: greedy tightest-first pairing, each pivot and each strike used once.
 
@@ -212,7 +228,10 @@ def plan_for_stock(symbol, session, chain, lot_size, strike_step, params):
     if pivots is None:
         return None
 
-    marked = confirm_levels(pivot_levels(pivots, close), oi_levels(chain), close)
+    walls = oi_levels(chain, params.get("wallRatio", OI_RATIO))
+    if params.get("wallTopOi"):
+        walls = top_oi_walls(chain, walls, params["wallTopOi"])
+    marked = confirm_levels(pivot_levels(pivots, close), walls, close)
     if not marked:
         return None
 

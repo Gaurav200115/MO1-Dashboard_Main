@@ -33,6 +33,9 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups A-H1EQ B-H1EQ
                       the same on the stock itself, delivery, Rs 35,000 a trade
                       (use --capital 210000 for 3 open under the 2x rule) - backtest only
+    --setups A-WALL3 B-WALL3 C-WALL3   (or A-WALL5 B-WALL5 C-WALL5)
+                      the desk's A/B/C with stronger OI walls: one side at least 3x (5x)
+                      the other AND among the 3 highest OI of its side - backtest only
     daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
                       ATR600U (or --setups) replayed on just those - saved in Mongo
                       day_checks

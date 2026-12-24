@@ -235,7 +235,7 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * Strategy groups kept visible in the picker however old: every backtest rule
  * still in the code.
  */
-const PINNED_BOOKS = ["atr-stop-600", "atr600-u"];
+const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "h1-option", "h1-stock", "wall-3x", "wall-5x"];
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
   { value: "STOCKS", label: "Stocks", hint: "NIFTY 200 stock options (the top 100 archived each month)" },

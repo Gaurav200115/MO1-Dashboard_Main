@@ -195,6 +195,23 @@ Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not 
 - v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
   `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
 
+## Backtest-only rule: stronger OI walls (`--setups A-WALL3 B-WALL3 C-WALL3` / `A-WALL5 B-WALL5 C-WALL5`)
+
+As Gaurav specified it on 2026-12-24. The desk's A, B and C exactly as they run live (long v14 / short
+v10); only what counts as an OI wall changes. The desk marks a strike at 1.8x, which the OTM side often
+carries anyway. Here a wall needs both:
+
+- **ratio** - call OI at least **3x** put OI for a resistance, put OI at least 3x call OI for a support
+  (**5x** for -WALL5) - `params.wallRatio`;
+- **size** - that side's OI among the **3 highest** of its side in the ATM±8 window -
+  `params.wallTopOi`, `levels.top_oi_walls`. 600 calls against 100 puts is 6x but no wall.
+
+It applies to every marked level: the majors and the levels B crosses. The desk's own bar for the major
+(5x for R1, R3, S1, S3) stays, so in -WALL3 the 3x decides R2, S2, P and B's crosses. Books `wall-3x`
+and `wall-5x`: each leg runs alone or with the others of its book; 3x and 5x are separate runs.
+A stronger filter can also **add** a trade: with a weak strike gone, its pivot may pair with another
+strike in the band, or another level becomes the major. `tests/test_oi_walls.py`.
+
 ## Backtest-only rule: the 1-hour swing (`--setups A-H1 B-H1 C-H1` / `--setups A-H1EQ B-H1EQ`)
 
 As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H1_*` in `strategies.py`.
