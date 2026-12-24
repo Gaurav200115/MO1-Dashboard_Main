@@ -29,11 +29,27 @@ ZERODHA_RATES = {
 RATES = dict(ZERODHA_RATES, brokeragePerOrder=0, gstPct=0)
 BROKER = "Kotak Neo"
 
+# The stock itself, bought for delivery (A-H1EQ / B-H1EQ, hour_swing.py, 2026-12-24): equity delivery
+# statutory rates, with Kotak Neo's no brokerage and no GST as above. From https://zerodha.com/charges,
+# Equity - Delivery: STT 0.1% on both the buy and the sell, stamp duty 0.015% on the buy. The DP
+# charge a depository takes on each delivery sale (a broker's, not statutory) is not included.
+# charges.ts BACKTEST_EQUITY_DELIVERY_RATES holds the same; tests/test_charges.py checks.
+EQUITY_DELIVERY_RATES = {
+    "brokeragePerOrder": 0,
+    "sttBuyPct": 0.1,           # buy side, on the traded value
+    "sttSellPct": 0.1,          # sell side, on the traded value
+    "exchangePct": 0.00297,     # NSE, both sides
+    "sebiPerCrore": 10,
+    "stampBuyPct": 0.015,       # buy side
+    "gstPct": 0,
+}
+
+
 def round_trip(buy_value, sell_value, rates=RATES):
     """Total charges on one bought-and-sold option; values are premium x quantity."""
     turnover = buy_value + sell_value
     brokerage = 2 * rates["brokeragePerOrder"]
-    stt = sell_value * rates["sttSellPct"] / 100
+    stt = sell_value * rates["sttSellPct"] / 100 + buy_value * rates.get("sttBuyPct", 0) / 100
     exchange = turnover * rates["exchangePct"] / 100
     sebi = turnover * rates["sebiPerCrore"] / 1e7
     stamp = buy_value * rates["stampBuyPct"] / 100
@@ -46,4 +62,8 @@ def of_position(position):
     exit_price = getattr(position, "exit_price", None)
     if exit_price is None or getattr(position, "entry", None) is None or not getattr(position, "qty", None):
         return 0.0
+    cash = (getattr(position, "context", None) or {}).get("cash")
+    if cash and cash.get("product") == "CNC":
+        return round_trip(position.entry * position.qty, position.exit_price * position.qty,
+                          EQUITY_DELIVERY_RATES)
     return round_trip(position.entry * position.qty, position.exit_price * position.qty)

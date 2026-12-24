@@ -70,6 +70,10 @@ def trade_document(position, run_id):
     # call is a long and a put a short.
     side = "LONG" if position.option_type == "CE" else "SHORT"
     context = position.context
+    # The stock itself (A-H1EQ / B-H1EQ, hour_swing.py): its side is the rule's, not a contract's.
+    cash = context.get("cash")
+    if cash:
+        side = cash["side"]
 
     trigger = {
         "setup": position.setup,
@@ -100,6 +104,13 @@ def trade_document(position, run_id):
     # them - the Trade analytics engine (analysis.py) replays exits from the unpaid entry.
     if context.get("spread"):
         trigger["spread"] = dict(context["spread"])
+    # The 1-hour swing (hour_swing.py): the 1-hour ATR read at the entry candle, the stop and first
+    # rung it set, and the session the trade was out by at the latest. The stock version's rupees,
+    # product and shares as well.
+    if context.get("h1Atr"):
+        trigger["h1Atr"] = dict(context["h1Atr"], holdUntil=context.get("holdUntil"))
+    if cash:
+        trigger["cash"] = dict(cash)
 
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
@@ -128,14 +139,21 @@ def trade_document(position, run_id):
         "tradingDate": position.trading_date,
         "symbol": position.symbol,
         "side": side,
-        "instrument": {
+        "instrument": ({
+            "tradingsymbol": position.symbol,
+            "strike": None,
+            "type": "EQ",
+            "expiry": None,
+            "lotSize": 1,
+            "product": cash.get("product"),
+        } if cash else {
             "tradingsymbol": _tradingsymbol(position.symbol, position.expiry,
                                             position.strike, position.option_type),
             "strike": position.strike,
             "type": position.option_type,
             "expiry": position.expiry.isoformat(),
             "lotSize": position.qty // strategy["risk"]["lots"],
-        },
+        }),
         "qty": position.qty,
 
         "buy": {"price": position.entry, "at": _ms(position.entry_at)},
@@ -293,9 +311,14 @@ def save_results(db, run_id, positions, report):
 def _stored_position(doc):
     """A stored trade, read back as just enough of a Position to be summarised."""
     sell = doc.get("sell") or {}
+    instrument = doc.get("instrument") or {}
+    # A stock bought for delivery (A-H1EQ / B-H1EQ) is re-priced at delivery rates (charges.py).
+    context = ({"cash": {"product": instrument.get("product")}}
+               if instrument.get("type") == "EQ" and instrument.get("product") else {})
     return SimpleNamespace(entry=doc["buy"]["price"], exit_price=sell.get("price"), qty=doc["qty"],
                            profit=doc.get("profit"), entry_at=doc.get("openedAt"),
-                           exit_at=doc.get("closedAt"), gate=doc.get("gate"), setup=doc.get("setup"))
+                           exit_at=doc.get("closedAt"), gate=doc.get("gate"), setup=doc.get("setup"),
+                           context=context)
 
 
 def recharge_run(db, run, summarise):

@@ -332,6 +332,44 @@ def spot_ohlc(conn, days, symbol):
     return dict(out)
 
 
+def spot_ohlc_full(conn, days, symbol):
+    """1-minute bars of each session in `days` with open, high, low and close - the 1-hour swing's
+    seed (hour_swing.seed_clock), which folds them into 1-hour candles."""
+    if not days:
+        return {}
+    start = dt.datetime.combine(min(days), dt.time(0, 0), tzinfo=IST)
+    end = dt.datetime.combine(max(days), dt.time(0, 0), tzinfo=IST) + dt.timedelta(days=1)
+    rows = conn.execute(
+        "SELECT ts, open_paise, high_paise, low_paise, close_paise FROM spot_1min "
+        "WHERE symbol = %s AND ts >= %s AND ts < %s ORDER BY ts",
+        (symbol, start, end))
+    out = defaultdict(list)
+    for ts, o, h, l, c in rows:
+        if None in (o, h, l, c):
+            continue
+        at = _ist(ts)
+        out[at.date()].append({"at": at, "open": _rs(o), "high": _rs(h), "low": _rs(l), "close": _rs(c)})
+    return dict(out)
+
+
+def corporate_actions(conn, symbols, after, upto):
+    """{symbol: [(ex_date, factor)]} for every price-adjusting action with ex_date in (after, upto],
+    oldest first. Prices dated before an ex_date are multiplied by its factor to meet the new scale."""
+    if not symbols:
+        return {}
+    rows = conn.execute(
+        "SELECT symbol, ex_date, adjust_factor FROM corporate_actions "
+        "WHERE symbol = ANY(%s) AND ex_date > %s AND ex_date <= %s AND adjust_factor IS NOT NULL "
+        "ORDER BY symbol, ex_date",
+        (list(symbols), after, upto))
+    out = defaultdict(list)
+    for sym, ex_date, factor in rows:
+        f = float(factor)
+        if f > 0 and abs(f - 1.0) > 1e-12:
+            out[sym].append((ex_date, f))
+    return dict(out)
+
+
 def entry_expiry(conn, day, symbol):
     """The expiry a trade taken on `day` buys: nearest **on or after** the trading day.
 

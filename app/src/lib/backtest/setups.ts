@@ -161,6 +161,53 @@ const BACKTEST_ONLY: SetupOption[] = [
     book: "atr600-u",
     tag: "ATR600U",
   },
+
+  /*
+   * The 1-hour swing (2026-12-24, Gaurav's spec). The desk's A, B and C entries as they run live, on
+   * 1-HOUR candles with the 55 EMA (not the 21 on 5-min): every check the desk makes on a 1-minute
+   * close made on a 1-hour close. Levels: the previous session's pivots + OI. Till 13:00, 1 a stock a
+   * day, 3 open. Held up to 3 sessions (out 15:15 on the 3rd; an option also on its expiry day).
+   * SL = the stock's 1-hour ATR(14) / 2; at +1 ATR the SL goes to cost, then up 1 ATR every 1 ATR.
+   * Two books, run apart: -H1 the ATM option (ATR in premium points), -H1EQ the stock for delivery,
+   * Rs 35,000 a trade (A and B only - a cash short cannot be held overnight).
+   *
+   * Python: `H1_LONG` / `H1_SHORT` / `H1EQ_LONG` in backtest/strategies.py, replayed by
+   * backtest/hour_swing.py; tests/test_hour_swing.py checks these entries match.
+   */
+  ...(
+    [
+      ["A-H1", "breakout-retrace-55ema-h1", "Break & retrace", "LONG", "h1-option"],
+      ["B-H1", "breakout-retrace-55ema-h1", "Support hold & level cross", "LONG", "h1-option"],
+      ["C-H1", "breakdown-retrace-55ema-h1", "Breakdown & retrace", "SHORT", "h1-option"],
+      ["A-H1EQ", "breakout-retrace-55ema-h1-stock", "Break & retrace (stock)", "LONG", "h1-stock"],
+      ["B-H1EQ", "breakout-retrace-55ema-h1-stock", "Support hold & level cross (stock)", "LONG", "h1-stock"],
+    ] as const
+  ).map(([setup, strategy, label, side, book]): SetupOption => {
+    const stock = book === "h1-stock";
+    const tag = "1-hour, 55 EMA, SL 1h ATR/2, BE at +1 ATR then +1 ATR steps, hold 3 days";
+    return {
+      setup,
+      strategy,
+      strategyName:
+        side === "SHORT"
+          ? `Support Break → 55 EMA Retrace (Short) [${tag}]`
+          : stock
+            ? `Level Break → 55 EMA Retrace [stock, delivery, Rs 35,000 a trade, ${tag}]`
+            : `Level Break → 55 EMA Retrace [${tag}]`,
+      version: 1,
+      label,
+      side,
+      option: side === "LONG" ? "CE" : "PE",
+      description:
+        `Setup ${setup[0]} exactly as the desk runs it, on 1-hour closes with the 55 EMA (1-hour candles). ` +
+        "Held up to 3 sessions. SL = 1-hour ATR(14) / 2" +
+        (stock ? " on the stock's price; the stock bought for delivery, ₹35,000 a trade. " : " in option premium points; ATM option, 1 lot. ") +
+        "At +1 ATR the SL moves to cost, then up 1 ATR for every further 1 ATR.",
+      backtestOnly: true,
+      book,
+      tag: stock ? "1H · stock · hold 3d" : "1H · option · hold 3d",
+    };
+  }),
 ];
 
 export function listSetups(): SetupOption[] {

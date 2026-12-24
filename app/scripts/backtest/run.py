@@ -26,6 +26,13 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups A-ATR600U C-ATR600U B-ATR600
                       ATR600U's A and C with ATR600's B, one book - one version
                       of each leg - backtest only
+    --setups A-H1 B-H1 C-H1
+                      the 1-hour swing on the ATM option: the desk's A/B/C on 1-hour
+                      closes with the 55 EMA, held up to 3 sessions, SL 1-hour ATR/2,
+                      cost at +1 ATR then +1 ATR steps - backtest only (now / queue)
+    --setups A-H1EQ B-H1EQ
+                      the same on the stock itself, delivery, Rs 35,000 a trade
+                      (use --capital 210000 for 3 open under the 2x rule) - backtest only
     daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
                       ATR600U (or --setups) replayed on just those - saved in Mongo
                       day_checks
