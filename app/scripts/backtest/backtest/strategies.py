@@ -13,6 +13,7 @@ runs the rule the live desk ran. Two consequences worth stating plainly:
     and a new entry here - never an edit in place. Stored backtest trades name
     the version they were produced under, exactly as live trades do.
 """
+import copy
 import re
 from pathlib import Path
 
@@ -353,6 +354,45 @@ H1EQ_LONG = {
     "risk": dict(H1EQ_RISK),
 }
 
+# ---------------- stronger OI walls (2026-12-24, as Gaurav specified it) ----------------
+#
+# The desk's A, B and C exactly as they run live (long v14 / short v10) - entries, stops, ladders, caps -
+# with one change: what counts as an OI wall. The desk marks a strike where one side's OI is 1.8x the
+# other's. Away from the money that is close to normal (the OTM side usually carries more), so here a
+# wall needs both:
+#   ratio  the dominant side at least 3x the other (-WALL3) or 5x (-WALL5) - wallRatio;
+#   size   that side's OI among the 3 highest of its side in the ATM +-8 window - call OI for a
+#          resistance, put OI for a support - wallTopOi, levels.top_oi_walls.
+# It applies to every marked level: the majors and the levels B crosses. The per-pivot bar for the major
+# (5x for R1, R3, S1, S3) stays as the desk has it, so under -WALL3 the 3x decides R2, S2, P and B's
+# crosses; under -WALL5 every level is 5x. Two books, 3x and 5x, never one run.
+
+
+def _wall_rules(ratio):
+    tag = f"OI wall {ratio}x + top 3 OI"
+    out = []
+    for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA):
+        ids = {leg: f"{leg}-WALL{ratio}" for leg in base["setups"]}
+        out.append({
+            "id": f"{base['id']}-wall{ratio}",
+            "version": 1,
+            "name": f"{base['name']} [{tag}]",
+            "backtestOnly": True,
+            "book": f"wall-{ratio}x",
+            "setups": list(ids.values()),
+            "setupLabels": {ids[leg]: f"{base['setupLabels'][leg]} [{tag}]" for leg in ids},
+            "sides": {ids[leg]: base["sides"][leg] for leg in ids},
+            "legs": {setup: leg for leg, setup in ids.items()},
+            "params": dict(copy.deepcopy(base["params"]), wallRatio=ratio, wallTopOi=3),
+            "risk": copy.deepcopy(base["risk"]),
+            "legRisk": copy.deepcopy(base["legRisk"]),
+        })
+    return out
+
+
+WALL3_LONG, WALL3_SHORT = _wall_rules(3)
+WALL5_LONG, WALL5_SHORT = _wall_rules(5)
+
 
 def is_hour_swing(strategy):
     return bool(strategy["params"].get("hourSwing"))
@@ -372,7 +412,8 @@ def leg_of(strategy, setup):
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                  H1_LONG, H1_SHORT, H1EQ_LONG)
+                  H1_LONG, H1_SHORT, H1EQ_LONG,
+                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT)
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -483,7 +524,7 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U) are alternatives, not additions - replay "
+        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -WALL3, -WALL5) are alternatives, not additions - replay "
                          "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]

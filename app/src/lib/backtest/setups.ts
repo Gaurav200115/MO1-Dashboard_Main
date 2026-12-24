@@ -208,6 +208,43 @@ const BACKTEST_ONLY: SetupOption[] = [
       tag: stock ? "1H · stock · hold 3d" : "1H · option · hold 3d",
     };
   }),
+
+  /*
+   * Stronger OI walls (2026-12-24, Gaurav's spec). The desk's A, B and C exactly as they run live; only
+   * the OI wall changes: one side at least 3x (or 5x) the other instead of 1.8x, AND that side's OI
+   * among the 3 highest of its side in the ATM ±8 window. The major's own 5x bar for R1, R3, S1, S3
+   * stays. Two books, 3x and 5x, run apart.
+   *
+   * Python: `WALL3_*` / `WALL5_*` in backtest/strategies.py, the filter in backtest/levels.py
+   * `top_oi_walls`; tests/test_oi_walls.py checks these entries match.
+   */
+  ...([3, 5] as const).flatMap((ratio) =>
+    (
+      [
+        ["A", "breakout-retrace-21ema", "Break & retrace", "LONG"],
+        ["B", "breakout-retrace-21ema", "Support hold & level cross", "LONG"],
+        ["C", "breakdown-retrace-21ema", "Breakdown & retrace", "SHORT"],
+      ] as const
+    ).map(
+      ([leg, strategy, label, side]): SetupOption => ({
+        setup: `${leg}-WALL${ratio}`,
+        strategy: `${strategy}-wall${ratio}`,
+        strategyName: `${
+          side === "SHORT" ? "Support Break → 21 EMA Retrace (Short)" : "Level Break → 21 EMA Retrace"
+        } [OI wall ${ratio}x + top 3 OI]`,
+        version: 1,
+        label,
+        side,
+        option: side === "LONG" ? "CE" : "PE",
+        description:
+          `Setup ${leg} exactly as the desk runs it, with stronger OI walls: a resistance needs call OI at least ` +
+          `${ratio}x put OI and among the 3 highest call OI of the ATM ±8 strikes; a support the same with put OI.`,
+        backtestOnly: true,
+        book: `wall-${ratio}x`,
+        tag: `OI wall ${ratio}x · top 3 OI`,
+      })
+    )
+  ),
 ];
 
 export function listSetups(): SetupOption[] {
@@ -257,7 +294,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C and its variants (-ATR600, -ATR600U) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C and its variants (-ATR600, -ATR600U, -WALL3, -WALL5) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);
