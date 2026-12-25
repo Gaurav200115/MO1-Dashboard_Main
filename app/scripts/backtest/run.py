@@ -36,6 +36,12 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups A-WALL3 B-WALL3 C-WALL3   (or A-WALL5 B-WALL5 C-WALL5)
                       the desk's A/B/C with stronger OI walls: one side at least 3x (5x)
                       the other AND among the 3 highest OI of its side - backtest only
+    --setups IDEA0    the quant ideas (reports/Quant ideas for NIFTY 200 stocks.pdf), one a run, backtest
+                      only; ranges of years are allowed. IDEA0 = the edge test of the A, B, C signals (a
+                      study, no trades). A1 / A1-PB = 52-week-high breakout. B1 = dip in an uptrend.
+                      B2 (/ B2-D1 / B2-D3) = B held 2 (1 / 3) days in the stock. B3 = B2 with a score.
+                      C1 = C sold short intraday, C1-PUT = with a put, C1-WARN = B2 with C as a warning.
+                      Each prints its marks (idea_check.py) - see README "The quant ideas"
     daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
                       ATR600U (or --setups) replayed on just those - saved in Mongo
                       day_checks
@@ -63,7 +69,7 @@ from backtest.levels import chain_window, plan_for_stock
 from backtest.ledger import LOT_STEP_RUPEES
 from backtest.runner import data_revision, fingerprint, replay_session, run_range
 from backtest.strategies import (ALL_SETUPS, SETUPS, STRATEGIES, check_against_registry,
-                                 describe, selection)
+                                 describe, engine_of, selection)
 
 # Every leg the desk runs, by default. Narrow it with --setups to find out which
 # leg is carrying the result. Backtest-only rules (the variants, NIFTY, S1) are only
@@ -457,6 +463,8 @@ def cmd_now(args):
         if lg.get("lotStepRupees"):
             print(f"  lots: 1 per Rs {lg['lotStepRupees'] * (lg.get('accountMultiple') or 1):,.0f} in the account, "
                   f"ended at {lg['lots']}")
+    if report.get("ideaCheck"):
+        print("\n" + "\n".join(report["ideaCheck"]))
     if report["incompleteStockDays"]:
         print(f"  stock-days with incomplete option data: {report['incompleteStockDays']}")
     return 0
@@ -553,7 +561,10 @@ def main():
         args.end = dt.date.today()
     if getattr(args, "start", None) and args.start > args.end:
         parser.error("--from is after --to")
-    if getattr(args, "start", None) and (args.end - args.start).days > S.MAX_RANGE_DAYS:
+    # The quant ideas read stock prices, which go back 5 years; the limit is for the option replays.
+    picked = getattr(args, "setups", None) or []
+    ideas = bool(picked) and all(engine_of(STRATEGIES[SETUPS[s]["strategy"]]) for s in picked)
+    if getattr(args, "start", None) and not ideas and (args.end - args.start).days > S.MAX_RANGE_DAYS:
         parser.error(f"range longer than {S.MAX_RANGE_DAYS} days")
     return args.fn(args)
 

@@ -111,6 +111,10 @@ def trade_document(position, run_id):
         trigger["h1Atr"] = dict(context["h1Atr"], holdUntil=context.get("holdUntil"))
     if cash:
         trigger["cash"] = dict(cash)
+    # The quant ideas (stock_ideas.py, daily_ideas.py): the daily ATR and stop, how long it was held,
+    # the index over the same time and - B3 - the score.
+    if context.get("idea"):
+        trigger["idea"] = dict(context["idea"])
 
     # Every trade, replayed again under the live exit and the 1.5R break-even
     # (what_if.py), for the analysis page's what-if.
@@ -302,6 +306,8 @@ def save_results(db, run_id, positions, report):
         "signals": report["signals"],
         "incompleteStockDays": report["incompleteStockDays"],
         "ledger": report.get("ledger"),
+        # The quant ideas: the marks written under the run (idea_check.py / edge_test.py), as text lines.
+        "ideaCheck": report.get("ideaCheck"),
         "trades": report["summary"]["trades"],
         "chargesBroker": charges.BROKER,
         "error": None,
@@ -313,7 +319,7 @@ def _stored_position(doc):
     sell = doc.get("sell") or {}
     instrument = doc.get("instrument") or {}
     # A stock bought for delivery (A-H1EQ / B-H1EQ) is re-priced at delivery rates (charges.py).
-    context = ({"cash": {"product": instrument.get("product")}}
+    context = ({"cash": {"product": instrument.get("product"), "side": doc.get("side")}}
                if instrument.get("type") == "EQ" and instrument.get("product") else {})
     return SimpleNamespace(entry=doc["buy"]["price"], exit_price=sell.get("price"), qty=doc["qty"],
                            profit=doc.get("profit"), entry_at=doc.get("openedAt"),
@@ -332,7 +338,7 @@ def recharge_run(db, run, summarise):
     """
     docs = list(db[TRADES].find({"runId": run["_id"]},
                                 {"buy": 1, "sell": 1, "qty": 1, "profit": 1, "openedAt": 1,
-                                 "closedAt": 1, "gate": 1, "setup": 1}))
+                                 "closedAt": 1, "gate": 1, "setup": 1, "side": 1, "instrument": 1}))
     positions = [_stored_position(d) for d in docs]
     if docs:
         db[TRADES].bulk_write(

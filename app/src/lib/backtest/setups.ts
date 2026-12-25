@@ -45,6 +45,11 @@ export interface SetupOption {
    * only that instrument's legs.
    */
   instrument?: Instrument;
+  /**
+   * The quant ideas only: "stock" buys or shorts the share itself, "option" buys an option, "study"
+   * trades nothing. Set means the run reads the 5 years of stock prices, not the option range.
+   */
+  trades?: "stock" | "option" | "study";
 }
 
 export type Instrument = "STOCKS" | "NIFTY";
@@ -245,6 +250,55 @@ const BACKTEST_ONLY: SetupOption[] = [
       })
     )
   ),
+
+  /*
+   * The quant ideas (2026-12-25, reports/Quant ideas for NIFTY 200 stocks.pdf): ideas 0, A1, B1, B2, B3
+   * and C1. Each is a book of its own - one idea a run - and each finished run carries its marks
+   * (`ideaCheck`, the "Check" button). They read stock prices, so the dates may go back 5 years.
+   *
+   * Python: `IDEAS` in backtest/strategies.py, replayed by edge_test.py, daily_ideas.py and
+   * stock_ideas.py; tests/test_ideas.py checks these entries match.
+   */
+  ...(
+    [
+      ["IDEA0", "idea-0-edge-test", "Idea 0: edge test of the A, B, C signals", "BOTH", "study",
+        "A study, no trades. Every A, B and C signal of the desk's rule, and how the stock moved after it (30 min to 3 days, NIFTY's move taken off) against random entries. Run this one first."],
+      ["A1", "idea-a1-breakout-52w", "Idea A1: 52-week-high breakout, 3 ATR trail (stock)", "LONG", "stock",
+        "The close is the highest of 250 sessions -> buy the next open. Trail 3 daily ATR under the highest close, no target. Size: ₹600 of risk."],
+      ["A1-PB", "idea-a1-breakout-52w-pullback", "Idea A1 v2: 52-week-high breakout after a 21-day EMA pullback (stock)", "LONG", "stock",
+        "A1, but it waits for a pullback to the 21-day EMA and a fresh close over the level that was broken."],
+      ["B1", "idea-b1-dip-in-uptrend", "Idea B1: 3-day dip in an uptrend (stock)", "LONG", "stock",
+        "Over the 200-day average and in the stronger half over 6 months: buy the 3 weakest over 3 days at the next open. Out after a close over the 5-day average or 5 sessions; emergency stop 3 daily ATR. ₹35,000 each, 3 open. Results days are not skipped (no calendar)."],
+      ["B2", "idea-b2-hold-day2", "Idea B2: B's signal held to day 2 (stock)", "LONG", "stock",
+        "Every B signal, bought in the stock for delivery, ₹35,000. Stop one daily ATR. Out 15:15 on day 2. The main test."],
+      ["B2-D1", "idea-b2-hold-day1", "Idea B2: B's signal held to day 1 (stock)", "LONG", "stock",
+        "B2, out on day 1. Only for the record."],
+      ["B2-D3", "idea-b2-hold-day3", "Idea B2: B's signal held to day 3 (stock)", "LONG", "stock",
+        "B2, out on day 3. Only for the record."],
+      ["B3", "idea-b3-scored", "Idea B3: B2 with a win-chance score (stock)", "LONG", "stock",
+        "B2, but only signals a win-chance formula gives 50% or more. It learns each month from signals already finished and takes nothing until it has seen 100. Useful only if B2 passes."],
+      ["C1", "idea-c1-short", "Idea C1: C's breakdown sold short, intraday (stock)", "SHORT", "stock",
+        "Every C signal: the stock sold short for the day, ₹35,000, stop one daily ATR, out 15:15."],
+      ["C1-PUT", "idea-c1-put", "Idea C1: C's breakdown with a bought put", "SHORT", "option",
+        "Every C signal: buy the ATM put, 1 lot. Out when the stock reaches one daily ATR over the entry, or 15:15."],
+      ["C1-WARN", "idea-c1-warning", "Idea C1: B2 with C as a do-not-buy warning (stock)", "LONG", "stock",
+        "B2, without the B signals in a stock whose C signal has already fired that day."],
+    ] as const
+  ).map(
+    ([setup, strategy, name, side, trades, description]): SetupOption => ({
+      setup,
+      strategy,
+      strategyName: name,
+      version: 1,
+      label: name,
+      side,
+      option: side === "LONG" ? "CE" : side === "SHORT" ? "PE" : "CE/PE",
+      trades,
+      description,
+      backtestOnly: true,
+      book: `idea-${setup.toLowerCase()}`,
+    })
+  ),
 ];
 
 export function listSetups(): SetupOption[] {
@@ -294,7 +348,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C and its variants (-ATR600, -ATR600U, -WALL3, -WALL5) are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5) and the quant ideas are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

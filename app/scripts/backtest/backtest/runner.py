@@ -26,7 +26,8 @@ import json
 import math
 from collections import defaultdict
 
-from . import atr_stop, charges, costs, db, hour_swing, what_if
+from . import (atr_stop, charges, costs, daily_ideas, db, edge_test, hour_swing, stock_ideas,
+               what_if)
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -35,7 +36,7 @@ from .gate import CLEAR, assess, contract_tick, fill_price, step_too_costly
 from .levels import chain_window, plan_for_stock
 from .position import apply_bar, close_position, open_position
 from .signals import Ema, evaluate_symbol, initial_state, rearm
-from .strategies import (SETUPS, STRATEGIES, is_hour_swing, leg_of, option_type, risk_of, selection,
+from .strategies import (SETUPS, STRATEGIES, engine_of, is_hour_swing, leg_of, option_type, risk_of, selection,
                          setup_for_leg)
 
 # bars.ts: the seed takes the last emaPeriod * 4 settled bars.
@@ -244,6 +245,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     if any(is_hour_swing(st) for st in strategies):
         raise SystemExit("the 1-hour swing (-H1 / -H1EQ) holds trades across sessions - replay it with "
                          "`now` or `queue` over a range, not one session")
+    if any(engine_of(st) for st in strategies):
+        raise SystemExit("the quant ideas (IDEA0, A1, B1, B2, B3, C1 ...) run over a range - use `now` or "
+                         "`queue`, not one session")
     notes = {"signals": 0, "rejected": defaultdict(int), "skipped": defaultdict(int),
              "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
 
@@ -719,6 +723,21 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         finally:
             costs.configure(0)
         return positions, _report(positions, setup_ids, sessions, notes, ledger, spread_ticks)
+
+    # The quant ideas (2026-12-25): each has its own engine, one idea a run, reported in the same shape
+    # plus the marks written under it (idea_check.py).
+    engine = engine_of(strategies[0])
+    if engine:
+        module = {"edge": edge_test, "daily": daily_ideas, "intraday": stock_ideas}[engine]
+        costs.configure(spread_ticks)
+        try:
+            positions, notes, ledger, sessions, check = module.run_range(
+                conn, strategies, start, end, floors, on_progress=on_progress, capital=capital,
+                lot_step=lot_step, fixed_capital=fixed_capital)
+        finally:
+            costs.configure(0)
+        return positions, dict(_report(positions, setup_ids, sessions, notes, ledger, spread_ticks),
+                               ideaCheck=check)
 
     days = db.trading_days(conn, start, end)
     if not days:
