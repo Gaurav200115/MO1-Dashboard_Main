@@ -44,6 +44,17 @@ EQUITY_DELIVERY_RATES = {
     "gstPct": 0,
 }
 
+# The stock itself, intraday (quant idea C1's short, stock_ideas.py): equity intraday statutory rates,
+# Kotak Neo's no brokerage and no GST. charges.ts BACKTEST_EQUITY_INTRADAY_RATES holds the same.
+EQUITY_INTRADAY_RATES = {
+    "brokeragePerOrder": 0,
+    "sttSellPct": 0.025,        # sell side, on the traded value
+    "exchangePct": 0.00297,     # NSE, both sides
+    "sebiPerCrore": 10,
+    "stampBuyPct": 0.003,       # buy side
+    "gstPct": 0,
+}
+
 
 def round_trip(buy_value, sell_value, rates=RATES):
     """Total charges on one bought-and-sold option; values are premium x quantity."""
@@ -66,4 +77,9 @@ def of_position(position):
     if cash and cash.get("product") == "CNC":
         return round_trip(position.entry * position.qty, position.exit_price * position.qty,
                           EQUITY_DELIVERY_RATES)
+    if cash:
+        entry, out = position.entry * position.qty, position.exit_price * position.qty
+        # A short sells at its entry and buys back at its exit.
+        return (round_trip(out, entry, EQUITY_INTRADAY_RATES) if cash.get("side") == "SHORT"
+                else round_trip(entry, out, EQUITY_INTRADAY_RATES))
     return round_trip(position.entry * position.qty, position.exit_price * position.qty)

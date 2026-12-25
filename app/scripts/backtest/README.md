@@ -251,6 +251,48 @@ python run.py now --from 2025-12-01 --to 2026-11-30 --setups A-H1EQ B-H1EQ --cap
 
 `tests/test_hour_swing.py`.
 
+## The quant ideas (`--setups IDEA0`, `A1`, `A1-PB`, `B1`, `B2`, `B2-D1`, `B2-D3`, `B3`, `C1`, `C1-PUT`, `C1-WARN`; 2026-12-25)
+
+Ideas 0, A1, B1, B2, B3 and C1 of `reports/Quant ideas for NIFTY 200 stocks.pdf`. Backtest only, one idea a
+run, and the range may be longer than 400 days: they read stock prices, which go back 5 years. The desk's
+A, B and C are not changed.
+
+| Setup | What it does |
+|---|---|
+| `IDEA0` | A study, no trades (`edge_test.py`). How the stock moved after every A, B and C signal, less NIFTY's move, against a random day at the same time, a later minute, random levels and levels without an OI wall. Also written to `LOGS/edge-test-<from>_<to>.csv` |
+| `A1` | Highest close of 250 sessions -> buy the next open. Trail 3 daily ATR under the highest close, out at the next open. Size Rs 600 / the stop (`daily_ideas.py`) |
+| `A1-PB` | A1 after a pullback to the 21-day EMA and a fresh close over the level that was broken |
+| `B1` | Over the 200-day average, 6-month return in the top half: the 3 weakest over 3 sessions, next open. Out after a close over the 5-day average or 5 sessions, emergency stop 3 daily ATR. Rs 35,000, 3 open |
+| `B2` | Every B signal in the stock, delivery, Rs 35,000, stop 1 daily ATR, out 15:15 on day 2. `B2-D1` / `B2-D3`: day 1 / day 3 (`stock_ideas.py`) |
+| `B3` | B2, only when a win-chance formula says 50% or more |
+| `C1` | Every C signal sold short in the stock for the day, stop 1 daily ATR, out 15:15 |
+| `C1-PUT` | The same with a bought ATM put, 1 lot, out when the stock reaches that stop |
+| `C1-WARN` | B2 without the B signals in a stock whose C signal already fired that day |
+
+**The marks** (`idea_check.py`; "Check" on the run's row, or printed by `run.py now`): above zero after costs,
+ahead of the market over the same hours, t above 2 counted on days, good in the first 70% and the last 30% of
+the days, above zero with double slippage. The marks count DP Rs 23.60 per delivery sale and slippage (0.05% a
+side on a stock, 1% of the premium on an option) themselves; **the run's own P&L column does not**.
+
+**Choices the report left open:**
+- B2 day 2 is the main test, fixed before any run; D1 and D3 are records, not a menu to pick the best from.
+- One daily ATR = the mean true range of the 14 sessions before. C1's stop is one of them (the report gave none).
+- IDEA0 never compares with minutes *before* a signal on the same day: a breakout signal exists only because the
+  price had just risen, so those entries would know the future.
+- B3 is refitted monthly on trades already finished and takes nothing before it has seen 100.
+- A1 has no cap on open trades. With a capital, the most traded stocks come first.
+- Dividends, splits and bonuses while a stock is held are followed. Trades still open at the end are closed at
+  the last price.
+
+**Limits:**
+- A1 and B1 use *today's* NIFTY 200 list for old years too - the archive has no dated lists - so their rupees read
+  too well. Trust "against the list" more: it has the same fault on both sides.
+- B1's "skip if results are due in 5 days" is not applied: there is no results calendar.
+- B2, B3 and C1 trade the stocks whose options were downloaded that month (60 to 100).
+- C1 cannot see a stock locked at its upper circuit.
+
+`tests/test_ideas.py`.
+
 ## Removed 2026-12-21
 
 S1-0930 / S1-0945, the entry filters -P15 / -RV5 / -RV3, the sector filters (-SEC1 / -SEC2 / -SEC6 on
@@ -382,11 +424,12 @@ python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
 python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessions on, from the 15:14 close
 python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold, both books
+python tests/test_ideas.py       the quant ideas: signals, exits, the short, the score, the edge test, the marks
 python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-717 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+975 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

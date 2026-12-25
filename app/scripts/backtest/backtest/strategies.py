@@ -394,6 +394,91 @@ WALL3_LONG, WALL3_SHORT = _wall_rules(3)
 WALL5_LONG, WALL5_SHORT = _wall_rules(5)
 
 
+# ---------------- the quant ideas (2026-12-25, reports/Quant ideas for NIFTY 200 stocks.pdf) ----------------
+#
+# Ideas 0, A1, B1, B2, B3 and C1 of that report, as Gaurav asked for them. Backtest only, each a book of
+# its own (one idea a run). `engine` names what replays it:
+#   edge      edge_test.py    a study, no trades: do the desk's A, B and C signals beat random entries?
+#   daily     daily_ideas.py  A1, B1 - decided at the day's close, bought at the next open, delivery
+#   intraday  stock_ideas.py  B2, B3, C1 - the desk's own B / C signals (long v14 / short v10 params,
+#                             1-minute closes, till 13:00), traded in the stock instead of the option
+# Every trade in the stock is Rs 35,000 (A1: Rs 600 of risk). One daily ATR everywhere: the mean true
+# range of the 14 sessions before (hold_study.daily_atr_pct). idea_check.py writes the marks under a run.
+#
+# Where the report left a choice open, the choice is here and in the README ("The quant ideas").
+IDEA_CASH = {"lots": 1, "moneyness": None, "instrument": "EQ", "product": "CNC", "cashPerTradeRupees": 35000,
+             "atrSessions": 14}
+IDEA_SIGNAL_PARAMS = dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS, engine="intraday")
+
+
+def _idea(setup, sid, name, side, params, risk, legs=None):
+    return {"id": sid, "version": 1, "name": name, "backtestOnly": True, "book": "idea-" + setup.lower(),
+            "setups": [setup], "setupLabels": {setup: name}, "sides": {setup: side},
+            "legs": legs or {}, "params": copy.deepcopy(params), "risk": copy.deepcopy(risk)}
+
+
+# 0 - the edge test. Reads both rules' signals; trades nothing.
+IDEA_0 = _idea("IDEA0", "idea-0-edge-test", "Idea 0: edge test of the A, B, C signals", "BOTH",
+               dict(IDEA_SIGNAL_PARAMS, engine="edge", repeats=1000, levelSets=20, neighbourDays=10,
+                    laterMinutes=60), {"lots": 1})
+
+# A1 - today's close is the highest of 250 sessions -> buy the next open; trail 3 daily ATR under the
+# highest close; out at the next open after a close under it. Size Rs 600 / the stop distance.
+# A1-PB - the same, but first a pullback to the 21-day EMA and a fresh close over the level broken.
+A1_PARAMS = {"engine": "daily", "daily": "breakout", "highSessions": 250, "pullbackEma": None,
+             "maxOpenTrades": None}
+A1_RISK = dict(IDEA_CASH, cashPerTradeRupees=None, riskRupees=600, trailAtr=3)
+IDEA_A1 = _idea("A1", "idea-a1-breakout-52w", "Idea A1: 52-week-high breakout, 3 ATR trail (stock)", "LONG",
+                A1_PARAMS, A1_RISK)
+IDEA_A1_PB = _idea("A1-PB", "idea-a1-breakout-52w-pullback",
+                   "Idea A1 v2: 52-week-high breakout after a 21-day EMA pullback (stock)", "LONG",
+                   dict(A1_PARAMS, pullbackEma=21), A1_RISK)
+
+# B1 - over the 200-day average and 6-month return in the top half; the 3 weakest over 3 days; buy the
+# next open; out after a close over the 5-day average or 5 sessions; emergency stop 3 daily ATR.
+# "Skip if results are due in 5 days" is NOT applied: the archive holds no results calendar.
+IDEA_B1 = _idea("B1", "idea-b1-dip-in-uptrend", "Idea B1: 3-day dip in an uptrend (stock)", "LONG",
+                {"engine": "daily", "daily": "dip", "trendAverage": 200, "strengthSessions": 126,
+                 "dipSessions": 3, "picks": 3, "exitAverage": 5, "holdSessions": 5, "maxOpenTrades": 3},
+                dict(IDEA_CASH, stopAtr=3))
+
+# B2 - every B signal, bought in the stock, stop one daily ATR, out at 15:15 on day 2 (the main test,
+# fixed before any run). -D1 and -D3 record days 1 and 3. holdSessions counts the entry day.
+_B2_RISK = dict(IDEA_CASH, stopAtr=1)
+IDEA_B2, IDEA_B2_D1, IDEA_B2_D3 = (
+    _idea(setup, sid, f"Idea B2: B's signal held to day {days} (stock)", "LONG",
+          dict(IDEA_SIGNAL_PARAMS, holdSessions=days + 1), _B2_RISK, {setup: "B"})
+    for setup, sid, days in (("B2", "idea-b2-hold-day2", 2), ("B2-D1", "idea-b2-hold-day1", 1),
+                             ("B2-D3", "idea-b2-hold-day3", 3)))
+
+# B3 - B2, but only the signals a win-chance formula scores 50% or more. Five facts, chosen beforehand;
+# the formula is refitted each month on B signals already finished, and takes nothing until it has 100.
+IDEA_B3 = _idea("B3", "idea-b3-scored", "Idea B3: B2 with a win-chance score (stock)", "LONG",
+                dict(IDEA_SIGNAL_PARAMS, holdSessions=3, score={
+                    "facts": ["entryTime", "gapPct", "niftyMovePct", "emaGapPct", "daysToExpiry"],
+                    "minChance": 0.5, "minTrained": 100, "ridge": 1.0}), _B2_RISK, {"B3": "B"})
+
+# C1 - C's signals sold short in the stock, intraday, out 15:15, stop one daily ATR.
+# C1-PUT - the ATM put instead, 1 lot, out when the STOCK reaches that same stop, or 15:15.
+# C1-WARN - B2, but no buying in a stock whose C signal has fired earlier that day.
+IDEA_C1 = _idea("C1", "idea-c1-short", "Idea C1: C's breakdown sold short, intraday (stock)", "SHORT",
+                dict(IDEA_SIGNAL_PARAMS, holdSessions=1), dict(IDEA_CASH, product="MIS", stopAtr=1), {"C1": "C"})
+IDEA_C1_PUT = _idea("C1-PUT", "idea-c1-put", "Idea C1: C's breakdown with a bought put", "SHORT",
+                    dict(IDEA_SIGNAL_PARAMS, holdSessions=1),
+                    {"lots": 1, "moneyness": "ATM", "atrSessions": 14, "stopAtr": 1, "stepCostRupees": 1000},
+                    {"C1-PUT": "C"})
+IDEA_C1_WARN = _idea("C1-WARN", "idea-c1-warning", "Idea C1: B2 with C as a do-not-buy warning (stock)", "LONG",
+                     dict(IDEA_SIGNAL_PARAMS, holdSessions=3, skipAfterC=True), _B2_RISK, {"C1-WARN": "B"})
+
+IDEAS = (IDEA_0, IDEA_A1, IDEA_A1_PB, IDEA_B1, IDEA_B2, IDEA_B2_D1, IDEA_B2_D3, IDEA_B3,
+         IDEA_C1, IDEA_C1_PUT, IDEA_C1_WARN)
+
+
+def engine_of(strategy):
+    """Which engine replays a quant idea ("edge", "daily", "intraday"); None for every other rule."""
+    return strategy["params"].get("engine")
+
+
 def is_hour_swing(strategy):
     return bool(strategy["params"].get("hourSwing"))
 
@@ -413,7 +498,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   H1_LONG, H1_SHORT, H1EQ_LONG,
-                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT)
+                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT) + IDEAS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -524,7 +609,7 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C and its variants (-ATR600, -ATR600U, -WALL3, -WALL5) are alternatives, not additions - replay "
+        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5) and the quant ideas are alternatives, not additions - replay "
                          "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]

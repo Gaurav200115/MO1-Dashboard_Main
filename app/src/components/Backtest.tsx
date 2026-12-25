@@ -118,6 +118,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
     () => (options ? { from: options.from, to: options.to } : null),
     [options]
   );
+  const bounds = boundsFor(reply?.setups ?? [], picked, coverage) ?? range;
   // The instruments with a rule to run: NIFTY has none since -NATR2 was removed (2026-12-21),
   // so its switch is hidden until a NIFTY rule is added again.
   const instruments = useMemo(
@@ -133,7 +134,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   }, [range, from, to]);
 
   const outOfRange =
-    range && from && to && (from < range.from || to > range.to);
+    bounds && from && to && (from < bounds.from || to > bounds.to);
 
   async function submit() {
     setBusy(true);
@@ -236,6 +237,20 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * still in the code.
  */
 const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "h1-option", "h1-stock", "wall-3x", "wall-5x"];
+const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("idea-");
+
+/** The quant ideas read stock prices, which go back further than the options: their dates, else null. */
+function boundsFor(setups: SetupOption[], picked: string[], coverage: ArchiveCoverage | null) {
+  const chosen = setups.filter((s) => picked.includes(s.setup));
+  return chosen.length > 0 && chosen.every((s) => s.trades) ? (coverage?.spot ?? null) : null;
+}
+
+/** What a leg buys, as shown beside it. */
+function sideText(s: SetupOption): string {
+  if (s.trades === "study") return "study · no trades";
+  if (s.trades === "stock") return s.side === "SHORT" ? "short · stock" : "long · stock";
+  return s.side === "LONG" ? "long · CE" : s.side === "SHORT" ? "short · PE" : "CE or PE";
+}
 
 const INSTRUMENTS: { value: Instrument; label: string; hint: string }[] = [
   { value: "STOCKS", label: "Stocks", hint: "NIFTY 200 stock options (the top 100 archived each month)" },
@@ -293,6 +308,8 @@ function Ask({
 }) {
   const nifty = instrument === "NIFTY";
   const options = (nifty ? coverage?.indexOptions : coverage?.options) ?? null;
+  const spotBounds = boundsFor(setups, picked, coverage);
+  const bounds = spotBounds ?? options;
   const ready = picked.length > 0 && !!from && !!to && from <= to && !busy;
 
   // By default only the live legs, the two newest strategy groups and ATR600;
@@ -300,8 +317,8 @@ function Ask({
   const [showOlder, setShowOlder] = useState(false);
   const shown = useMemo(() => {
     const books = [...new Set(setups.filter((s) => s.backtestOnly).map((s) => s.book))];
-    const keep = new Set([...books.slice(-2), ...PINNED_BOOKS]);
-    return setups.filter((s) => !s.backtestOnly || keep.has(s.book) || picked.includes(s.setup));
+    const keep = new Set(books.slice(-2));
+    return setups.filter((s) => !s.backtestOnly || keep.has(s.book) || isPinned(s.book) || picked.includes(s.setup));
   }, [setups, picked]);
   const hidden = setups.length - shown.length;
   const listed = showOlder ? setups : shown;
@@ -381,7 +398,7 @@ function Ask({
                       : "border-linestrong text-muted"
                 }`}
               >
-                {s.side === "LONG" ? "long · CE" : s.side === "SHORT" ? "short · PE" : "CE or PE"}
+                {sideText(s)}
               </span>
               <span className="font-mono text-[11px] text-faint">v{s.version}</span>
               {s.tag ? (
@@ -412,8 +429,8 @@ function Ask({
           <input
             type="date"
             value={from}
-            min={options?.from}
-            max={options?.to}
+            min={bounds?.from}
+            max={bounds?.to}
             onChange={(e) => onFrom(e.target.value)}
             className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink"
           />
@@ -423,8 +440,8 @@ function Ask({
           <input
             type="date"
             value={to}
-            min={options?.from}
-            max={options?.to}
+            min={bounds?.from}
+            max={bounds?.to}
             onChange={(e) => onTo(e.target.value)}
             className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink"
           />
@@ -507,7 +524,14 @@ function Ask({
       ) : (
         <Coverage coverage={coverage} outOfRange={outOfRange} />
       )}
-      {picked.length === 1 && !nifty ? (
+      {spotBounds ? (
+        <p className="mt-2 text-[11.5px] text-muted">
+          A quant idea reads stock prices, so any dates from{" "}
+          <span className="font-mono">{spotBounds.from}</span> to{" "}
+          <span className="font-mono">{spotBounds.to}</span> can be picked. When the run is done, press{" "}
+          <strong className="font-semibold text-ink2">Check</strong> on its row to see whether it passed.
+        </p>
+      ) : picked.length === 1 && !nifty ? (
         <p className="mt-2 text-[11.5px] text-muted">
           One leg on its own gets all three position slots. Run together, the legs compete for
           them and a stock already traded by one cannot be taken by another the same day — so the
@@ -665,6 +689,7 @@ function RunRow({
   const gate = run.gateCounts ?? {};
   const approx = gate.approx ?? 0;
   const [openDetail, setOpenDetail] = useState(false);
+  const [openCheck, setOpenCheck] = useState(false);
 
   async function remove() {
     if (!window.confirm(`Delete this run (${run.from} to ${run.to}) and its trades?`)) return;
@@ -764,6 +789,16 @@ function RunRow({
             {openDetail ? "Hide legs" : "Legs"}
           </button>
         ) : null}
+        {run.status === "done" && run.ideaCheck?.length ? (
+          <button
+            type="button"
+            onClick={() => setOpenCheck((v) => !v)}
+            title="Did this idea pass its marks?"
+            className="mr-1 rounded-[4px] border border-accent px-2 py-0.5 text-[11.5px] text-accent hover:bg-accentsoft"
+          >
+            {openCheck ? "Hide check" : "Check"}
+          </button>
+        ) : null}
         {run.status === "done" && onOpenRun ? (
           <button
             type="button"
@@ -783,6 +818,15 @@ function RunRow({
         </button>
       </td>
     </tr>
+    {openCheck && run.ideaCheck ? (
+      <tr className="border-b border-line bg-sunken">
+        <td colSpan={10} className="px-3 py-2">
+          <pre className="overflow-x-auto font-mono text-[11.5px] leading-relaxed text-ink2">
+            {run.ideaCheck.join("\n")}
+          </pre>
+        </td>
+      </tr>
+    ) : null}
     {openDetail && run.bySetup ? (
       <tr className="border-b border-line bg-sunken">
         <td colSpan={10} className="px-3 py-2">

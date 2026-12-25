@@ -370,6 +370,40 @@ def corporate_actions(conn, symbols, after, upto):
     return dict(out)
 
 
+def nifty200_members(conn):
+    """The NIFTY 200 list the downloader last fetched - TODAY's list. The archive holds no dated lists,
+    so a daily idea run on an old year sees only the stocks that are still in the index now
+    (survivorship bias); daily_ideas.py measures each trade against the same list for that reason."""
+    return [r[0] for r in conn.execute("SELECT symbol FROM stocks WHERE in_nifty200 ORDER BY symbol")]
+
+
+def daily_ohlcv(conn, symbols, since, upto):
+    """{symbol: [(date, open, high, low, close, volume)]} from the NSE equity bhavcopy, oldest first,
+    unadjusted. A day without an open is left out."""
+    rows = conn.execute(
+        "SELECT symbol, trade_date, open_paise, high_paise, low_paise, close_paise, volume FROM cm_bhavcopy "
+        "WHERE series = 'EQ' AND symbol = ANY(%s) AND trade_date BETWEEN %s AND %s "
+        "ORDER BY symbol, trade_date", (list(symbols), since, upto))
+    out = defaultdict(list)
+    for sym, d, o, h, l, c, vol in rows:
+        if None in (o, h, l, c) or min(o, h, l, c) <= 0:
+            continue
+        out[sym].append((d, _rs(o), _rs(h), _rs(l), _rs(c), float(vol or 0)))
+    return dict(out)
+
+
+def index_open_close(conn, symbol, since, upto):
+    """{date: (first open, last close)} of an index, folded from its 1-minute bars."""
+    start = dt.datetime.combine(since, dt.time(0, 0), tzinfo=IST)
+    end = dt.datetime.combine(upto, dt.time(0, 0), tzinfo=IST) + dt.timedelta(days=1)
+    rows = conn.execute(
+        "SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d, (array_agg(open_paise ORDER BY ts))[1], "
+        "       (array_agg(close_paise ORDER BY ts DESC))[1] "
+        "FROM spot_1min WHERE symbol = %s AND ts >= %s AND ts < %s GROUP BY 1 ORDER BY 1",
+        (symbol, start, end))
+    return {d: (_rs(o), _rs(c)) for d, o, c in rows if o and c}
+
+
 def entry_expiry(conn, day, symbol):
     """The expiry a trade taken on `day` buys: nearest **on or after** the trading day.
 

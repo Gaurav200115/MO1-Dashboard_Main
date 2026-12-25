@@ -89,6 +89,8 @@ export interface BacktestRun {
   fixedCapital?: boolean | null;
   /** The capital ledger (backtest/ledger.py), on runs with a capital. */
   ledger?: LedgerReport | null;
+  /** The quant ideas: the marks written under the run (backtest/idea_check.py), as text lines. */
+  ideaCheck?: string[] | null;
 }
 
 export interface LedgerDay {
