@@ -81,7 +81,7 @@ check("the desk's three still run together", S.selection(["A", "B", "C"])[0],
       ["breakdown-retrace-21ema", "breakout-retrace-21ema"])
 check("every idea names its engine", [S.engine_of(s) for s in S.IDEAS],
       ["edge", "daily", "daily", "daily"] + ["intraday"] * 7)
-check("no other rule has one", [s["id"] for s in S.ALL_STRATEGIES if S.engine_of(s) and s not in S.IDEAS], [])
+check("no other rule has one, but Gamma Blast its own", {S.engine_of(s) for s in S.ALL_STRATEGIES if s not in S.IDEAS + S.GAMMAS} | {S.engine_of(s) for s in S.GAMMAS}, {None, "gamma"})
 
 # ---------------- a stock sold short ----------------
 

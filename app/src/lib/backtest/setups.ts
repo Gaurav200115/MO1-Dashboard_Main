@@ -299,6 +299,39 @@ const BACKTEST_ONLY: SetupOption[] = [
       book: `idea-${setup.toLowerCase()}`,
     })
   ),
+
+  /*
+   * Gamma Blast on NIFTY's expiry days (2026-12-27): the alerts of scripts/gamma_alert, traded over the
+   * archive. Each is a run of its own; the finished run carries its marks ("Check").
+   *
+   * Python: `GAMMAS` in backtest/strategies.py, replayed by gamma_blast.py; tests/test_gamma_blast.py
+   * checks these entries match.
+   */
+  ...(
+    [
+      ["GB4", "gamma-blast-4", "Gamma Blast: every 4/4 alert (NIFTY weekly, ATM)", "score 4",
+        "On every NIFTY expiry the live alert's own score, every 5 minutes from 13:30. At 4/4: buy 1 lot of the ATM call (up) or put (down) one minute later. Stop 50% of the premium; once doubled, half of the highest premium. Out 15:20, 2 trades a day. Run this one first."],
+      ["GB3", "gamma-blast-3", "Gamma Blast: every 3/4 and 4/4 alert (NIFTY weekly, ATM)", "score 3+",
+        "The same trades on the watchlist alerts too, bought towards the OI wall."],
+      ["GB1400", "gamma-blast-1400", "Gamma Blast yardstick: call + put at 14:00 (NIFTY weekly, ATM)", "no score",
+        "No score: the ATM call and the ATM put at 14:00 on every expiry, same stop and exit. What the score has to beat."],
+    ] as const
+  ).map(
+    ([setup, strategy, name, tag, description]): SetupOption => ({
+      setup,
+      strategy,
+      strategyName: name,
+      version: 1,
+      label: name,
+      side: "BOTH",
+      option: "CE/PE",
+      description,
+      backtestOnly: true,
+      book: strategy,
+      tag,
+      instrument: "NIFTY",
+    })
+  ),
 ];
 
 export function listSetups(): SetupOption[] {
@@ -348,7 +381,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5) and the quant ideas are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas and Gamma Blast are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

@@ -119,8 +119,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
     [options]
   );
   const bounds = boundsFor(reply?.setups ?? [], picked, coverage) ?? range;
-  // The instruments with a rule to run: NIFTY has none since -NATR2 was removed (2026-12-21),
-  // so its switch is hidden until a NIFTY rule is added again.
+  // The instruments with a rule to run (NIFTY: the Gamma Blast rules, 2026-12-27).
   const instruments = useMemo(
     () => INSTRUMENTS.filter((i) => (reply?.setups ?? []).some((s) => instrumentOf(s) === i.value)),
     [reply]
@@ -237,7 +236,7 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * still in the code.
  */
 const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "h1-option", "h1-stock", "wall-3x", "wall-5x"];
-const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("idea-");
+const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("idea-") || book.startsWith("gamma-");
 
 /** The quant ideas read stock prices, which go back further than the options: their dates, else null. */
 function boundsFor(setups: SetupOption[], picked: string[], coverage: ArchiveCoverage | null) {
