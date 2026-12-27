@@ -1,0 +1,27 @@
+# Template - install.sh writes it to /etc/systemd/system/gamma-alert.service with the @...@ values
+# filled in. One day's watch: started by gamma-alert.timer at 09:14 IST on weekdays. On a day without
+# an expiry it ends within seconds; on an expiry day it ends after the last poll (15:20).
+[Unit]
+Description=Gamma Blast alerts (NIFTY / SENSEX expiry afternoons, Telegram)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=@RUN_USER@
+WorkingDirectory=@CODE_DIR@
+Environment=GAMMA_DATA_DIR=@DATA_DIR@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@DATA_DIR@/venv/bin/python run.py
+# a crash starts again and picks the day up from the log; 2 = a setting is wrong, trying again cannot help
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+RuntimeMaxSec=7h
+# the dashboard and the live desk come first
+Nice=5
+MemoryMax=256M
+StandardOutput=journal
+StandardError=journal

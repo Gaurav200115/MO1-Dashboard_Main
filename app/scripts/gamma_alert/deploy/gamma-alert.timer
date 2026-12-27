@@ -1,0 +1,14 @@
+# /etc/systemd/system/gamma-alert.timer
+# Every weekday at 09:14 India time, and 2 minutes after the VPS boots (a reboot in the middle of an
+# expiry day carries on; at any other time the script ends at once).
+[Unit]
+Description=Start the Gamma Blast watch at 09:14 IST on weekdays
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:14:00 Asia/Kolkata
+OnBootSec=2min
+AccuracySec=5s
+Unit=gamma-alert.service
+
+[Install]
+WantedBy=timers.target
