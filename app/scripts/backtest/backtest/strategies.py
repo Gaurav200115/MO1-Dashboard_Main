@@ -474,8 +474,39 @@ IDEAS = (IDEA_0, IDEA_A1, IDEA_A1_PB, IDEA_B1, IDEA_B2, IDEA_B2_D1, IDEA_B2_D3, 
          IDEA_C1, IDEA_C1_PUT, IDEA_C1_WARN)
 
 
+# ---------------- Gamma Blast on NIFTY's expiry days (2026-12-27) ----------------
+#
+# The expiry-day alerts of app/scripts/gamma_alert, traded over the archive: the score itself is that
+# script's own code, `scoring` its own settings (tests/test_gamma_blast.py checks they are still its
+# defaults). The entry, stop and exit are the backtest's - the alerts have none. gamma_blast.py.
+#   GB4 every 4/4 alert    GB3 every 3/4 and 4/4 alert    GB1400 call + put at 14:00, the yardstick
+GAMMA_PARAMS = {
+    "engine": "gamma", "instrument": "NIFTY", "minScore": 4, "fixedPoll": None,
+    "entryDelayMinutes": 1, "lastEntryPoll": "15:10", "exitAt": "15:20", "maxTradesPerDay": 2,
+    "scoring": {"BASELINE_START": "09:20", "ALERT_START": "13:30", "ALERT_END": "15:20", "POLL_MINUTES": "5",
+                "WALL_MAX_PCT": "1.0", "COMPRESSION_MINUTES": "30", "COMPRESSION_RATIO": "1.0",
+                "MORNING_START": "09:15", "MORNING_END": "12:15", "IV_BOUNCE_PCT": "8", "BREAK_MINUTES": "15",
+                "UNWIND_MIN_PCT": "2", "VOLUME_MULTIPLE": "1.5", "WATCH_COOLDOWN_MIN": "30",
+                "BLAST_COOLDOWN_MIN": "30"},
+}
+GAMMA_RISK = {"lots": 1, "moneyness": "ATM", "stopPct": 50, "doubleAt": 2, "trailPct": 50}
+
+
+def _gamma(setup, sid, name, **params):
+    return {"id": sid, "version": 1, "name": name, "backtestOnly": True, "book": sid, "setups": [setup],
+            "setupLabels": {setup: name}, "sides": {setup: "BOTH"}, "legs": {},
+            "params": dict(copy.deepcopy(GAMMA_PARAMS), **params), "risk": dict(GAMMA_RISK)}
+
+
+GAMMAS = (_gamma("GB4", "gamma-blast-4", "Gamma Blast: every 4/4 alert (NIFTY weekly, ATM)"),
+          _gamma("GB3", "gamma-blast-3", "Gamma Blast: every 3/4 and 4/4 alert (NIFTY weekly, ATM)", minScore=3),
+          _gamma("GB1400", "gamma-blast-1400", "Gamma Blast yardstick: call + put at 14:00 (NIFTY weekly, ATM)",
+                 minScore=None, fixedPoll="14:00"))
+
+
 def engine_of(strategy):
-    """Which engine replays a quant idea ("edge", "daily", "intraday"); None for every other rule."""
+    """Which engine replays a quant idea ("edge", "daily", "intraday") or a Gamma Blast rule ("gamma");
+    None for every other rule."""
     return strategy["params"].get("engine")
 
 
@@ -498,7 +529,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   H1_LONG, H1_SHORT, H1EQ_LONG,
-                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT) + IDEAS
+                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT) + IDEAS + GAMMAS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -609,7 +640,7 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5) and the quant ideas are alternatives, not additions - replay "
+        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas and Gamma Blast are alternatives, not additions - replay "
                          "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]

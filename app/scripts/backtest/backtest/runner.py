@@ -26,8 +26,8 @@ import json
 import math
 from collections import defaultdict
 
-from . import (atr_stop, charges, costs, daily_ideas, db, edge_test, hour_swing, stock_ideas,
-               what_if)
+from . import (atr_stop, charges, costs, daily_ideas, db, edge_test, gamma_blast, hour_swing,
+               stock_ideas, what_if)
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -724,11 +724,11 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
             costs.configure(0)
         return positions, _report(positions, setup_ids, sessions, notes, ledger, spread_ticks)
 
-    # The quant ideas (2026-12-25): each has its own engine, one idea a run, reported in the same shape
-    # plus the marks written under it (idea_check.py).
+    # The quant ideas (2026-12-25) and Gamma Blast (2026-12-27): each has its own engine, one a run,
+    # reported in the same shape plus the marks written under it (idea_check.py, gamma_blast.py).
     engine = engine_of(strategies[0])
     if engine:
-        module = {"edge": edge_test, "daily": daily_ideas, "intraday": stock_ideas}[engine]
+        module = {"edge": edge_test, "daily": daily_ideas, "intraday": stock_ideas, "gamma": gamma_blast}[engine]
         costs.configure(spread_ticks)
         try:
             positions, notes, ledger, sessions, check = module.run_range(

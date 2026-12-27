@@ -510,6 +510,29 @@ def index_entry_expiry(conn, day, symbol):
     return row[0] if row and row[0] else None
 
 
+def index_expiry_days(conn, symbol, start, end):
+    """The days in [start, end] on which one of the index's options expired, from NSE's own file - so a
+    holiday that moved an expiry to the day before is right by itself."""
+    return [r[0] for r in conn.execute(
+        "SELECT DISTINCT trade_date FROM fo_bhavcopy WHERE symbol = %s AND instrument = 'OPTIDX' "
+        "AND trade_date = expiry_date AND trade_date BETWEEN %s AND %s ORDER BY trade_date",
+        (symbol, start, end))]
+
+
+def index_option_minutes(conn, day, symbol, expiry):
+    """Every stored minute of one index expiry on `day`:
+    [(minutes after 09:15, strike, side, open, high, low, close, volume, open interest, spot)]."""
+    open_at = dt.datetime.combine(day, dt.time(9, 15), tzinfo=IST)
+    rows = conn.execute(
+        "SELECT ts, strike_paise, option_type, open_paise, high_paise, low_paise, close_paise, volume, oi, "
+        "       spot_paise FROM option_1min "
+        "WHERE symbol = %s AND expiry_date = %s AND ts >= %s AND ts < %s ORDER BY ts",
+        (symbol, expiry, open_at, open_at + dt.timedelta(minutes=375)))
+    return [(int((ts - open_at).total_seconds() // 60), _rs(strike), side.strip(), _rs(o), _rs(h), _rs(l), _rs(c),
+             volume or 0, oi, _rs(spot))
+            for ts, strike, side, o, h, l, c, volume, oi, spot in rows if None not in (o, h, l, c)]
+
+
 def index_lot_size(conn, day, symbol, expiry):
     """The contract's lot size as of `day`, from the F&O bhavcopy.
 

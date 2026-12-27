@@ -293,6 +293,46 @@ side on a stock, 1% of the premium on an option) themselves; **the run's own P&L
 
 `tests/test_ideas.py`.
 
+## Gamma Blast on NIFTY (`--setups GB4`, `GB3`, `GB1400`; 2026-12-27)
+
+The expiry-day alerts of `app/scripts/gamma_alert`, traded over the archive (`gamma_blast.py`). Backtest only,
+one of them a run; NIFTY only, there is no SENSEX in the archive. The score is not a copy: the live script's own
+`signals.read` and repeat rule run on the archive's minutes, and a test checks that the same day gets the same
+score at every poll.
+
+| Setup | What it buys |
+|---|---|
+| `GB4` | Every 4/4 alert: 1 lot of the ATM call (up) or put (down). The main test |
+| `GB3` | Every 3/4 and 4/4 alert, towards the wall the score is about |
+| `GB1400` | The ATM call and the ATM put at 14:00 on every expiry, no score: the yardstick |
+
+- **Entry:** the poll at 14:20 sees the minutes up to 14:19; the trade is bought at the open of 14:21. No entry
+  on a poll after 15:10. One trade open at a time, 2 a day.
+- **Stop:** 50% of the premium. Once the premium has doubled, half of the highest premium since entry (so the
+  entry price at first).
+- **Exit:** 15:20 at the latest.
+- **Expiry days** come from NSE's own file, so an expiry moved by a holiday is right by itself.
+
+**"Check" on the run's row** gives the average trade after charges and 1% slippage a side, how often each score and
+each point came, how far the options ran, and two comparisons: the same option bought at the same minute on the
+other expiry days, and every poll sorted by its score. Six marks: above zero after costs, ahead of that same buy, t
+above 2 on days, good in the first 70% and the last 30%, above zero with double slippage, above zero without its
+best trade. Under 30 trades it says so and judges nothing.
+
+**What the archive cannot give:**
+- It holds ATM±10, the live chain every strike. A strike outside is known by its last open interest of today, else
+  by yesterday's close, so a bigger wall far away counts as it does live.
+- A held contract that leaves ATM±10 is about 500 points in or out of the money: it is priced at what it is worth
+  against spot (spot less strike). The check says how many trades needed that.
+- No bid/ask: the live script reads the middle of the quote, this the last trade of the minute.
+- Days with ATM±5 only are used and counted. Days without minute open interest, or before NSE's file carries the
+  lot size (July 2024), are skipped and counted.
+
+The worker loads the scoring once, at its start. A deploy that changes this folder restarts it; after a change in
+`app/scripts/gamma_alert` alone: `systemctl restart backtest-worker`.
+
+`tests/test_gamma_blast.py`.
+
 ## Removed 2026-12-21
 
 S1-0930 / S1-0945, the entry filters -P15 / -RV5 / -RV3, the sector filters (-SEC1 / -SEC2 / -SEC6 on
@@ -425,11 +465,12 @@ python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days t
 python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessions on, from the 15:14 close
 python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold, both books
 python tests/test_ideas.py       the quant ideas: signals, exits, the short, the score, the edge test, the marks
+python tests/test_gamma_blast.py Gamma Blast on NIFTY: the live script's score on the archive, entry, stop, exit, the marks
 python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-975 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,062 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.
