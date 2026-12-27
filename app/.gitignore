@@ -27,3 +27,10 @@ scripts/marketdata/state/
 scripts/marketdata/progress/
 __pycache__/
 *.pyc
+
+# gamma blast alerts (scripts/gamma_alert): the same - they live in /opt/gamma-alert on the VPS
+scripts/gamma_alert/.env
+scripts/gamma_alert/*.env
+scripts/gamma_alert/data/
+scripts/gamma_alert/state/
+scripts/gamma_alert/export/
