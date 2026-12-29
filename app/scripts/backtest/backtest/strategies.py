@@ -504,9 +504,35 @@ GAMMAS = (_gamma("GB4", "gamma-blast-4", "Gamma Blast: every 4/4 alert (NIFTY we
                  minScore=None, fixedPoll="14:00"))
 
 
+# ---------------- the MTF swing (2026-12-29) ----------------
+#
+# Gaurav's rules, every open point answered by him before it was built; mtf_swing.py has them in one place.
+# Stocks bought on Kotak Neo's Margin Trading Facility, long only, 5 years of 1-minute stock prices. The two
+# differ in one number, how far back the sectors' return is measured: a month (the main one) or a quarter.
+MTF_PARAMS = {
+    "engine": "mtf", "topSectors": 3, "sectorSessions": 21,
+    "candleMinutes": 15, "rangeSessionsMin": 5, "rangeSessionsMax": 10, "rangeLow": "S1", "rangeHigh": "R2",
+    "emaFast": 55, "emaSlow": 144, "profileRows": 24, "orderSessions": 2, "maxOpenTrades": 5,
+    "holdSessions": 10, "exitIst": "15:15",
+}
+MTF_RISK = {"lots": 1, "moneyness": None, "instrument": "EQ", "product": "MTF", "ownMoneyRupees": 10000,
+            "leverage": 4, "budgetRupees": 60000, "stopPivotsBelow": 2,
+            "trailStartR": 2, "trailGapR": 0.5, "trailStepR": 1}
+
+
+def _mtf(setup, sid, name, sessions):
+    return {"id": sid, "version": 1, "name": name, "backtestOnly": True, "book": sid, "setups": [setup],
+            "setupLabels": {setup: name}, "sides": {setup: "LONG"}, "legs": {},
+            "params": dict(MTF_PARAMS, sectorSessions=sessions), "risk": dict(MTF_RISK)}
+
+
+MTFS = (_mtf("MTF-1M", "mtf-swing-1m", "MTF swing: top 3 sectors by 1-month return (stock, Kotak MTF)", 21),
+        _mtf("MTF-3M", "mtf-swing-3m", "MTF swing: top 3 sectors by 3-month return (stock, Kotak MTF)", 63))
+
+
 def engine_of(strategy):
-    """Which engine replays a quant idea ("edge", "daily", "intraday") or a Gamma Blast rule ("gamma");
-    None for every other rule."""
+    """Which engine replays a quant idea ("edge", "daily", "intraday"), a Gamma Blast rule ("gamma") or the
+    MTF swing ("mtf"); None for every other rule."""
     return strategy["params"].get("engine")
 
 
@@ -529,7 +555,7 @@ ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
                   H1_LONG, H1_SHORT, H1EQ_LONG,
-                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT) + IDEAS + GAMMAS
+                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT) + IDEAS + GAMMAS + MTFS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -640,7 +666,7 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas and Gamma Blast are alternatives, not additions - replay "
+        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas, Gamma Blast and the MTF swings are alternatives, not additions - replay "
                          "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]

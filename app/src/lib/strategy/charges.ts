@@ -93,6 +93,32 @@ export const BACKTEST_EQUITY_DELIVERY_RATES = {
   gstPct: 0,
 } as const;
 
+/**
+ * The stock bought on Kotak Neo's Margin Trading Facility (backtest MTF-1M / MTF-3M, 2026-12-29): the
+ * delivery rates above, plus 0.041% a day on the 75% Kotak lends (a flat 4x), Rs 20 to pledge and Rs 20
+ * to release the shares, and a DP charge of 0.05% of the sale (at least Rs 30), with GST. Why each of
+ * these is in scripts/backtest/backtest/charges.py MTF_RATES, which holds the same numbers;
+ * tests/test_charges.py fails when the two disagree.
+ */
+export const BACKTEST_MTF_RATES = {
+  brokeragePerOrder: 0,
+  sttBuyPct: 0.1,
+  sttSellPct: 0.1,
+  exchangePct: 0.00297,
+  sebiPerCrore: 10,
+  stampBuyPct: 0.015,
+  gstPct: 18,
+  /** Of the buy, lent by Kotak. */
+  fundedPct: 75,
+  /** A day, on the lent money, for every calendar day from the buy to the sale. */
+  interestPctPerDay: 0.041,
+  /** Once to pledge, once to release. */
+  pledgeRupees: 20,
+  /** Of the sale, but at least dpMinRupees. */
+  dpPct: 0.05,
+  dpMinRupees: 30,
+} as const;
+
 export type ChargeRates = { [K in keyof typeof CHARGE_RATES]: number } & { sttBuyPct?: number };
 
 /** Who the charges are estimated for, as the page names them. */
@@ -122,12 +148,23 @@ export function roundTripCharges(buyValue: number, sellValue: number, rates: Cha
   return { brokerage, stt, exchange, sebi, stamp, gst, total: brokerage + stt + exchange + sebi + stamp + gst };
 }
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const istDay = (ms: number) => Math.floor((ms + IST_OFFSET_MS) / 86_400_000);
+
+/** Everything one MTF trade costs; `days` are the calendar days from the buy to the sale. */
+export function mtfCharges(buyValue: number, sellValue: number, days: number): number {
+  const r = BACKTEST_MTF_RATES;
+  const interest = ((buyValue * r.fundedPct) / 100) * (r.interestPctPerDay / 100) * days;
+  const fees = 2 * r.pledgeRupees + Math.max(r.dpMinRupees, (sellValue * r.dpPct) / 100);
+  return roundTripCharges(buyValue, sellValue, r).total + interest + fees * (1 + r.gstPct / 100);
+}
+
 /** The estimate for a closed trade, or 0 when it has no sell yet. */
 export function tradeCharges(
   trade: {
     qty: number;
-    buy: { price: number };
-    sell: { price: number } | null;
+    buy: { price: number; at?: number };
+    sell: { price: number; at?: number } | null;
     side?: string;
     instrument?: { type?: string; product?: string | null } | null;
   },
@@ -136,6 +173,10 @@ export function tradeCharges(
   if (!trade.sell) return 0;
   const entry = trade.buy.price * trade.qty;
   const exit = trade.sell.price * trade.qty;
+  // A backtest stock bought on MTF (MTF-1M / MTF-3M): delivery rates + interest, pledge and DP.
+  if (trade.instrument?.type === "EQ" && trade.instrument.product === "MTF") {
+    return mtfCharges(entry, exit, istDay(trade.sell.at ?? 0) - istDay(trade.buy.at ?? 0));
+  }
   // A backtest stock bought for delivery (A-H1EQ / B-H1EQ): equity delivery rates.
   if (trade.instrument?.type === "EQ" && trade.instrument.product === "CNC") {
     return roundTripCharges(entry, exit, BACKTEST_EQUITY_DELIVERY_RATES).total;

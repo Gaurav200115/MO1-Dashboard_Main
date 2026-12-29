@@ -138,6 +138,32 @@ check("each leg re-priced, keeping its signal count",
 check("the approx-gated trade is left out of the ex-approx summary", rerun["summaryExApprox"]["trades"], 2)
 check("and the run says whose charges these are", rerun["chargesBroker"], "Kotak Neo")
 
+# ---------------- MTF (2026-12-29) ----------------
+check("MTF rates match charges.ts BACKTEST_MTF_RATES exactly", ts_rates("BACKTEST_MTF_RATES"),
+      {k: float(v) for k, v in charges.MTF_RATES.items()})
+# Rs 40,000 bought, Rs 41,000 sold, 13 calendar days later, by hand:
+by_hand = (40 + 41                                  # STT 0.1% each way
+           + 6                                      # stamp 0.015% of the buy
+           + 81000 * 0.0000297 * 1.18               # exchange + GST
+           + 0.081 * 1.18                           # SEBI + GST
+           + 30000 * 0.00041 * 13                   # interest on the Rs 30,000 lent
+           + 2 * 20 * 1.18 + 30 * 1.18)             # pledge, release, DP
+check("an MTF round trip", round(charges.mtf_round_trip(40000, 41000, 13), 4), round(by_hand, 4))
+check("the DP charge is 0.05% once that is over Rs 30",
+      round(charges.mtf_round_trip(40000, 80000, 0) - charges.mtf_round_trip(40000, 60000, 0)
+            - charges.round_trip(0, 20000, charges.MTF_RATES), 4), round(10 * 1.18, 4))
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+mtf = SimpleNamespace(entry=400.0, exit_price=410.0, qty=100, context={"cash": {"product": "MTF", "side": "LONG"}},
+                      entry_at=dt.datetime(2026, 10, 1, 15, 20, tzinfo=IST),
+                      exit_at=dt.datetime(2026, 10, 14, 9, 15, tzinfo=IST))
+check("a position is charged for its calendar days", round(charges.of_position(mtf), 4), round(by_hand, 4))
+stored_mtf = {"_id": "r1:9", "setup": "MTF-1M", "side": "LONG", "instrument": {"type": "EQ", "product": "MTF"}, "qty": 100,
+              "buy": {"price": 400.0}, "sell": {"price": 410.0}, "profit": 1000.0,
+              "openedAt": mtf.entry_at.astimezone(dt.timezone.utc).replace(tzinfo=None),
+              "closedAt": mtf.exit_at.astimezone(dt.timezone.utc).replace(tzinfo=None)}
+check("and re-priced the same from the stored trade (Mongo gives UTC)",
+      round(charges.of_position(results._stored_position(stored_mtf)), 4), round(by_hand, 4))
+
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:
     print("  FAIL  " + f)

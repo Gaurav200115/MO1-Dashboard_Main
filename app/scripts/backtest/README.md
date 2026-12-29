@@ -437,6 +437,41 @@ python run.py now --from 2025-11-10 --to 2026-10-30 --setups A-ATR600 B-ATR600 C
 
 `tests/test_atr_stop.py`.
 
+## The MTF swing (`--setups MTF-1M`, `MTF-3M`; 2026-12-29)
+
+Stocks that went sideways for a week or two in one of the strongest sectors, bought on Kotak Neo's Margin Trading
+Facility (`mtf_swing.py`, `sector_returns.py`). Gaurav's rules; backtest only, long only, one a run, and the range
+may be years long. Run it with **Rs 1,20,000** in the account (`--capital 120000`, filled in by the page): half
+of it is the Rs 60,000 the rule may use.
+
+| Step | Rule |
+|---|---|
+| Sectors | The 3 with the best return over 21 sessions (`MTF-1M`, the main one) or 63 (`MTF-3M`), at the close before |
+| Point 1 | Every 15-minute close of the last 5 to 10 sessions between S1 and R2 of its own week's Fibonacci pivots. Wicks do not count. The signal day is one of the sessions |
+| Point 2 | The 55 EMA crosses over the 144 EMA; the close of that candle is the signal |
+| Order | Limit buy at the middle of the heaviest of 24 price rows, from the candle the range began with to the signal. No order if the price is already under it. The signal day is day 1, gone at the close of day 2, or once a candle closes with the 55 under the 144 |
+| Size | Rs 10,000 of own money at a flat 4x (Rs 40,000 of stock), 5 positions, one a stock |
+| Stop | The second pivot under the entry (at P: S2; between P and R1: S1), of the week it is bought in, fixed |
+| Trail | At 2R to 1.5R, at 3R to 2.5R, and on. Nothing before 2R |
+| Time | Out at 15:15 on the 10th trading day, the entry day being the 1st |
+| Charges | Delivery's, plus 0.041% a day on the borrowed 75% for every calendar day, pledge and unpledge Rs 20 each, DP 0.05% (at least Rs 30), GST (`charges.py` `MTF_RATES`) |
+
+"Check" on the run shows how many signals each rule let through, the trades by exit, year and sector, and the marks.
+
+**What the minutes leave open:** an order fills when the low touches it, so a touch that would not have filled in
+the market counts as a trade. The minute it fills in can stop it out but not trail it. The stop is tested before
+the trail. A session that opens under the stop sells at the open.
+
+**Limits:**
+- The NIFTY 200 list, the sector labels and the free float are today's, for every old year: the older years read
+  too well. The 27 stocks in sectors with under 8 members are never traded.
+- Kotak's margin differs by stock and has no history, so 4x is assumed throughout. Which Kotak plan he is on is not
+  known, so the dearer interest is used; "Trade Free Pro" (9.99% a year) costs about a third less.
+- A stock renamed since then has no NSE rows under its old name, so it is missing for those months.
+- A position whose stock splits or pays a dividend is followed on the scale of its entry.
+
+`tests/test_mtf_swing.py`.
+
 ## Tests
 
 No database and no network — the pure parts of the engine, plus one whole session replayed against
@@ -466,11 +501,12 @@ python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessio
 python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold, both books
 python tests/test_ideas.py       the quant ideas: signals, exits, the short, the score, the edge test, the marks
 python tests/test_gamma_blast.py Gamma Blast on NIFTY: the live script's score on the archive, entry, stop, exit, the marks
+python tests/test_mtf_swing.py   the MTF swing: sectors, range, cross, volume price, order, stop, trail, a slow second version
 python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-1,062 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,177 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

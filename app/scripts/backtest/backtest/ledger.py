@@ -77,8 +77,10 @@ def scale_strategy(strategy, lots):
 
 
 def premium_of(position):
-    """What an open trade holds of the balance: its premium."""
-    return position.entry * position.qty
+    """What an open trade holds of the balance: its premium - or, for a stock bought on MTF
+    (mtf_swing.py), only the own money in it; the broker lends the rest."""
+    own = ((getattr(position, "context", None) or {}).get("cash") or {}).get("ownMoney")
+    return position.entry * position.qty if own is None else own
 
 
 class Ledger:

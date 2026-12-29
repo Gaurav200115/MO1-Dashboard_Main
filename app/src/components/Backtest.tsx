@@ -33,6 +33,8 @@ interface Reply {
   error?: string;
 }
 
+const DEFAULT_ACCOUNT = 70000;
+
 /** While something is queued or running the worker is moving; look more often. */
 const POLL_IDLE_MS = 30_000;
 const POLL_BUSY_MS = 4_000;
@@ -53,7 +55,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [to, setTo] = useState("");
   // The capital ledger's starting amount. Empty runs without a ledger, as before.
   // ₹70,000 in the account = ₹35,000 usable under the 2x account rule (his default, 2026-12-11).
-  const [capital, setCapital] = useState("70000");
+  const [capital, setCapital] = useState(String(DEFAULT_ACCOUNT));
   // Lots grow with the balance: 1 lot per ₹35,000 (₹70,000 = 2 ...), never down.
   const [growLots, setGrowLots] = useState(false);
   // Realistic costs (backtest/costs.py): ticks of spread each way - 1 by default since the audit of
@@ -104,10 +106,19 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   function chooseInstrument(next: Instrument) {
     if (next === instrument) return;
     setInstrument(next);
-    setPicked(defaultPicks(reply?.setups ?? [], next));
+    choose(defaultPicks(reply?.setups ?? [], next));
     setFrom("");
     setTo("");
     setNote(null);
+  }
+
+  // A rule made for an account of its own (the MTF swing: ₹1,20,000) fills it in when it is picked, and
+  // the desk's default comes back when it is dropped. An amount typed by hand is left alone.
+  function choose(ids: string[]) {
+    const accountOf = (list: string[]) =>
+      String((reply?.setups ?? []).find((s) => s.account && list.includes(s.setup))?.account ?? DEFAULT_ACCOUNT);
+    if (capital === accountOf(picked)) setCapital(accountOf(ids));
+    setPicked(ids);
   }
 
   const coverage = reply?.coverage?.coverage ?? null;
@@ -196,7 +207,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             onInstrument={chooseInstrument}
             setups={(reply.setups ?? []).filter((s) => instrumentOf(s) === instrument)}
             picked={picked}
-            onPick={setPicked}
+            onPick={choose}
             from={from}
             to={to}
             onFrom={setFrom}
@@ -236,9 +247,9 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * still in the code.
  */
 const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "h1-option", "h1-stock", "wall-3x", "wall-5x"];
-const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("idea-") || book.startsWith("gamma-");
+const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("idea-") || book.startsWith("gamma-") || book.startsWith("mtf-");
 
-/** The quant ideas read stock prices, which go back further than the options: their dates, else null. */
+/** The quant ideas and the MTF swing read stock prices, which go back further than the options: their dates, else null. */
 function boundsFor(setups: SetupOption[], picked: string[], coverage: ArchiveCoverage | null) {
   const chosen = setups.filter((s) => picked.includes(s.setup));
   return chosen.length > 0 && chosen.every((s) => s.trades) ? (coverage?.spot ?? null) : null;
@@ -525,7 +536,7 @@ function Ask({
       )}
       {spotBounds ? (
         <p className="mt-2 text-[11.5px] text-muted">
-          A quant idea reads stock prices, so any dates from{" "}
+          This one reads stock prices, so any dates from{" "}
           <span className="font-mono">{spotBounds.from}</span> to{" "}
           <span className="font-mono">{spotBounds.to}</span> can be picked. When the run is done, press{" "}
           <strong className="font-semibold text-ink2">Check</strong> on its row to see whether it passed.

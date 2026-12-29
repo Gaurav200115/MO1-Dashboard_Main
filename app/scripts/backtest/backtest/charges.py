@@ -55,6 +55,26 @@ EQUITY_INTRADAY_RATES = {
     "gstPct": 0,
 }
 
+# The stock bought on Kotak Neo's Margin Trading Facility (mtf_swing.py, 2026-12-29). The delivery rates
+# above, plus what MTF adds. charges.ts BACKTEST_MTF_RATES holds the same; tests/test_charges.py checks.
+#   interest   0.041% a day on the money Kotak lends - its "Trade Free" tariff sheet (July 2026). "Trade
+#              Free Pro" pays 9.99% a year, about a third less; which plan he is on is not known, so the
+#              dearer one. For every calendar day held: from the day after the buy to the day of the sale.
+#   funded     75% of the buy: a flat 4x. Kotak's margin differs by stock and has no history.
+#   pledge     Rs 20 to pledge the shares and Rs 20 to release them, each + GST (its MTF page).
+#   DP         0.05% of the sale, at least Rs 30, + GST. Kotak's pages say Rs 20 or Rs 30: the higher.
+#   brokerage  none: the same tariff sheet has Rs 0 for orders through its API, which is how he orders.
+# A trade sold on the day it was bought pays all of it but the interest.
+MTF_RATES = dict(EQUITY_DELIVERY_RATES, gstPct=18, fundedPct=75, interestPctPerDay=0.041, pledgeRupees=20,
+                 dpPct=0.05, dpMinRupees=30)
+
+
+def mtf_round_trip(buy_value, sell_value, days, rates=MTF_RATES):
+    """Everything one MTF trade costs; `days` are the calendar days from the buy to the sale."""
+    interest = buy_value * rates["fundedPct"] / 100 * rates["interestPctPerDay"] / 100 * days
+    fees = 2 * rates["pledgeRupees"] + max(rates["dpMinRupees"], sell_value * rates["dpPct"] / 100)
+    return round_trip(buy_value, sell_value, rates) + interest + fees * (1 + rates["gstPct"] / 100)
+
 
 def round_trip(buy_value, sell_value, rates=RATES):
     """Total charges on one bought-and-sold option; values are premium x quantity."""
@@ -74,6 +94,9 @@ def of_position(position):
     if exit_price is None or getattr(position, "entry", None) is None or not getattr(position, "qty", None):
         return 0.0
     cash = (getattr(position, "context", None) or {}).get("cash")
+    if cash and cash.get("product") == "MTF":
+        return mtf_round_trip(position.entry * position.qty, position.exit_price * position.qty,
+                              (position.exit_at.date() - position.entry_at.date()).days)
     if cash and cash.get("product") == "CNC":
         return round_trip(position.entry * position.qty, position.exit_price * position.qty,
                           EQUITY_DELIVERY_RATES)
