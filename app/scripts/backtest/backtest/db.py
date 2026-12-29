@@ -352,6 +352,27 @@ def spot_ohlc_full(conn, days, symbol):
     return dict(out)
 
 
+def candle_closes(conn, symbol, since, upto, minutes=15):
+    """[(candle start, close)] of one stock's `minutes`-minute candles over [since, upto], oldest first,
+    unadjusted. Candles start at 09:15 and every `minutes` after it. The archive does the folding, so five
+    years of a stock come back as 31,000 rows and not 465,000 (mtf_swing.py)."""
+    start = dt.datetime.combine(since, dt.time(0, 0), tzinfo=IST)
+    end = dt.datetime.combine(upto, dt.time(0, 0), tzinfo=IST) + dt.timedelta(days=1)
+    rows = conn.execute(
+        "SELECT time_bucket(%s, ts, %s) AS candle, last(close_paise, ts) FROM spot_1min "
+        "WHERE symbol = %s AND ts >= %s AND ts < %s AND close_paise IS NOT NULL GROUP BY 1 ORDER BY 1",
+        (dt.timedelta(minutes=minutes), start + dt.timedelta(hours=9, minutes=15), symbol, start, end))
+    return [(_ist(ts), _rs(close)) for ts, close in rows]
+
+
+def minute_volumes(conn, symbol, since, before):
+    """[(minute, low, high, shares)] of one stock from `since` up to, not including, `before`."""
+    rows = conn.execute(
+        "SELECT ts, low_paise, high_paise, volume FROM spot_1min WHERE symbol = %s AND ts >= %s AND ts < %s "
+        "AND low_paise IS NOT NULL AND high_paise IS NOT NULL ORDER BY ts", (symbol, since, before))
+    return [(_ist(ts), _rs(low), _rs(high), volume or 0) for ts, low, high, volume in rows]
+
+
 def corporate_actions(conn, symbols, after, upto):
     """{symbol: [(ex_date, factor)]} for every price-adjusting action with ex_date in (after, upto],
     oldest first. Prices dated before an ex_date are multiplied by its factor to meet the new scale."""

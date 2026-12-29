@@ -5,7 +5,8 @@ idea. All of them are read on the money left after the costs this file counts it
 depend on the Spread box of the run:
 
   charges    charges.py - STT, exchange, SEBI, stamp duty
-  DP         Rs 23.60 on each delivery sale (Rs 20 + GST). Kotak Neo's own figure is not confirmed.
+  DP         Rs 23.60 on each delivery sale (Rs 20 + GST). Kotak Neo's own figure is not confirmed. An MTF
+             trade's DP charge, interest and pledge fees are in its charges already.
   slippage   0.05% of the value on each side for a stock, 1% of the premium on each side for an option
 
   1  the average trade is above zero after costs
@@ -55,9 +56,10 @@ def costed(position):
     class _P:                               # the same trade at the prices before the spread
         context, qty = {"cash": cash} if cash else {}, position.qty
     _P.entry, _P.exit_price = entry, out
+    _P.entry_at, _P.exit_at = getattr(position, "entry_at", None), getattr(position, "exit_at", None)
     fees = charges.of_position(_P)
-    delivery = bool(cash) and cash.get("product") == "CNC"
-    dp = DP_RUPEES if delivery else 0.0
+    delivery = bool(cash) and cash.get("product") in ("CNC", "MTF")
+    dp = DP_RUPEES if delivery and cash.get("product") == "CNC" else 0.0      # MTF's is in its charges
     slip = (bought + sold) * (SLIP_STOCK if cash else SLIP_OPTION)
     gross = (sold - bought) * way
     net = gross - fees - dp - slip
@@ -121,7 +123,8 @@ def lines(positions, title, market_name, extra=(), before_ten=False):
             "The average trade",
             f"  before costs            {rs(avg('gross')):>10}   ({pc(avg('pct'))})",
             f"  charges                 {rs(-avg('fees')):>10}",
-            f"  DP charge + slippage    {rs(-(avg('dp') + avg('slip'))):>10}",
+            # An MTF trade's DP charge is inside its charges, so only the slippage is left here.
+            f"  {'slippage' if avg('dp') == 0 else 'DP charge + slippage':<24}{rs(-(avg('dp') + avg('slip'))):>10}",
             f"  LEFT                    {rs(net):>10}   ({pc(avg('netPct'))})",
             f"  with double slippage    {rs(avg('net2')):>10}"]
     if avg("netBrokerage") is not None:

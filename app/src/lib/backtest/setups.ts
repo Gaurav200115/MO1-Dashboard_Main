@@ -46,10 +46,12 @@ export interface SetupOption {
    */
   instrument?: Instrument;
   /**
-   * The quant ideas only: "stock" buys or shorts the share itself, "option" buys an option, "study"
-   * trades nothing. Set means the run reads the 5 years of stock prices, not the option range.
+   * The quant ideas and the MTF swing: "stock" buys or shorts the share itself, "option" buys an option,
+   * "study" trades nothing. Set means the run reads the 5 years of stock prices, not the option range.
    */
   trades?: "stock" | "option" | "study";
+  /** The account this rule is meant for, filled in when it is picked (half of it is used, as always). */
+  account?: number;
 }
 
 export type Instrument = "STOCKS" | "NIFTY";
@@ -332,6 +334,40 @@ const BACKTEST_ONLY: SetupOption[] = [
       instrument: "NIFTY",
     })
   ),
+
+  /*
+   * The MTF swing (2026-12-29, Gaurav's rules): stocks bought on Kotak Neo's Margin Trading Facility and
+   * held up to 10 trading days. The two differ only in how far back the sectors' return is measured.
+   *
+   * Python: `MTFS` in backtest/strategies.py, replayed by mtf_swing.py; tests/test_mtf_swing.py checks
+   * these entries match.
+   */
+  ...(
+    [
+      ["MTF-1M", "mtf-swing-1m", "MTF swing: top 3 sectors by 1-month return (stock, Kotak MTF)", "1-month", "The main version."],
+      ["MTF-3M", "mtf-swing-3m", "MTF swing: top 3 sectors by 3-month return (stock, Kotak MTF)", "3-month", "The same rule, to compare."],
+    ] as const
+  ).map(
+    ([setup, strategy, name, months, note]): SetupOption => ({
+      setup,
+      strategy,
+      strategyName: name,
+      version: 1,
+      label: name,
+      side: "LONG",
+      option: "CE",
+      trades: "stock",
+      account: 120000,
+      description:
+        `${note} Only stocks in the 3 sectors with the best ${months} return. Every 15-min close of the last 5-10 sessions ` +
+        "between weekly S1 and R2, then the 55 EMA crosses over the 144: limit buy at the range's highest-volume price, waiting " +
+        "2 days at most. SL the second pivot below. At 1:2 the SL goes to 1.5R, at 1:3 to 2.5R, and on. Out by day 10. " +
+        "₹10,000 of own money at 4x, 5 positions, Kotak MTF charges.",
+      backtestOnly: true,
+      book: strategy,
+      tag: `15-min · sectors ${months}`,
+    })
+  ),
 ];
 
 export function listSetups(): SetupOption[] {
@@ -381,7 +417,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas and Gamma Blast are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas, Gamma Blast and the MTF swings are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

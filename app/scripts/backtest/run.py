@@ -45,6 +45,10 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups GB4      the Gamma Blast alerts (app/scripts/gamma_alert) traded on NIFTY's expiry days, one a
                       run - backtest only. GB4 = every 4/4 alert, GB3 = every 3/4 and 4/4 alert, GB1400 = the
                       ATM call + put at 14:00, the yardstick. See README "Gamma Blast on NIFTY"
+    --setups MTF-1M   the MTF swing in stocks (Kotak Neo MTF), one a run, ranges of years allowed, backtest only:
+                      a week or two inside S1-R2 of the weekly pivots, 55 EMA over 144 on 15 minutes, limit buy
+                      at the range's heaviest price, only in the 3 sectors with the best 1-month return.
+                      MTF-3M = the same by 3-month return. Use --capital 120000. See README "The MTF swing"
     daycheck --day D  the stocks the desk traded on D: desk numbers vs the archive, and
                       ATR600U (or --setups) replayed on just those - saved in Mongo
                       day_checks
@@ -564,7 +568,7 @@ def main():
         args.end = dt.date.today()
     if getattr(args, "start", None) and args.start > args.end:
         parser.error("--from is after --to")
-    # The quant ideas read stock prices, which go back 5 years, and Gamma Blast reads one day a week; the
+    # The quant ideas and the MTF swing read stock prices, which go back 5 years, and Gamma Blast one day a week; the
     # limit is for the option replays.
     picked = getattr(args, "setups", None) or []
     ideas = bool(picked) and all(engine_of(STRATEGIES[SETUPS[s]["strategy"]]) for s in picked)
