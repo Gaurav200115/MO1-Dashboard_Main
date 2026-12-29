@@ -8,6 +8,8 @@ export const ALL = "__all__";
 export const SPECIAL = "__special__";
 /** Stage two — the subset live price has arrived at. */
 export const CURRENT = "__current__";
+/** Leading sectors' stocks in a range whose EMAs have just crossed, for studying by hand (2026-12-30). */
+export const SWING = "__swing__";
 /** The stored history, for checking the rule rather than trading it. */
 export const ARCHIVE = "__archive__";
 /** Paper trades taken by the strategy engine, by day. */
@@ -36,6 +38,7 @@ export default function SectorRail({
   active,
   onSelect,
   special,
+  swing,
   trades,
   rotation,
 }: {
@@ -46,6 +49,8 @@ export default function SectorRail({
   onSelect: (sector: string) => void;
   /** Null until the EOD scan has produced a report. */
   special: { today: number; current: number } | null;
+  /** Stocks on the Swing list; null before the first one is made. */
+  swing: number | null;
   /** Today's paper trades — null while the strategy engine is not running. */
   trades: { taken: number; open: number } | null;
   /** Stored sessions behind the rotation view; null before the first backfill. */
@@ -107,6 +112,19 @@ export default function SectorRail({
           </button>
         </div>
       ) : null}
+
+      <div className="mb-1 flex flex-col gap-2 border-b border-line pb-3">
+        <WatchItem
+          label="Swing"
+          count={swing ?? "—"}
+          value={SWING}
+          active={active}
+          onSelect={onSelect}
+          title="Stocks of the top sectors that are moving sideways and have just crossed the EMA, with news"
+          live={false}
+          liveLabel=""
+        />
+      </div>
 
       {/*
         Outside the `special` block on purpose: trades are worth reaching even on
@@ -313,7 +331,7 @@ function WatchItem({
   liveLabel,
 }: {
   label: string;
-  count: number;
+  count: number | string;
   value: string;
   active: string;
   onSelect: (s: string) => void;

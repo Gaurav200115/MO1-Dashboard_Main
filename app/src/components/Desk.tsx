@@ -12,6 +12,7 @@ import type { DeskIndex, LiveRow, MetricKey, SortKey } from "@/lib/types";
 import { useEod } from "@/lib/useEod";
 import { useQuotes } from "@/lib/useQuotes";
 import { useSectors } from "@/lib/useSectors";
+import { useSwing } from "@/lib/useSwing";
 import { useTrades } from "@/lib/useTrades";
 import CompanySheet from "./CompanySheet";
 import CompanyTable from "./CompanyTable";
@@ -37,9 +38,11 @@ import SectorRail, {
   OPTIMIZE,
   ROTATION,
   SPECIAL,
+  SWING,
   TRADES,
 } from "./SectorRail";
 import SectorRotation from "./SectorRotation";
+import Swing from "./Swing";
 import ThemeToggle from "./ThemeToggle";
 import TodaysSpecial from "./TodaysSpecial";
 import Backtest from "./Backtest";
@@ -68,6 +71,7 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
 
   const { quotes, feed } = useQuotes();
   const { report } = useEod();
+  const swing = useSwing();
 
   /*
    * The stored index chain. Loaded client-side rather than on the server for
@@ -157,6 +161,7 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
       next === ALL ||
       next === SPECIAL ||
       next === CURRENT ||
+      next === SWING ||
       next === ARCHIVE ||
       next === TRADES ||
       next === ANALYSIS ||
@@ -265,6 +270,7 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
             active={sector}
             onSelect={handleSectorSelect}
             special={special}
+            swing={swing.reply?.day?.list.sectors.reduce((n, s) => n + s.stocks.length, 0) ?? null}
             trades={tradeCounts}
             rotation={rotationSummary}
           />
@@ -281,6 +287,8 @@ export default function Desk({ data, floats }: { data: DeskIndex; floats: FloatT
                   : "Loading the stored index chain…"}
               </p>
             )
+          ) : sector === SWING ? (
+            <Swing result={swing} quotes={quotes} onOpen={setOpen} />
           ) : sector === TRADES ? (
             <TradeBlotter data={tradeData} />
           ) : sector === ANALYSIS ? (

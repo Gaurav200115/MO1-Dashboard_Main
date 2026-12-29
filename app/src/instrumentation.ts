@@ -94,5 +94,12 @@ export async function register(): Promise<void> {
       const { startKotakMonitor } = await import("@/lib/kotak/monitor");
       startKotakMonitor();
     }
+
+    /*
+     * The Swing list (2026-12-30): the leading sectors' stocks read after each 15-minute close, for
+     * studying by hand. Read-only, and it waits until the start-up above is over.
+     */
+    const { startSwing } = await import("@/lib/swing/service");
+    startSwing();
   }
 }
