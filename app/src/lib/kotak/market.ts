@@ -5,7 +5,7 @@ import type { PremiumQuote } from "../strategy/options";
 import { missingKotakKeys } from "./config";
 import { KotakFeed, kotakQuotesFile } from "./feed";
 import { KotakError } from "./http";
-import { kotakCandles, startStamped } from "./history";
+import { kotakCandles, startStamped, type KotakInterval } from "./history";
 import { istDate, loadKotakMaster, type KotakContract, type KotakMaster } from "./instruments";
 import { KotakOptionBook, type BookFeed } from "./optionBook";
 import { fetchKotakQuotes } from "./quotes";
@@ -313,13 +313,22 @@ export async function kotakOpenInterest(keys: string[]): Promise<{ oiByKey: Map<
 
 // ----------------------------------------------------------------- history
 
+/** Kite's names for the series the desk reads: Kotak's name, days back, and a bar's minutes. */
+const SERIES: Record<"day" | "minute" | "5minute" | "15minute", { interval: KotakInterval; days: number; minutes: number | null }> = {
+  day: { interval: "D", days: 365, minutes: null },
+  minute: { interval: "1min", days: 25, minutes: 1 },
+  "5minute": { interval: "5min", days: 7, minutes: 5 },
+  "15minute": { interval: "15min", days: 59, minutes: 15 },
+};
+
 /**
  * A desk stock's candles from Kotak: a year of daily or a week of 5-minute, oldest first - what
- * Kite's loadSeries returns. 5-minute bars are stamped with their start, as Kite's are.
+ * Kite's loadSeries returns - and the Swing scan's 15-minute and 1-minute. Intraday bars are
+ * stamped with their start, as Kite's are.
  */
 export async function kotakSeries(
   symbol: string,
-  interval: "day" | "5minute",
+  interval: keyof typeof SERIES,
   opts?: { background?: boolean }
 ): Promise<Candle[]> {
   return kotakMarketDeps.withSession(async (session) => {
@@ -327,16 +336,16 @@ export async function kotakSeries(
     const equity = master.equities[symbol];
     if (!equity) throw new Error(`${symbol} is not in Kotak's instrument list`);
     const now = kotakMarketDeps.now();
-    const days = interval === "day" ? 365 : 7;
+    const series = SERIES[interval];
     const candles = await kotakMarketDeps.candles(
       session,
       `nse_cm|${equity.token}`,
-      interval === "day" ? "D" : "5min",
-      now - days * DAY_MS,
+      series.interval,
+      now - series.days * DAY_MS,
       now,
       { background: opts?.background }
     );
-    return interval === "day" ? candles : startStamped(candles, 5);
+    return series.minutes == null ? candles : startStamped(candles, series.minutes);
   });
 }
 

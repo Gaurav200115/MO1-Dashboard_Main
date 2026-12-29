@@ -112,6 +112,23 @@ Three caveats the panel does not hide:
 - **The RRG needs 120 stored sessions.** Below that the panel says so and falls back to
   ranking on the longest horizon the chain actually supports.
 
+## The Swing section
+
+A list to study by hand (2026-12-30): stocks of the top 5 sectors by 1-month return whose 15-minute
+closes have stayed between weekly S1 and R2 for 5 sessions or more, and whose 55 EMA crossed over the
+144 EMA in the latest session or the 2 before it. It places no trades, on paper or live. The numbers
+are `SWING_RULE` in `src/lib/swing/types.ts`; the rule itself is the MTF swing backtest's.
+
+| Path | Role |
+| --- | --- |
+| `src/lib/swing/setup.ts` | Range, cross, volume profile, stop level - pure |
+| `src/lib/swing/service.ts` | One pass after each 15-minute close; waits for `src/lib/liveStart.ts` |
+| `src/lib/swing/news.ts` | Headlines from Google News' RSS search |
+| `src/lib/swing/store.ts` | `swing_days` in Mongo: each day's last list and every stock that was on it |
+| `src/components/Swing.tsx` | The page |
+
+`node scripts/test-swing.mjs` checks it without a network.
+
 ## Conventions worth keeping
 
 **Indian digit grouping everywhere** — `₹3,36,304 Cr`, via `en-IN`. All figures use

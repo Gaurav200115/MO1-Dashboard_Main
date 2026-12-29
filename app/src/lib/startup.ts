@@ -1,4 +1,5 @@
 import { runEodScan } from "@/lib/eod/job";
+import { liveStartBegan, liveStartEnded } from "@/lib/liveStart";
 import { updateSectorHistory } from "@/lib/sector/job";
 import { seedFromReports } from "@/lib/sector/seed";
 import { readSeries } from "@/lib/sector/store";
@@ -91,10 +92,13 @@ export async function runDailyStartup(trigger: string): Promise<void> {
 
 /** Fire-and-forget wrapper — the scan runs for minutes and no caller may wait on it. */
 export function kickDailyStartup(trigger: string): void {
-  void runDailyStartup(trigger).catch((err: unknown) => {
-    console.warn(
-      `[startup] ${trigger} failed:`,
-      err instanceof Error ? err.message : err
-    );
-  });
+  liveStartBegan();
+  void runDailyStartup(trigger)
+    .catch((err: unknown) => {
+      console.warn(
+        `[startup] ${trigger} failed:`,
+        err instanceof Error ? err.message : err
+      );
+    })
+    .finally(() => liveStartEnded());
 }

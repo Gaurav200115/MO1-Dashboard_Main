@@ -10,7 +10,7 @@ export type Range = "1D" | "1W" | "1M" | "1Y";
 
 export const RANGES: Range[] = ["1D", "1W", "1M", "1Y"];
 
-type Interval = "5minute" | "day";
+type Interval = "minute" | "5minute" | "15minute" | "day";
 
 export interface Candle {
   /** Epoch ms, so it survives JSON without a Date revive step. */
@@ -49,10 +49,24 @@ const INTERVAL_FOR: Record<Range, Interval> = {
  */
 const SLICE_DAYS: Partial<Record<Range, number>> = { "1W": 7, "1M": 31 };
 
-const FETCH_DAYS: Record<Interval, number> = { "5minute": 7, day: 365 };
+const FETCH_DAYS: Record<Interval, number> = {
+  "5minute": 7,
+  day: 365,
+  // The Swing scan's: a 144 EMA on 15 minutes, and a two-week range. One Kotak request each.
+  "15minute": 59,
+  minute: 25,
+};
 
-/** Intraday moves all session; a year of daily candles changes once a day. */
-const TTL_MS: Record<Interval, number> = { "5minute": 60_000, day: 6 * 60 * 60 * 1000 };
+/**
+ * Intraday moves all session; a year of daily candles changes once a day. 0 is never kept: the
+ * Swing scan reads each of its series once per pass, and they are long.
+ */
+const TTL_MS: Record<Interval, number> = {
+  "5minute": 60_000,
+  day: 6 * 60 * 60 * 1000,
+  "15minute": 0,
+  minute: 0,
+};
 
 type CacheEntry = { candles: Candle[]; expires: number };
 
@@ -100,7 +114,7 @@ async function loadSeries(
       }
       throw err;
     }
-    cache.set(key, { candles, expires: Date.now() + TTL_MS[interval] });
+    if (TTL_MS[interval] > 0) cache.set(key, { candles, expires: Date.now() + TTL_MS[interval] });
     return candles;
   }
 
@@ -134,7 +148,7 @@ async function loadSeries(
     v: row.volume,
   }));
 
-  cache.set(key, { candles, expires: Date.now() + TTL_MS[interval] });
+  if (TTL_MS[interval] > 0) cache.set(key, { candles, expires: Date.now() + TTL_MS[interval] });
   return candles;
 }
 
@@ -189,4 +203,14 @@ export function intradayCandles(
   opts?: { background?: boolean }
 ): Promise<Candle[]> {
   return loadSeries(symbol, "5minute", opts);
+}
+
+/** About 40 sessions of 15-minute candles, oldest first (the Swing scan). */
+export function quarterHourCandles(symbol: string, opts?: { background?: boolean }): Promise<Candle[]> {
+  return loadSeries(symbol, "15minute", opts);
+}
+
+/** Up to 25 days of 1-minute candles, oldest first (the Swing scan's volume profile). */
+export function minuteCandles(symbol: string, opts?: { background?: boolean }): Promise<Candle[]> {
+  return loadSeries(symbol, "minute", opts);
 }
