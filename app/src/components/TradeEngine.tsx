@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { AnalysisDoc, Grid, GridCell, Group, Stats, TradeCard, WhatIfRow } from "@/lib/backtest/analysis";
+import type { AcFilters, AnalysisDoc, Grid, GridCell, Group, SplitStats, Stats, TradeCard, WhatIfRow } from "@/lib/backtest/analysis";
 
 /**
  * Trade analytics & strategy optimization engine (2026-12-11).
@@ -25,6 +25,8 @@ const SECTIONS = [
   ["trades", "Trades"],
   ["day", "Day report"],
   ["whatif", "What-if"],
+  ["shapes", "Exit shapes"],
+  ["filters", "A/C filters"],
   ["breakdowns", "Breakdowns"],
   ["market", "Market conditions"],
   ["montecarlo", "Monte Carlo"],
@@ -49,6 +51,14 @@ const BREAKDOWN_TITLES: Record<string, string> = {
   exitReason: "Exit reason",
   entryWay: "Entry way",
 };
+const SHAPE_LABELS: Record<string, string> = {
+  now: "now · the trade's own rule",
+  T2: "T2 · target +2R, no trail, no break-even",
+  T3: "T3 · target +3R, no trail, no break-even",
+  W2: "W2 · stop untouched to +2R, then 1R behind (+1R, +2R …)",
+  W3: "W3 · stop untouched to +3R, then 1R behind (+2R, +3R …)",
+};
+const FILTER_LABELS: Record<string, string> = { niftyAgrees: "F1 NIFTY agrees", way1Only: "F3 way 1 only" };
 const MARKET_TITLES: Record<string, string> = {
   gap: "NIFTY open vs previous close (known before entry)",
   vixLevel: "India VIX level at the open (known before entry)",
@@ -248,6 +258,40 @@ export default function TradeEngine() {
             </>
           ) : null}
 
+          {section === "shapes" ? (
+            res.exitShapes ? (
+              <SplitTable
+                title="W5 · Exit shapes (R = the trade's own stop distance: its ATR stop for A / C, the ₹550 for B)"
+                note={
+                  <>
+                    Every replayed trade under five exits, on the same option minutes, fills, spread and charges as the what-ifs. A
+                    minute that touches the stop and the target counts as the stop. • = best ₹ a trade on the first ⅔ (only shapes
+                    with {res.exitShapes.minTrades}+ trades there). Last ⅓ starts {res.exitShapes.checkFrom}.
+                  </>
+                }
+                rows={res.exitShapes.shapes.map((s) => ({ label: SHAPE_LABELS[s.shape] ?? s.shape, s }))}
+                legs={res.exitShapes.legs}
+                best={res.exitShapes.best}
+                minTrades={res.exitShapes.minTrades}
+                wide
+              />
+            ) : (
+              <p className="text-[12px] text-muted">
+                {res.exitShapes === null ? "No trade could be replayed." : "Exit shapes: press Analyse again - this analysis was made before they existed."}
+              </p>
+            )
+          ) : null}
+
+          {section === "filters" ? (
+            res.acFilters ? (
+              <AcFilterTables f={res.acFilters} />
+            ) : (
+              <p className="text-[12px] text-muted">
+                {res.acFilters === null ? "No A or C trades in this run." : "A/C filters: press Analyse again - this analysis was made before they existed."}
+              </p>
+            )
+          ) : null}
+
           {section === "breakdowns"
             ? Object.entries(res.breakdowns).map(([k, rows]) =>
                 rows.length ? (
@@ -431,10 +475,145 @@ const PARTS = [
   ["pick", "First ⅔ (pick)"],
   ["check", "Last ⅓ (check)"],
 ] as const;
+type Part = (typeof PARTS)[number][0];
+
+/** The leg selector and whole run / pick / check toggle of the split tables. */
+function LegPart(p: { legs: string[]; leg: string; setLeg: (l: string) => void; part: Part; setPart: (p: Part) => void; allLabel?: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-3 pt-2 text-[12px]">
+      <label className="flex items-center gap-1 text-muted">
+        Leg
+        <select value={p.leg} onChange={(e) => p.setLeg(e.target.value)} className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-ink">
+          {["all", ...p.legs].map((l) => (
+            <option key={l} value={l}>
+              {l === "all" ? (p.allLabel ?? "All") : l}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="flex gap-1">
+        {PARTS.map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => p.setPart(k)}
+            className={`rounded-[4px] px-2 py-1 ${p.part === k ? "bg-accentsoft font-semibold text-accent" : "text-ink2 hover:bg-surface2"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Rows scored on the whole run / first ⅔ / last ⅓ (exit shapes, A/C filters); `best` marks the pick per leg. */
+function SplitTable(p: {
+  title: string;
+  note?: React.ReactNode;
+  rows: { label: string; s: SplitStats }[];
+  legs: string[];
+  allLabel?: string;
+  best?: Record<string, number | null>;
+  minTrades: number;
+  wide?: boolean;
+}) {
+  const [leg, setLeg] = useState("all");
+  const [part, setPart] = useState<Part>("full");
+  const best = p.best?.[leg];
+  const pick = best == null ? null : p.rows[best];
+  const f = (s?: Stats) => `win ${s?.winPct ?? "-"}%, ${rs(s?.expectancy)} a trade (${s?.trades ?? 0} trades)`;
+  const heads = ["Trades", "Win %", "Net ₹", "Per trade", ...(p.wide ? ["Profit factor", "Avg win", "Avg loss", "Deepest fall"] : [])];
+  return (
+    <Box title={p.title}>
+      <LegPart legs={p.legs} leg={leg} setLeg={setLeg} part={part} setPart={setPart} allLabel={p.allLabel} />
+      {p.note ? <p className="px-3 pt-1 text-[11.5px] text-muted">{p.note}</p> : null}
+      <table className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr className="text-left text-[10px] uppercase tracking-[0.08em] text-muted">
+            <th className="px-3 py-1 font-bold" />
+            {heads.map((h) => (
+              <th key={h} className={TH}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {p.rows.map((r, i) => {
+            const s: Stats = r.s[part][leg] ?? { trades: 0 };
+            const thin = s.lowSample || !s.trades;
+            return (
+              <tr key={r.label} className={`border-t border-line ${thin ? "text-faint" : ""}`}>
+                <td className="px-3 py-1">
+                  {r.label}
+                  {i === best ? <span className="ml-1 text-accent">•</span> : null}
+                </td>
+                <td className={TD}>{s.trades}</td>
+                <td className={TD}>{s.winPct ?? "-"}</td>
+                <td className={`${TD} ${tone(s.net)}`}>{rs(s.net)}</td>
+                <td className={`${TD} ${tone(s.expectancy)}`}>{rs(s.expectancy)}</td>
+                {p.wide ? (
+                  <>
+                    <td className={TD}>{s.pf ?? "-"}</td>
+                    <td className={TD}>{rs(s.avgWin)}</td>
+                    <td className={TD}>{rs(s.avgLoss)}</td>
+                    <td className={TD}>{rs(s.maxDD)}</td>
+                  </>
+                ) : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {p.best ? (
+        <p className="px-3 py-2 text-[12px] text-ink2">
+          {pick ? (
+            <>
+              Best ₹ a trade on the first ⅔: <b>{pick.label}</b> - first ⅔: {f(pick.s.pick[leg])} → last ⅓:{" "}
+              <span className={tone(pick.s.check[leg]?.expectancy)}>{f(pick.s.check[leg])}</span>
+            </>
+          ) : (
+            `Best on the first ⅔: none - under ${p.minTrades} trades there.`
+          )}
+        </p>
+      ) : null}
+    </Box>
+  );
+}
+
+function AcFilterTables({ f }: { f: AcFilters }) {
+  const name = (k: string) => (k === "roomToRun" ? `F2 room ≥ ${f.roomMinAtr} ATR` : (FILTER_LABELS[k] ?? k));
+  return (
+    <>
+      <p className="text-[11.5px] text-muted">
+        The A and C trades under their own exit (B untouched). F1: the last closed 5-min NIFTY candle at the entry closed above its
+        21 EMA (A) / below it (C). F2: {f.roomMinAtr} or more 5-min ATRs from the entry price to the nearest of the day&apos;s pivots
+        beyond it (none beyond = kept). F3: way 1 (re-break) entries only. Unknown, dropped wherever that filter is on: NIFTY{" "}
+        {f.unknown.niftyAgrees ?? 0}, room {f.unknown.roomToRun ?? 0}, way {f.unknown.way1Only ?? 0}. Last ⅓ starts {f.checkFrom}.
+      </p>
+      <SplitTable
+        title="F · Every combination of the filters (• = best ₹ a trade on the first ⅔)"
+        rows={f.combos.map((c) => ({ label: c.filters.length ? c.filters.map(name).join(" + ") : "no filter", s: c }))}
+        legs={f.legs}
+        allLabel="A+C"
+        best={f.best}
+        minTrades={f.minTrades}
+      />
+      <SplitTable
+        title="F2 · By room to the next pivot beyond the entry (5-min ATRs)"
+        rows={f.room.map((r) => ({ label: r.bucket, s: r }))}
+        legs={f.legs}
+        allLabel="A+C"
+        minTrades={f.minTrades}
+      />
+    </>
+  );
+}
 
 function StopTargetGrid({ g, legs }: { g: Grid; legs: string[] }) {
   const [leg, setLeg] = useState("all");
-  const [part, setPart] = useState<(typeof PARTS)[number][0]>("full");
+  const [part, setPart] = useState<Part>("full");
   const cell = (stop: number, target: number | null) => g.cells.find((c) => c.stop === stop && c.target === target)!;
   const pair = (c: GridCell) => `stop ${c.stop}x, ${c.target == null ? "rule's own exit" : `take-profit ${c.target}u`}`;
   const picks = g.picks[leg];
@@ -450,30 +629,7 @@ function StopTargetGrid({ g, legs }: { g: Grid; legs: string[] }) {
   };
   return (
     <Box title="W4 · Stop × take-profit, every pair (stop x the trade's own stop; take-profit in u)">
-      <div className="flex flex-wrap items-center gap-3 px-3 pt-2 text-[12px]">
-        <label className="flex items-center gap-1 text-muted">
-          Leg
-          <select value={leg} onChange={(e) => setLeg(e.target.value)} className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-ink">
-            {["all", ...legs].map((l) => (
-              <option key={l} value={l}>
-                {l === "all" ? "All" : l}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="flex gap-1">
-          {PARTS.map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setPart(k)}
-              className={`rounded-[4px] px-2 py-1 ${part === k ? "bg-accentsoft font-semibold text-accent" : "text-ink2 hover:bg-surface2"}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <LegPart legs={legs} leg={leg} setLeg={setLeg} part={part} setPart={setPart} />
       <p className="px-3 pt-1 text-[11.5px] text-muted">
         Each cell: win % and ₹ a trade after charges. Green = win ≥ {g.goalWinPct}% and profitable. • = the rule today.
         The quantity stays the run&apos;s, so a 1.5x stop risks 1.5x the rupees; the ladder trail is unchanged. Last ⅓ starts{" "}

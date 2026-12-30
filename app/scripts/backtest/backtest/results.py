@@ -70,7 +70,7 @@ def trade_document(position, run_id):
     # call is a long and a put a short.
     side = "LONG" if position.option_type == "CE" else "SHORT"
     context = position.context
-    # The stock itself (A-H1EQ / B-H1EQ, hour_swing.py): its side is the rule's, not a contract's.
+    # The stock itself (the MTF swing, mtf_swing.py): its side is the rule's, not a contract's.
     cash = context.get("cash")
     if cash:
         side = cash["side"]
@@ -105,14 +105,13 @@ def trade_document(position, run_id):
     if context.get("spread"):
         trigger["spread"] = dict(context["spread"])
     # The 1-hour swing (hour_swing.py): the 1-hour ATR read at the entry candle, the stop and first
-    # rung it set, and the session the trade was out by at the latest. The stock version's rupees,
-    # product and shares as well.
+    # rung it set, and the session the trade was out by at the latest. A stock trade's rupees, product
+    # and shares as well.
     if context.get("h1Atr"):
         trigger["h1Atr"] = dict(context["h1Atr"], holdUntil=context.get("holdUntil"))
     if cash:
         trigger["cash"] = dict(cash)
-    # The quant ideas (stock_ideas.py, daily_ideas.py): the daily ATR and stop, how long it was held,
-    # the index over the same time and - B3 - the score.
+    # The MTF swing (mtf_swing.py): its sector, stop, how long it was held and the index over the same time.
     if context.get("idea"):
         trigger["idea"] = dict(context["idea"])
 
@@ -218,6 +217,8 @@ def queue_run(db, run_id, payload, setup_ids, start, end, requested_by=None):
             "lotStepRupees": payload.get("lotStepRupees"),
             "spreadTicks": payload.get("spreadTicks"),
             "fixedCapital": payload.get("fixedCapital"),
+            "dayLossLimitRupees": payload.get("dayLossLimitRupees"),
+            "topStocks": payload.get("topStocks"),
             "status": "queued",
             "progress": {"done": 0, "total": None, "day": None},
             "requestedBy": requested_by,
@@ -306,8 +307,10 @@ def save_results(db, run_id, positions, report):
         "signals": report["signals"],
         "incompleteStockDays": report["incompleteStockDays"],
         "ledger": report.get("ledger"),
-        # The quant ideas: the marks written under the run (idea_check.py / edge_test.py), as text lines.
+        # The MTF swing: the marks written under the run (idea_check.py), as text lines.
         "ideaCheck": report.get("ideaCheck"),
+        # Top stocks: each month's stocks the run was limited to, in rank order.
+        "topStocksByMonth": report.get("topStocksByMonth"),
         "trades": report["summary"]["trades"],
         "chargesBroker": charges.BROKER,
         "error": None,

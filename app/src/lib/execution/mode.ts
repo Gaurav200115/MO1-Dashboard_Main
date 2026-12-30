@@ -63,6 +63,13 @@ export async function writeMode(next: ModeState): Promise<ModeState> {
   return next;
 }
 
+/**
+ * The setups whose paper entries are sent as real orders (2026-12-30, Gaurav): B only, until a version of A
+ * and C holds up on the backtest's check days - 14 months of backtest had both losing. A and C still trade on
+ * paper, so their record keeps growing; only the real order is not sent. Both desks (Zerodha and Kotak) read it.
+ */
+export const LIVE_SETUPS: ReadonlySet<string> = new Set(["B"]);
+
 /** Live entries go out only when all three hold. */
 export async function liveEntriesOn(): Promise<boolean> {
   const state = await readMode();

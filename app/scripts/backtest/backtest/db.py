@@ -391,13 +391,6 @@ def corporate_actions(conn, symbols, after, upto):
     return dict(out)
 
 
-def nifty200_members(conn):
-    """The NIFTY 200 list the downloader last fetched - TODAY's list. The archive holds no dated lists,
-    so a daily idea run on an old year sees only the stocks that are still in the index now
-    (survivorship bias); daily_ideas.py measures each trade against the same list for that reason."""
-    return [r[0] for r in conn.execute("SELECT symbol FROM stocks WHERE in_nifty200 ORDER BY symbol")]
-
-
 def daily_ohlcv(conn, symbols, since, upto):
     """{symbol: [(date, open, high, low, close, volume)]} from the NSE equity bhavcopy, oldest first,
     unadjusted. A day without an open is left out."""
@@ -411,18 +404,6 @@ def daily_ohlcv(conn, symbols, since, upto):
             continue
         out[sym].append((d, _rs(o), _rs(h), _rs(l), _rs(c), float(vol or 0)))
     return dict(out)
-
-
-def index_open_close(conn, symbol, since, upto):
-    """{date: (first open, last close)} of an index, folded from its 1-minute bars."""
-    start = dt.datetime.combine(since, dt.time(0, 0), tzinfo=IST)
-    end = dt.datetime.combine(upto, dt.time(0, 0), tzinfo=IST) + dt.timedelta(days=1)
-    rows = conn.execute(
-        "SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d, (array_agg(open_paise ORDER BY ts))[1], "
-        "       (array_agg(close_paise ORDER BY ts DESC))[1] "
-        "FROM spot_1min WHERE symbol = %s AND ts >= %s AND ts < %s GROUP BY 1 ORDER BY 1",
-        (symbol, start, end))
-    return {d: (_rs(o), _rs(c)) for d, o, c in rows if o and c}
 
 
 def entry_expiry(conn, day, symbol):
@@ -529,29 +510,6 @@ def index_entry_expiry(conn, day, symbol):
         "SELECT min(expiry_date) FROM option_1min WHERE symbol = %s AND ts >= %s AND ts < %s",
         (symbol, start, start + dt.timedelta(days=1))).fetchone()
     return row[0] if row and row[0] else None
-
-
-def index_expiry_days(conn, symbol, start, end):
-    """The days in [start, end] on which one of the index's options expired, from NSE's own file - so a
-    holiday that moved an expiry to the day before is right by itself."""
-    return [r[0] for r in conn.execute(
-        "SELECT DISTINCT trade_date FROM fo_bhavcopy WHERE symbol = %s AND instrument = 'OPTIDX' "
-        "AND trade_date = expiry_date AND trade_date BETWEEN %s AND %s ORDER BY trade_date",
-        (symbol, start, end))]
-
-
-def index_option_minutes(conn, day, symbol, expiry):
-    """Every stored minute of one index expiry on `day`:
-    [(minutes after 09:15, strike, side, open, high, low, close, volume, open interest, spot)]."""
-    open_at = dt.datetime.combine(day, dt.time(9, 15), tzinfo=IST)
-    rows = conn.execute(
-        "SELECT ts, strike_paise, option_type, open_paise, high_paise, low_paise, close_paise, volume, oi, "
-        "       spot_paise FROM option_1min "
-        "WHERE symbol = %s AND expiry_date = %s AND ts >= %s AND ts < %s ORDER BY ts",
-        (symbol, expiry, open_at, open_at + dt.timedelta(minutes=375)))
-    return [(int((ts - open_at).total_seconds() // 60), _rs(strike), side.strip(), _rs(o), _rs(h), _rs(l), _rs(c),
-             volume or 0, oi, _rs(spot))
-            for ts, strike, side, o, h, l, c, volume, oi, spot in rows if None not in (o, h, l, c)]
 
 
 def index_lot_size(conn, day, symbol, expiry):

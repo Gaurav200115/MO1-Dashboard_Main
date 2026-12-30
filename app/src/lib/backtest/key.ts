@@ -31,7 +31,9 @@ export function runKey(
   capital?: number | null,
   lotStep?: number | null,
   spreadTicks?: number | null,
-  fixedCapital?: boolean | null
+  fixedCapital?: boolean | null,
+  dayLossLimit?: number | null,
+  topStocks?: number | null
 ): string {
   let base = [[...setupIds].sort().join(","), from, to].join("|");
   // A run with a capital ledger is its own run: the capital joins the id, and
@@ -45,5 +47,9 @@ export function runKey(
   // Realistic costs (backtest/costs.py) and fixed capital: their own runs, the same way.
   if (spreadTicks) base += `|spread=${Math.round(spreadTicks)}`;
   if (fixedCapital && capital) base += "|fixed";
+  // The daily loss limit: its own run, the same way.
+  if (dayLossLimit) base += `|daylimit=${Math.round(dayLossLimit)}`;
+  // Top stocks (only the month's N most liquid option stocks): its own run, the same way.
+  if (topStocks) base += `|top=${Math.round(topStocks)}`;
   return createHash("sha1").update(base, "utf8").digest("hex").slice(0, 16);
 }

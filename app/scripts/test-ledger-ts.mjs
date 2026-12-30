@@ -31,6 +31,14 @@ check("realistic costs + fixed capital: the id the Python side pins (test_costs.
   runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true), "53b0c9b66fae9e3b");
 check("spread 0 / fixed without capital: unchanged ids",
   runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 0, false), "95f5d65b743a32a7");
+check("a daily loss limit: the id the Python side pins (test_day_loss_limit.py)",
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, 2500), "04eb98cff1796997");
+check("no daily loss limit: unchanged", runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, null), "53b0c9b66fae9e3b");
+check("top 15 stocks: the id the Python side pins (test_top_stocks.py)",
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, 15), "d799f8b9cb2d6c22");
+check("top 15 with a daily loss limit: the limit first (test_top_stocks.py)",
+  runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, 2500, 15), "7b76a94ec32adaca");
+check("no top stocks: unchanged", runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null), "53b0c9b66fae9e3b");
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
 process.exit(failed.length ? 1 : 0);

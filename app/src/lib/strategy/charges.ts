@@ -70,7 +70,7 @@ export const BACKTEST_EQUITY_INTRADAY_RATES = {
 } as const;
 
 /**
- * The stock itself, bought for delivery (backtest A-H1EQ / B-H1EQ, 2026-12-24): equity delivery
+ * The stock itself, bought for delivery (2026-12-24; the base of the MTF rates below): equity delivery
  * statutory rates - STT 0.1% on the buy and on the sell, stamp duty 0.015% on the buy - with Kotak
  * Neo's no brokerage and no GST. The DP charge on a delivery sale is not included.
  * scripts/backtest/backtest/charges.py EQUITY_DELIVERY_RATES holds the same numbers;
@@ -177,7 +177,7 @@ export function tradeCharges(
   if (trade.instrument?.type === "EQ" && trade.instrument.product === "MTF") {
     return mtfCharges(entry, exit, istDay(trade.sell.at ?? 0) - istDay(trade.buy.at ?? 0));
   }
-  // A backtest stock bought for delivery (A-H1EQ / B-H1EQ): equity delivery rates.
+  // A backtest stock bought for delivery (stored A-H1EQ / B-H1EQ runs, removed 2026-12-30): equity delivery rates.
   if (trade.instrument?.type === "EQ" && trade.instrument.product === "CNC") {
     return roundTripCharges(entry, exit, BACKTEST_EQUITY_DELIVERY_RATES).total;
   }

@@ -19,6 +19,13 @@ measures and suggests - it never changes a rule.
   W4 grid (2026-12-15)  stop distance x take-profit together, every pair, each scored on the
                   whole run, its first 2/3 of days (pick) and its last 1/3 (check): a pair that
                   only wins on the days it was picked from is fitted to them.
+  W5 exit shapes (2026-12-30)  every leg's trades under 5 exits in the trade's OWN R (its stop
+                  distance): now, T2 / T3 (a fixed target at +2R / +3R, no trail, no break-even),
+                  W2 / W3 (no break-even; the stop untouched until +2R / +3R, then 1R behind it,
+                  stepping 1R) - scored on the grid's pick / check split.
+  F  A/C filters (2026-12-30)  the A and C trades under their own exit, kept or dropped by F1 NIFTY
+                  on the trade's side of its 21 EMA (5-min), F2 2+ ATR to the next pivot, F3 way 1
+                  only - every combination, on the grid's pick / check split.
   A3 Monte Carlo  the trades' results resampled 2,000 times: spread of drawdown and losing streak
   A4 market       results by NIFTY's gap, India VIX's level and change, expiry and day type
   A6 desk match   the run's trades against the desk's paper trades of the same rule and version,
@@ -32,6 +39,7 @@ import bisect
 import copy
 import datetime as dt
 import itertools
+import math
 import random
 from collections import defaultdict
 
@@ -39,7 +47,9 @@ from . import atr_stop, charges, costs, db
 from .config import IST, ist_time
 from .fills import manage_position
 from .ledger import scale_risk
+from .levels import fib_pivots
 from .position import PREMIUM_FLOOR, Position, apply_bar
+from .runner import SymbolClock, _seed_closes
 from .strategies import MAX_OPEN_POSITIONS, STRATEGIES, leg_of, risk_of
 
 ANALYSIS = "backtest_analysis"
@@ -63,6 +73,16 @@ GRID_TARGETS = (None, 0.5, 1, 1.5, 2, 3, 4)
 GRID_CELLS = list(itertools.product(GRID_STOPS, GRID_TARGETS))
 PICK_SHARE = 2 / 3                    # first 2/3 of the run's trading days pick, the rest check
 GOAL_WIN = 55                         # his target win rate, % (2026-12-15)
+# W5 exit shapes, in the trade's own R (entry - its stop): a fixed target with no trail, or the stop
+# walked 1R behind once the trade first reaches +2R / +3R. No break-even in any of them.
+SHAPES = [("now", {}), ("T2", {"tpR": 2}), ("T3", {"tpR": 3}), ("W2", {"walkR": 2}), ("W3", {"walkR": 3})]
+# The A/C filters and every combination of them; () is no filter.
+FILTERS = ("niftyAgrees", "roomToRun", "way1Only")
+COMBOS = [c for n in range(len(FILTERS) + 1) for c in itertools.combinations(FILTERS, n)]
+AC_LEGS = ("A", "C")
+NIFTY, NIFTY_EMA = "NIFTY", (21, 5)   # F1: NIFTY's 21 EMA on 5-minute closes, kept as the runner keeps a stock's
+ROOM_MIN = 2                          # F2: kept with this many 5-min ATRs or more to the next pivot
+ROOM_BUCKETS = ("<1", "1-2", "2-3", "3-4", "4+", "no level beyond")
 # Trades the ladder replay cannot model: their exits are not the premium ladder. "volTrail" is the
 # retired -RVX (removed 2026-12-13), kept so a stored -RVX run is still read correctly.
 _OWN_EXIT = ("volTrail", "openS1")
@@ -117,11 +137,24 @@ def _with_target(price):
 
 
 def simulate(base, risk, change, bars, band, minutes, flatten):
-    """The trade replayed from its entry with one exit setting changed. Returns the closed copy."""
+    """The trade replayed from its entry with one exit setting changed. Returns the closed copy.
+
+    The exit shapes step in the trade's own R (entry - its stop): `tpR` k is a fixed target at +kR with
+    the ladder and the break-even off; `walkR` k is the ladder in own R that first moves at +kR, to
+    +(k-1)R, then one step behind, with no break-even."""
     pos = copy.copy(base)
     pos.ladder, pos.context = [], dict(base.context)
     risk = dict(risk)
     entry, unit = base.entry, base.ladder_unit
+    own = entry - base.stop
+    if "tpR" in change or "walkR" in change:
+        risk.pop("breakevenAtR", None)
+    if "tpR" in change:
+        pos.target = math.inf                              # the ladder never moves
+    if "walkR" in change:
+        k = change["walkR"]
+        risk.update(rewardMultiple=k, trailStartMultiple=k, trailLockMultiple=k - 1, trail="ladder")
+        pos.ladder_unit, pos.target = own, entry + k * own
     if "stop" in change:
         pos.stop = max(PREMIUM_FLOOR, entry - change["stop"] * (entry - base.stop))
     if "rung" in change:
@@ -134,7 +167,8 @@ def simulate(base, risk, change, bars, band, minutes, flatten):
             risk.pop("breakevenAtR", None)
         else:
             risk["breakevenAtR"] = change["be"]
-    apply = _with_target(entry + change["tp"] * unit) if "tp" in change else apply_bar
+    apply = (_with_target(entry + change["tp"] * unit) if "tp" in change else
+             _with_target(entry + change["tpR"] * own) if "tpR" in change else apply_bar)
     return manage_position(pos, bars, band, minutes[bisect.bisect_right(minutes, base.entry_at):], flatten, risk, apply)
 
 
@@ -267,34 +301,164 @@ def _change(stop, tp):
     return ch if tp is None else dict(ch, tp=tp)
 
 
+def check_from(days):
+    """The first day of the check part: the run's first PICK_SHARE of trading days pick, the rest check."""
+    days = sorted(set(days))
+    return days[min(len(days) - 1, int(len(days) * PICK_SHARE))]
+
+
+def split_table(rows, n, legs, cut):
+    """rows: [(leg, day, [(net, exit_ms) or None] * n)] -> for each of the n columns, its stats on the
+    whole run (full), the days before `cut` (pick) and from it (check), for all legs and each leg.
+    None: the trade is not in that column (a filter dropped it)."""
+    parts = {"full": lambda d: True, "pick": lambda d: d < cut, "check": lambda d: d >= cut}
+    out = []
+    for i in range(n):
+        col = {}
+        for name, keep in parts.items():
+            got = [(leg, x[i]) for leg, d, x in rows if keep(d) and x[i] is not None]
+            col[name] = dict(all=stats([v for _, v in got]), **{leg: stats([v for lg, v in got if lg == leg]) for leg in legs})
+        out.append(col)
+    return out
+
+
+def best_pick(cols, leg, ok=None):
+    """The column with the best net a trade on the pick part for `leg`, among those with LOW_SAMPLE or
+    more pick trades (and passing `ok`). None when there is none."""
+    known = [i for i, c in enumerate(cols) if c["pick"][leg]["trades"] >= LOW_SAMPLE and (ok is None or ok(c["pick"][leg]))]
+    return max(known, key=lambda i: cols[i]["pick"][leg]["expectancy"], default=None)
+
+
 def grid(rows, legs):
     """rows: [(leg, day, [(net, exit_ms) for each of GRID_CELLS])] -> every pair's stats on the whole
     run, its first PICK_SHARE of days and the rest, and the pair each leg would have picked from the
     first part: best per trade, and best per trade at GOAL_WIN or more."""
     if not rows:
         return None
-    days = sorted({d for _, d, _ in rows})
-    cut = days[min(len(days) - 1, int(len(days) * PICK_SHARE))]
-    parts = {"full": lambda d: True, "pick": lambda d: d < cut, "check": lambda d: d >= cut}
-    cells = []
-    for i, (stop, tp) in enumerate(GRID_CELLS):
-        cell = {"stop": stop, "target": tp, "now": stop == 1 and tp is None}
-        for name, keep in parts.items():
-            got = [(leg, nets[i]) for leg, d, nets in rows if keep(d)]
-            cell[name] = dict(all=stats([x for _, x in got]),
-                              **{leg: stats([x for lg, x in got if lg == leg]) for leg in legs})
-        cells.append(cell)
-    picks = {}
-    for leg in ["all", *legs]:
-        known = [i for i, c in enumerate(cells) if c["pick"][leg]["trades"] >= LOW_SAMPLE]
-        best = lambda ids: max(ids, key=lambda i: cells[i]["pick"][leg]["expectancy"], default=None)
-        picks[leg] = {
-            "bestExpectancy": best(known),
-            "bestAtGoal": best([i for i in known if cells[i]["pick"][leg]["winPct"] >= GOAL_WIN
-                                and cells[i]["pick"][leg]["expectancy"] > 0]),
-        }
+    cut = check_from([d for _, d, _ in rows])
+    cells = [dict(stop=stop, target=tp, now=stop == 1 and tp is None, **col)
+             for (stop, tp), col in zip(GRID_CELLS, split_table(rows, len(GRID_CELLS), legs, cut))]
+    at_goal = lambda s: s["winPct"] >= GOAL_WIN and s["expectancy"] > 0
+    picks = {leg: {"bestExpectancy": best_pick(cells, leg), "bestAtGoal": best_pick(cells, leg, at_goal)}
+             for leg in ["all", *legs]}
     return {"stops": GRID_STOPS, "targets": GRID_TARGETS, "checkFrom": cut, "goalWinPct": GOAL_WIN,
             "minTrades": LOW_SAMPLE, "cells": cells, "picks": picks}
+
+
+# ---------------- W5: exit shapes ----------------
+
+def exit_shapes(rows, legs):
+    """rows: [(leg, day, [(net, exit_ms) for each of SHAPES])] -> each shape's stats on the grid's split
+    and the shape each leg would have picked from the first part (best per trade)."""
+    if not rows:
+        return None
+    cut = check_from([d for _, d, _ in rows])
+    cols = split_table(rows, len(SHAPES), legs, cut)
+    return {"legs": legs, "checkFrom": cut, "minTrades": LOW_SAMPLE,
+            "shapes": [dict(shape=label, **col) for (label, _), col in zip(SHAPES, cols)],
+            "best": {leg: best_pick(cols, leg) for leg in ["all", *legs]}}
+
+
+# ---------------- F: the A/C filters ----------------
+
+def nifty_marks(conn, day, prev):
+    """NIFTY's 5-minute clock through `day`, kept the runner's way (SymbolClock, seeded by _seed_closes):
+    ([minute], [(close of the last closed 5-min candle, its 21 EMA)]), where marks[k] is the clock after
+    the day's first k minutes - a trade entered at minute t reads marks[bisect_right(minutes, t)]. As in
+    the runner, a candle closes when the next one's first minute arrives. ([], []) without NIFTY minutes."""
+    bars = db.spot_closes(conn, [day], NIFTY).get(day)
+    if not bars:
+        return [], []
+    clock = SymbolClock(*NIFTY_EMA, _seed_closes(conn, day, prev, [NIFTY], *NIFTY_EMA).get(NIFTY, []))
+    marks = [(clock.last_bar_close, clock.value)]
+    for bar in bars:
+        clock.push_minute(bar)
+        marks.append((clock.last_bar_close, clock.value))
+    return [b["at"] for b in bars], marks
+
+
+def day_pivots(conn, day, prev, symbols):
+    """{symbol: {pivot: value}} - the day's Fibonacci pivots from the previous session, adjusted for a
+    corporate action in between, as the runner's overnight scan builds them (runner._session_plans)."""
+    if prev is None or not symbols:
+        return {}
+    symbols = sorted(symbols)
+    factors = db.adjust_factors(conn, symbols, prev, day)
+    return {sym: fib_pivots(*(v * factors.get(sym, 1.0) for v in hlc))
+            for sym, hlc in db.session_ohlc(conn, prev, symbols).items()}
+
+
+def room_to_run(pivots, spot, atr, long):
+    """5-min ATRs from the entry price to the nearest of the day's pivots beyond it in the trade's
+    direction (above for a long, below for a short); inf when none is beyond (a long over R3), None when
+    the pivots or the ATR are not known."""
+    if not pivots or not spot or not atr:
+        return None
+    beyond = [v - spot for v in pivots.values() if v > spot] if long else \
+        [spot - v for v in pivots.values() if v < spot]
+    return min(beyond) / atr if beyond else math.inf
+
+
+def room_bucket(room):
+    if room is None:
+        return None
+    return ROOM_BUCKETS[-1] if room == math.inf else ROOM_BUCKETS[min(4, int(room))]
+
+
+def filter_marks(conn, docs, cards):
+    """{trade index: {filter: True / False / None (unknown), "room": bucket}} for every A and C trade.
+
+    niftyAgrees  the last closed 5-min NIFTY candle at the entry minute closed above its 21 EMA (A) /
+                 below it (C); equal = no; no NIFTY minutes that day = unknown
+    roomToRun    ROOM_MIN or more 5-min ATRs (trigger.atrStop.atr, the ATR the stop was built from) from
+                 the entry price (trigger.spot, the 1-minute close that fired) to the next pivot beyond
+                 it; no pivot beyond = yes
+    way1Only     the entry was way 1, the re-break (trigger.retracement.path "re-break"); way 2 is
+                 "ema-close"; a rule that keeps no path = unknown
+    Unknown is dropped from every combination that holds the filter. Each day is read once."""
+    by_day = defaultdict(list)
+    for i, c in enumerate(cards):
+        if c["leg"] in AC_LEGS:
+            by_day[c["day"]].append(i)
+    out = {}
+    for day, ids in sorted(by_day.items()):
+        d = dt.date.fromisoformat(day)
+        prev = db.previous_trading_day(conn, d)
+        minutes, marks = nifty_marks(conn, d, prev)
+        pivots = day_pivots(conn, d, prev, {docs[i]["symbol"] for i in ids})
+        for i in ids:
+            trig, long = docs[i]["trigger"], cards[i]["side"] == "LONG"
+            close, ema = marks[bisect.bisect_right(minutes, _at(docs[i]["buy"]["at"]))] if minutes else (None, None)
+            room = room_to_run(pivots.get(docs[i]["symbol"]), trig.get("spot"), (trig.get("atrStop") or {}).get("atr"), long)
+            path = (trig.get("retracement") or {}).get("path")
+            out[i] = {
+                "niftyAgrees": None if close is None or ema is None else (close > ema if long else close < ema),
+                "roomToRun": None if room is None else room >= ROOM_MIN,
+                "way1Only": None if path is None else path == "re-break",
+                "room": room_bucket(room),
+            }
+    return out
+
+
+def ac_filters(cards, rows, marks, cut=None):
+    """Every combination of the A/C filters (and none) on the A and C trades' own results, per leg on the
+    grid's split, the combination each leg would have picked from the first part, and roomToRun's
+    distance in buckets. `cut`: the grid's first check day (else these trades' own split)."""
+    ids = sorted(marks)
+    if not ids:
+        return None
+    legs = sorted({cards[i]["leg"] for i in ids})
+    cut = cut or check_from([cards[i]["day"] for i in ids])
+    combo_rows = [(cards[i]["leg"], cards[i]["day"], [rows[i] if all(marks[i][f] for f in combo) else None
+                                                      for combo in COMBOS]) for i in ids]
+    room_rows = [(cards[i]["leg"], cards[i]["day"], [rows[i] if marks[i]["room"] == b else None
+                                                     for b in ROOM_BUCKETS]) for i in ids]
+    cols = split_table(combo_rows, len(COMBOS), legs, cut)
+    return {"legs": legs, "checkFrom": cut, "minTrades": LOW_SAMPLE, "roomMinAtr": ROOM_MIN,
+            "unknown": {f: sum(marks[i][f] is None for i in ids) for f in FILTERS},
+            "combos": [dict(filters=list(combo), **col) for combo, col in zip(COMBOS, cols)],
+            "best": {leg: best_pick(cols, leg) for leg in ["all", *legs]},
+            "room": [dict(bucket=b, **col) for b, col in zip(ROOM_BUCKETS, split_table(room_rows, len(ROOM_BUCKETS), legs, cut))]}
 
 
 # ---------------- A3 ----------------
@@ -507,6 +671,7 @@ def analyse(conn, mdb, run, progress=None):
         cards, rows = [], []
         sims = {g: defaultdict(list) for g in WHAT_IF}         # group -> label -> [(leg, net, exit_ms)]
         grid_rows = []                                         # [(leg, day, [(net, exit_ms) per cell])]
+        shape_rows = []                                        # [(leg, day, [(net, exit_ms) per shape])]
         cache, day, skipped = {}, None, 0
         for n, doc in enumerate(docs):
             if progress and n % 25 == 0:
@@ -551,6 +716,7 @@ def analyse(conn, mdb, run, progress=None):
                     same = ch == {"be": risk.get("breakevenAtR")}          # the rule as it trades
                     sims[g][label].append((c["leg"], *replay({} if same else ch)))
             grid_rows.append((c["leg"], doc["tradingDate"], [replay(_change(s, t)) for s, t in GRID_CELLS]))
+            shape_rows.append((c["leg"], doc["tradingDate"], [replay(ch) for _, ch in SHAPES]))
     finally:
         costs.configure(0)
 
@@ -584,6 +750,9 @@ def analyse(conn, mdb, run, progress=None):
         "cards": cards,
         "whatIf": {"replayed": len(docs) - skipped, "notReplayed": skipped, "legs": legs, "tables": what,
                    "grid": grid(grid_rows, legs)},
+        "exitShapes": exit_shapes(shape_rows, legs),
+        "acFilters": ac_filters(cards, rows, filter_marks(conn, docs, cards),
+                                check_from([d for _, d, _ in grid_rows]) if grid_rows else None),
         "monteCarlo": monte_carlo([c["net"] for c in cards], run.get("capitalRupees")),
         "market": {"rules": rules, "groups": market(cards, rows, labels) if labels else {}},
         "deskMatch": desk_match(mdb, run, docs),

@@ -144,6 +144,15 @@ worked out from the 15-minute candles on every pass, so a missed pass loses noth
 
 `node scripts/test-swing.mjs` checks it without a network.
 
+## Value at Risk
+
+The box on the Trade analysis page (2026-12-30): the one-day 95% VaR read from history, the average of
+the days beyond it, the worst day, and today's result against it. The paper record is measured against
+the longest finished backtest of the desk's own legs at their live versions (`/api/risk`), because one
+rule version has few paper days. It only reads; it stops nothing. `src/lib/strategy/risk.ts`,
+`src/components/RiskPanel.tsx`, `node scripts/test-risk.mjs`. The backtest's daily loss limit is
+described in `scripts/backtest/README.md`.
+
 ## Conventions worth keeping
 
 **Indian digit grouping everywhere** — `₹3,36,304 Cr`, via `en-IN`. All figures use

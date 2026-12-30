@@ -45,10 +45,8 @@ def on_close(position, price):
     if not ticks or price is None or "spread" in position.context:
         return price
     tick = position.context.get("tick") or TICK
-    # A stock sold short is sold at the bid and bought back at the ask: the same ticks, the other way.
-    way = -1 if (position.context.get("cash") or {}).get("side") == "SHORT" else 1
-    paid = position.entry + way * ticks * tick
-    got = max(min(FLOOR, tick), price - way * ticks * tick)
+    paid = position.entry + ticks * tick
+    got = max(min(FLOOR, tick), price - ticks * tick)
     position.context["spread"] = {"ticks": ticks, "tick": tick, "entryLast": position.entry, "exitLast": price}
     position.entry = paid
     return got

@@ -62,9 +62,13 @@ def execute(run, conn, db):
     # Realistic costs (costs.py): N ticks of spread each way; profits not traded with.
     spread_ticks = int(run.get("spreadTicks") or 0)
     fixed_capital = bool(run.get("fixedCapital")) and bool(capital)
+    # No new trade once the day's closed trades have lost this much, after charges.
+    day_loss_limit = run.get("dayLossLimitRupees") or None
+    # Only the month's N most liquid option stocks, when asked for.
+    top_stocks = run.get("topStocks") or None
     _, payload = fingerprint(setup_ids, start, end, floors,
                              data_revision(conn, start, end, setup_ids), capital, lot_step,
-                             spread_ticks, fixed_capital)
+                             spread_ticks, fixed_capital, day_loss_limit, top_stocks)
     results.record_conditions(db, run_id, payload)
 
     log(f"run {run_id}: setups {describe(setup_ids)} from {start} to {end}")
@@ -76,7 +80,8 @@ def execute(run, conn, db):
 
     positions, report = run_range(conn, setup_ids, start, end,
                                   floors, log=None, on_progress=on_progress, capital=capital,
-                                  lot_step=lot_step, spread_ticks=spread_ticks, fixed_capital=fixed_capital)
+                                  lot_step=lot_step, spread_ticks=spread_ticks, fixed_capital=fixed_capital,
+                                  day_loss_limit=day_loss_limit, top_stocks=top_stocks)
     results.save_results(db, run_id, positions, report)
 
     summary = report["summary"]

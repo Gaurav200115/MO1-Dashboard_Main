@@ -270,6 +270,39 @@ BREAKDOWN_RETRACE_21EMA_U = {
     "risk": dict(U_RISK),
 }
 
+# ---------------- B on the ATR stop (2026-12-30, Gaurav: "create one more strategy that would test B also on
+# the ATR basis") ----------------
+#
+# The desk exactly as it runs live (long v14 / short v10) - entries, levels, caps, A's and C's exits - with
+# one change: B trades A's and C's exit instead of the Rs 550. SL = the stock's 5-min ATR(14) in premium
+# points, capped at Rs 1,000 a lot (points floored to the tick), then the Rs 600 ladder: cost at +900, +600
+# locked at +1,200, every +600 (U_STOP_RISK). So "A-BATR B-BATR C-BATR" is the desk with only B's exit
+# changed - A and B still share the long rule's one trade a stock a day, as on the desk - and B-BATR alone is
+# B on the ATR stop. Backtest only, a book of its own.
+def _b_on_atr(base):
+    ids = {leg: f"{leg}-BATR" for leg in base["setups"]}
+    tags = {"B": "ATR stop, as A and C"}
+    return {
+        "id": f"{base['id']}-batr",
+        "version": 1,
+        "name": f"{base['name']} [B on the ATR stop]",
+        "backtestOnly": True,
+        "book": "desk-b-atr",
+        "setups": list(ids.values()),
+        "setupLabels": {ids[leg]: f"{base['setupLabels'][leg]} [{tags.get(leg, 'as the desk, beside B-BATR')}]"
+                        for leg in ids},
+        "sides": {ids[leg]: base["sides"][leg] for leg in ids},
+        "legs": {setup: leg for leg, setup in ids.items()},
+        "params": copy.deepcopy(base["params"]),
+        "risk": copy.deepcopy(base["risk"]),
+        "legRisk": {leg: dict(U_STOP_RISK) for leg in base["setups"]},
+    }
+
+
+B_ATR_LONG = _b_on_atr(BREAKOUT_RETRACE_21EMA)
+B_ATR_SHORT = _b_on_atr(BREAKDOWN_RETRACE_21EMA)
+
+
 # ---------------- 1-hour swing (2026-12-24, as Gaurav specified it) ----------------
 #
 # The desk's A, B and C entries exactly as they run live (long v14 / short v10: A and C the ATR600U way
@@ -288,13 +321,9 @@ BREAKDOWN_RETRACE_21EMA_U = {
 #   ladder   once price is 1 ATR in our favour the stop goes to the entry (breakeven); every further
 #            1 ATR it moves up 1 ATR - stop at +1 ATR when price reaches +2 ATR, +2 at +3, and on.
 #
-# Two separate books, never one run:
-#   H1   the ATM option (A, B: call; C: put), 1 lot, the ATR in premium points straight (as ATR600U).
-#        The archive keeps only the nearest monthly, so an option held into expiry day closes at 15:15
-#        that day - there is no next-month contract to roll into.
-#   H1EQ the stock itself, bought for delivery (no leverage) with a fixed Rs 35,000 a trade
-#        (cashPerTradeRupees); the ATR on the stock's price. A and B only: a short sale in cash cannot
-#        be held overnight, so C has no stock version.
+# The ATM option (A, B: call; C: put), 1 lot, the ATR in premium points straight (as ATR600U). The archive
+# keeps only the nearest monthly, so an option held into expiry day closes at 15:15 that day - there is
+# no next-month contract to roll into. (The stock version, A-H1EQ / B-H1EQ, was removed 2026-12-30.)
 H1_TAG = "1-hour, 55 EMA, SL 1h ATR/2, BE at +1 ATR then +1 ATR steps, hold 3 days"
 H1_PARAMS = dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS,
                  emaPeriod=55, emaIntervalMinutes=60, entryCutoffIst="15:15",
@@ -309,7 +338,6 @@ H1_RISK = {
     "breakevenAtAtr": 1,
     "ladderStepAtr": 1,
 }
-H1EQ_RISK = dict(H1_RISK, moneyness=None, instrument="EQ", product="CNC", cashPerTradeRupees=35000)
 
 H1_LONG = {
     "id": "breakout-retrace-55ema-h1",
@@ -338,172 +366,6 @@ H1_SHORT = {
     "params": dict(H1_PARAMS),
     "risk": dict(H1_RISK),
 }
-H1EQ_TAG = "stock, delivery, Rs 35,000 a trade, " + H1_TAG
-H1EQ_LONG = {
-    "id": "breakout-retrace-55ema-h1-stock",
-    "version": 2,
-    "name": f"Level Break -> 55 EMA Retrace [{H1EQ_TAG}]",
-    "backtestOnly": True,
-    "book": "h1-stock",
-    "setups": ["A-H1EQ", "B-H1EQ"],
-    "setupLabels": {"A-H1EQ": f"Break & retrace [{H1EQ_TAG}]",
-                    "B-H1EQ": f"Support hold & level cross [{H1EQ_TAG}]"},
-    "sides": {"A-H1EQ": "LONG", "B-H1EQ": "LONG"},
-    "legs": {"A-H1EQ": "A", "B-H1EQ": "B"},
-    "params": dict(H1_PARAMS),
-    "risk": dict(H1EQ_RISK),
-}
-
-# ---------------- stronger OI walls (2026-12-24, as Gaurav specified it) ----------------
-#
-# The desk's A, B and C exactly as they run live (long v14 / short v10) - entries, stops, ladders, caps -
-# with one change: what counts as an OI wall. The desk marks a strike where one side's OI is 1.8x the
-# other's. Away from the money that is close to normal (the OTM side usually carries more), so here a
-# wall needs both:
-#   ratio  the dominant side at least 3x the other (-WALL3) or 5x (-WALL5) - wallRatio;
-#   size   that side's OI among the 3 highest of its side in the ATM +-8 window - call OI for a
-#          resistance, put OI for a support - wallTopOi, levels.top_oi_walls.
-# It applies to every marked level: the majors and the levels B crosses. The per-pivot bar for the major
-# (5x for R1, R3, S1, S3) stays as the desk has it, so under -WALL3 the 3x decides R2, S2, P and B's
-# crosses; under -WALL5 every level is 5x. Two books, 3x and 5x, never one run.
-
-
-def _wall_rules(ratio):
-    tag = f"OI wall {ratio}x + top 3 OI"
-    out = []
-    for base in (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA):
-        ids = {leg: f"{leg}-WALL{ratio}" for leg in base["setups"]}
-        out.append({
-            "id": f"{base['id']}-wall{ratio}",
-            "version": 1,
-            "name": f"{base['name']} [{tag}]",
-            "backtestOnly": True,
-            "book": f"wall-{ratio}x",
-            "setups": list(ids.values()),
-            "setupLabels": {ids[leg]: f"{base['setupLabels'][leg]} [{tag}]" for leg in ids},
-            "sides": {ids[leg]: base["sides"][leg] for leg in ids},
-            "legs": {setup: leg for leg, setup in ids.items()},
-            "params": dict(copy.deepcopy(base["params"]), wallRatio=ratio, wallTopOi=3),
-            "risk": copy.deepcopy(base["risk"]),
-            "legRisk": copy.deepcopy(base["legRisk"]),
-        })
-    return out
-
-
-WALL3_LONG, WALL3_SHORT = _wall_rules(3)
-WALL5_LONG, WALL5_SHORT = _wall_rules(5)
-
-
-# ---------------- the quant ideas (2026-12-25, reports/Quant ideas for NIFTY 200 stocks.pdf) ----------------
-#
-# Ideas 0, A1, B1, B2, B3 and C1 of that report, as Gaurav asked for them. Backtest only, each a book of
-# its own (one idea a run). `engine` names what replays it:
-#   edge      edge_test.py    a study, no trades: do the desk's A, B and C signals beat random entries?
-#   daily     daily_ideas.py  A1, B1 - decided at the day's close, bought at the next open, delivery
-#   intraday  stock_ideas.py  B2, B3, C1 - the desk's own B / C signals (long v14 / short v10 params,
-#                             1-minute closes, till 13:00), traded in the stock instead of the option
-# Every trade in the stock is Rs 35,000 (A1: Rs 600 of risk). One daily ATR everywhere: the mean true
-# range of the 14 sessions before (hold_study.daily_atr_pct). idea_check.py writes the marks under a run.
-#
-# Where the report left a choice open, the choice is here and in the README ("The quant ideas").
-IDEA_CASH = {"lots": 1, "moneyness": None, "instrument": "EQ", "product": "CNC", "cashPerTradeRupees": 35000,
-             "atrSessions": 14}
-IDEA_SIGNAL_PARAMS = dict(SHARED_PARAMS, pivotMinSkew=dict(PIVOT_MIN_SKEW), **U_ENTRY_PARAMS, engine="intraday")
-
-
-def _idea(setup, sid, name, side, params, risk, legs=None):
-    return {"id": sid, "version": 1, "name": name, "backtestOnly": True, "book": "idea-" + setup.lower(),
-            "setups": [setup], "setupLabels": {setup: name}, "sides": {setup: side},
-            "legs": legs or {}, "params": copy.deepcopy(params), "risk": copy.deepcopy(risk)}
-
-
-# 0 - the edge test. Reads both rules' signals; trades nothing.
-IDEA_0 = _idea("IDEA0", "idea-0-edge-test", "Idea 0: edge test of the A, B, C signals", "BOTH",
-               dict(IDEA_SIGNAL_PARAMS, engine="edge", repeats=1000, levelSets=20, neighbourDays=10,
-                    laterMinutes=60), {"lots": 1})
-
-# A1 - today's close is the highest of 250 sessions -> buy the next open; trail 3 daily ATR under the
-# highest close; out at the next open after a close under it. Size Rs 600 / the stop distance.
-# A1-PB - the same, but first a pullback to the 21-day EMA and a fresh close over the level broken.
-A1_PARAMS = {"engine": "daily", "daily": "breakout", "highSessions": 250, "pullbackEma": None,
-             "maxOpenTrades": None}
-A1_RISK = dict(IDEA_CASH, cashPerTradeRupees=None, riskRupees=600, trailAtr=3)
-IDEA_A1 = _idea("A1", "idea-a1-breakout-52w", "Idea A1: 52-week-high breakout, 3 ATR trail (stock)", "LONG",
-                A1_PARAMS, A1_RISK)
-IDEA_A1_PB = _idea("A1-PB", "idea-a1-breakout-52w-pullback",
-                   "Idea A1 v2: 52-week-high breakout after a 21-day EMA pullback (stock)", "LONG",
-                   dict(A1_PARAMS, pullbackEma=21), A1_RISK)
-
-# B1 - over the 200-day average and 6-month return in the top half; the 3 weakest over 3 days; buy the
-# next open; out after a close over the 5-day average or 5 sessions; emergency stop 3 daily ATR.
-# "Skip if results are due in 5 days" is NOT applied: the archive holds no results calendar.
-IDEA_B1 = _idea("B1", "idea-b1-dip-in-uptrend", "Idea B1: 3-day dip in an uptrend (stock)", "LONG",
-                {"engine": "daily", "daily": "dip", "trendAverage": 200, "strengthSessions": 126,
-                 "dipSessions": 3, "picks": 3, "exitAverage": 5, "holdSessions": 5, "maxOpenTrades": 3},
-                dict(IDEA_CASH, stopAtr=3))
-
-# B2 - every B signal, bought in the stock, stop one daily ATR, out at 15:15 on day 2 (the main test,
-# fixed before any run). -D1 and -D3 record days 1 and 3. holdSessions counts the entry day.
-_B2_RISK = dict(IDEA_CASH, stopAtr=1)
-IDEA_B2, IDEA_B2_D1, IDEA_B2_D3 = (
-    _idea(setup, sid, f"Idea B2: B's signal held to day {days} (stock)", "LONG",
-          dict(IDEA_SIGNAL_PARAMS, holdSessions=days + 1), _B2_RISK, {setup: "B"})
-    for setup, sid, days in (("B2", "idea-b2-hold-day2", 2), ("B2-D1", "idea-b2-hold-day1", 1),
-                             ("B2-D3", "idea-b2-hold-day3", 3)))
-
-# B3 - B2, but only the signals a win-chance formula scores 50% or more. Five facts, chosen beforehand;
-# the formula is refitted each month on B signals already finished, and takes nothing until it has 100.
-IDEA_B3 = _idea("B3", "idea-b3-scored", "Idea B3: B2 with a win-chance score (stock)", "LONG",
-                dict(IDEA_SIGNAL_PARAMS, holdSessions=3, score={
-                    "facts": ["entryTime", "gapPct", "niftyMovePct", "emaGapPct", "daysToExpiry"],
-                    "minChance": 0.5, "minTrained": 100, "ridge": 1.0}), _B2_RISK, {"B3": "B"})
-
-# C1 - C's signals sold short in the stock, intraday, out 15:15, stop one daily ATR.
-# C1-PUT - the ATM put instead, 1 lot, out when the STOCK reaches that same stop, or 15:15.
-# C1-WARN - B2, but no buying in a stock whose C signal has fired earlier that day.
-IDEA_C1 = _idea("C1", "idea-c1-short", "Idea C1: C's breakdown sold short, intraday (stock)", "SHORT",
-                dict(IDEA_SIGNAL_PARAMS, holdSessions=1), dict(IDEA_CASH, product="MIS", stopAtr=1), {"C1": "C"})
-IDEA_C1_PUT = _idea("C1-PUT", "idea-c1-put", "Idea C1: C's breakdown with a bought put", "SHORT",
-                    dict(IDEA_SIGNAL_PARAMS, holdSessions=1),
-                    {"lots": 1, "moneyness": "ATM", "atrSessions": 14, "stopAtr": 1, "stepCostRupees": 1000},
-                    {"C1-PUT": "C"})
-IDEA_C1_WARN = _idea("C1-WARN", "idea-c1-warning", "Idea C1: B2 with C as a do-not-buy warning (stock)", "LONG",
-                     dict(IDEA_SIGNAL_PARAMS, holdSessions=3, skipAfterC=True), _B2_RISK, {"C1-WARN": "B"})
-
-IDEAS = (IDEA_0, IDEA_A1, IDEA_A1_PB, IDEA_B1, IDEA_B2, IDEA_B2_D1, IDEA_B2_D3, IDEA_B3,
-         IDEA_C1, IDEA_C1_PUT, IDEA_C1_WARN)
-
-
-# ---------------- Gamma Blast on NIFTY's expiry days (2026-12-27) ----------------
-#
-# The expiry-day alerts of app/scripts/gamma_alert, traded over the archive: the score itself is that
-# script's own code, `scoring` its own settings (tests/test_gamma_blast.py checks they are still its
-# defaults). The entry, stop and exit are the backtest's - the alerts have none. gamma_blast.py.
-#   GB4 every 4/4 alert    GB3 every 3/4 and 4/4 alert    GB1400 call + put at 14:00, the yardstick
-GAMMA_PARAMS = {
-    "engine": "gamma", "instrument": "NIFTY", "minScore": 4, "fixedPoll": None,
-    "entryDelayMinutes": 1, "lastEntryPoll": "15:10", "exitAt": "15:20", "maxTradesPerDay": 2,
-    "scoring": {"BASELINE_START": "09:20", "ALERT_START": "13:30", "ALERT_END": "15:20", "POLL_MINUTES": "5",
-                "WALL_MAX_PCT": "1.0", "COMPRESSION_MINUTES": "30", "COMPRESSION_RATIO": "1.0",
-                "MORNING_START": "09:15", "MORNING_END": "12:15", "IV_BOUNCE_PCT": "8", "BREAK_MINUTES": "15",
-                "UNWIND_MIN_PCT": "2", "VOLUME_MULTIPLE": "1.5", "WATCH_COOLDOWN_MIN": "30",
-                "BLAST_COOLDOWN_MIN": "30"},
-}
-GAMMA_RISK = {"lots": 1, "moneyness": "ATM", "stopPct": 50, "doubleAt": 2, "trailPct": 50}
-
-
-def _gamma(setup, sid, name, **params):
-    return {"id": sid, "version": 1, "name": name, "backtestOnly": True, "book": sid, "setups": [setup],
-            "setupLabels": {setup: name}, "sides": {setup: "BOTH"}, "legs": {},
-            "params": dict(copy.deepcopy(GAMMA_PARAMS), **params), "risk": dict(GAMMA_RISK)}
-
-
-GAMMAS = (_gamma("GB4", "gamma-blast-4", "Gamma Blast: every 4/4 alert (NIFTY weekly, ATM)"),
-          _gamma("GB3", "gamma-blast-3", "Gamma Blast: every 3/4 and 4/4 alert (NIFTY weekly, ATM)", minScore=3),
-          _gamma("GB1400", "gamma-blast-1400", "Gamma Blast yardstick: call + put at 14:00 (NIFTY weekly, ATM)",
-                 minScore=None, fixedPoll="14:00"))
-
-
 # ---------------- the MTF swing (2026-12-29) ----------------
 #
 # Gaurav's rules, every open point answered by him before it was built; mtf_swing.py has them in one place.
@@ -531,17 +393,12 @@ MTFS = (_mtf("MTF-1M", "mtf-swing-1m", "MTF swing: top 3 sectors by 1-month retu
 
 
 def engine_of(strategy):
-    """Which engine replays a quant idea ("edge", "daily", "intraday"), a Gamma Blast rule ("gamma") or the
-    MTF swing ("mtf"); None for every other rule."""
+    """Which engine replays the MTF swing ("mtf"); None for every other rule."""
     return strategy["params"].get("engine")
 
 
 def is_hour_swing(strategy):
     return bool(strategy["params"].get("hourSwing"))
-
-
-def is_stock(strategy):
-    return strategy["risk"].get("instrument") == "EQ"
 
 
 def leg_of(strategy, setup):
@@ -551,11 +408,13 @@ def leg_of(strategy, setup):
 
 # 2026-12-21 (Gaurav): S1-0930 / S1-0945, -P15 / -RV5 / -RV3, every -SEC1 / -SEC2 / -SEC6 and NIFTY's
 # -NATR2 removed. Their code is kept on the branch archive/removed-strategies-2026-12-21.
+# 2026-12-30 (Gaurav): A-H1EQ / B-H1EQ, -WALL3 / -WALL5, the quant ideas (IDEA0, A1, A1-PB, B1, B2, B2-D1,
+# B2-D3, B3, C1, C1-PUT, C1-WARN) and NIFTY's Gamma Blast (GB4, GB3, GB1400) removed. Their code is kept on
+# the branch archive/removed-strategies-2026-12-30.
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                  H1_LONG, H1_SHORT, H1EQ_LONG,
-                  WALL3_LONG, WALL3_SHORT, WALL5_LONG, WALL5_SHORT) + IDEAS + GAMMAS + MTFS
+                  B_ATR_LONG, B_ATR_SHORT, H1_LONG, H1_SHORT) + MTFS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -666,7 +525,7 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -WALL3, -WALL5), the quant ideas, Gamma Blast and the MTF swings are alternatives, not additions - replay "
+        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -BATR), the 1-hour swing and the MTF swings are alternatives, not additions - replay "
                          "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]

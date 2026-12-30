@@ -26,25 +26,14 @@ Every command that replays takes --setups, defaulting to all of them:
     --setups A-ATR600U C-ATR600U B-ATR600
                       ATR600U's A and C with ATR600's B, one book - one version
                       of each leg - backtest only
+    --setups A-BATR B-BATR C-BATR
+                      the desk with one change: B trades A's and C's exit (SL 5-min
+                      ATR capped Rs 1,000 a lot, Rs 600 ladder) instead of the Rs 550.
+                      B-BATR alone = B on the ATR stop - backtest only
     --setups A-H1 B-H1 C-H1
                       the 1-hour swing on the ATM option: the desk's A/B/C on 1-hour
                       closes with the 55 EMA, held up to 3 sessions, SL 1-hour ATR/2,
                       cost at +1 ATR then +1 ATR steps - backtest only (now / queue)
-    --setups A-H1EQ B-H1EQ
-                      the same on the stock itself, delivery, Rs 35,000 a trade
-                      (use --capital 210000 for 3 open under the 2x rule) - backtest only
-    --setups A-WALL3 B-WALL3 C-WALL3   (or A-WALL5 B-WALL5 C-WALL5)
-                      the desk's A/B/C with stronger OI walls: one side at least 3x (5x)
-                      the other AND among the 3 highest OI of its side - backtest only
-    --setups IDEA0    the quant ideas (reports/Quant ideas for NIFTY 200 stocks.pdf), one a run, backtest
-                      only; ranges of years are allowed. IDEA0 = the edge test of the A, B, C signals (a
-                      study, no trades). A1 / A1-PB = 52-week-high breakout. B1 = dip in an uptrend.
-                      B2 (/ B2-D1 / B2-D3) = B held 2 (1 / 3) days in the stock. B3 = B2 with a score.
-                      C1 = C sold short intraday, C1-PUT = with a put, C1-WARN = B2 with C as a warning.
-                      Each prints its marks (idea_check.py) - see README "The quant ideas"
-    --setups GB4      the Gamma Blast alerts (app/scripts/gamma_alert) traded on NIFTY's expiry days, one a
-                      run - backtest only. GB4 = every 4/4 alert, GB3 = every 3/4 and 4/4 alert, GB1400 = the
-                      ATM call + put at 14:00, the yardstick. See README "Gamma Blast on NIFTY"
     --setups MTF-1M   the MTF swing in stocks (Kotak Neo MTF), one a run, ranges of years allowed, backtest only:
                       a week or two inside S1-R2 of the weekly pivots, 55 EMA over 144 on 15 minutes, limit buy
                       at the range's heaviest price, only in the 3 sectors with the best 1-month return.
@@ -381,7 +370,7 @@ def _prepare(conn, args):
     revision = data_revision(conn, args.start, args.end, args.setups)
     run_id, payload = fingerprint(args.setups, args.start, args.end,
                                   S.GATE_FLOORS, revision, args.capital, _lot_step(args),
-                                  args.spread_ticks, args.fixed_capital)
+                                  args.spread_ticks, args.fixed_capital, args.day_loss_limit, args.top)
     return run_id, payload
 
 
@@ -435,7 +424,8 @@ def cmd_now(args):
         positions, report = run_range(conn, args.setups, args.start, args.end,
                                       S.GATE_FLOORS, on_progress=progress, capital=args.capital,
                                       lot_step=_lot_step(args), spread_ticks=args.spread_ticks,
-                                      fixed_capital=args.fixed_capital)
+                                      fixed_capital=args.fixed_capital, day_loss_limit=args.day_loss_limit,
+                                      top_stocks=args.top)
         results.save_results(db, run_id, positions, report)
 
     print(" " * 40, end="\r")
@@ -556,6 +546,12 @@ def main():
         p.add_argument("--fixed-capital", action="store_true",
                        help="with --capital: profits are not traded with - trades may use half the "
                             "starting capital at most")
+        p.add_argument("--day-loss-limit", type=float, default=None,
+                       help="no new trade once the day's closed trades have lost this many rupees after "
+                            "charges (e.g. 2500); open trades run on. The desk's day trades only")
+        p.add_argument("--top", type=int, default=None,
+                       help="only the N most liquid option stocks of each month (its liquidity rank, "
+                            "re-picked monthly), e.g. 15; default every stock in the month's list")
         p.add_argument("--grow-lots", action="store_true",
                        help="with --capital: 1 lot per Rs 35,000 of the usable half - Rs 70,000 in the "
                             "account (140,000 = 2 lots ...), never coming down")
@@ -568,8 +564,7 @@ def main():
         args.end = dt.date.today()
     if getattr(args, "start", None) and args.start > args.end:
         parser.error("--from is after --to")
-    # The quant ideas and the MTF swing read stock prices, which go back 5 years, and Gamma Blast one day a week; the
-    # limit is for the option replays.
+    # The MTF swing reads stock prices, which go back 5 years; the limit is for the option replays.
     picked = getattr(args, "setups", None) or []
     ideas = bool(picked) and all(engine_of(STRATEGIES[SETUPS[s]["strategy"]]) for s in picked)
     if getattr(args, "start", None) and not ideas and (args.end - args.start).days > S.MAX_RANGE_DAYS:

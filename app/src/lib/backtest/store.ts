@@ -1,5 +1,7 @@
 import type { Collection, Document } from "mongodb";
 import { getDb, isConfigured } from "@/lib/mongo";
+import { activeStrategies } from "@/lib/strategy/registry";
+import type { DayNet } from "@/lib/strategy/risk";
 import type { StrategyTrade } from "@/lib/strategy/types";
 
 /**
@@ -87,6 +89,12 @@ export interface BacktestRun {
   spreadTicks?: number | null;
   /** Profits are not traded with: trades may use the starting capital at most. */
   fixedCapital?: boolean | null;
+  /** No new trade once a day's closed trades have lost this much after charges (lib/backtest/dayLimit.ts). */
+  dayLossLimitRupees?: number | null;
+  /** Only the month's N most liquid option stocks (liquidity_rank order), re-picked each month; absent = all. */
+  topStocks?: number | null;
+  /** Top-stocks runs: each month's stocks the run was limited to, rank 1 first ("2026-10": [...]). */
+  topStocksByMonth?: Record<string, string[]> | null;
   /** The capital ledger (backtest/ledger.py), on runs with a capital. */
   ledger?: LedgerReport | null;
   /** The quant ideas: the marks written under the run (backtest/idea_check.py), as text lines. */
@@ -200,6 +208,45 @@ export async function runTrades(runId: string): Promise<BacktestTrade[]> {
   const collection = await trades();
   if (!collection) return [];
   return collection.find({ runId }).sort({ openedAt: 1 }).toArray();
+}
+
+export interface DeskRunDays {
+  runId: string;
+  /** The lowest its account fell to, in rupees: a small account affords fewer trades. Null without a ledger. */
+  low: number | null;
+  /** Each day's net after charges, oldest first. */
+  days: DayNet[];
+}
+
+/**
+ * The days of the longest finished run of exactly the desk's live legs at their live versions, one lot,
+ * with the spread paid, no daily loss limit and every stock: how the rule that trades today has behaved.
+ */
+export async function deskRunDays(): Promise<DeskRunDays | null> {
+  const [runCollection, tradeCollection] = await Promise.all([runs(), trades()]);
+  if (!runCollection || !tradeCollection) return null;
+  const live = activeStrategies();
+  const run = await runCollection.findOne(
+    {
+      status: "done",
+      setups: live.flatMap((s) => s.setups.map((leg) => leg.id)).sort(),
+      $and: live.map(({ id, version }) => ({ strategies: { $elemMatch: { id, version } } })),
+      spreadTicks: { $gte: 1 },
+      lotStepRupees: null,
+      dayLossLimitRupees: null,
+      topStocks: null,
+    },
+    { sort: { sessions: -1, finishedAt: -1 }, projection: { "ledger.low": 1 } }
+  );
+  if (!run) return null;
+  const days = await tradeCollection
+    .aggregate<{ _id: string; net: number }>([
+      { $match: { runId: run._id, status: "closed" } },
+      { $group: { _id: "$tradingDate", net: { $sum: { $subtract: ["$profit", { $ifNull: ["$charges", 0] }] } } } },
+      { $sort: { _id: 1 } },
+    ])
+    .toArray();
+  return { runId: run._id, low: run.ledger?.low ?? null, days: days.map((d) => ({ date: d._id, net: d.net })) };
 }
 
 /**

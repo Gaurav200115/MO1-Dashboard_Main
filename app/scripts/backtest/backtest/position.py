@@ -134,9 +134,7 @@ class Position:
     def profit(self):
         if self.exit_price is None:
             return None
-        # A stock sold short (quant idea C1) earns when the price falls; everything else is bought.
-        way = -1 if (self.context.get("cash") or {}).get("side") == "SHORT" else 1
-        return (self.exit_price - self.entry) * self.qty * way
+        return (self.exit_price - self.entry) * self.qty
 
 
 def open_position(signal, strategy, fill, lot_size, expiry, strike, option_type, gate, trading_date):

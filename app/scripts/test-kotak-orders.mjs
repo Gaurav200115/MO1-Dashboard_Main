@@ -250,9 +250,9 @@ let seq = 0;
 function trade(over = {}) {
   seq += 1;
   return {
-    _id: `${DAY}:breakout-retrace-21ema:TVSMOTOR:A:${seq}`,
+    _id: `${DAY}:breakout-retrace-21ema:TVSMOTOR:B:${seq}`,
     strategyId: "breakout-retrace-21ema",
-    setup: "A",
+    setup: "B",
     symbol: "TVSMOTOR",
     instrument: { tradingsymbol: "TVSMOTOR26NOV2900CE", lotSize: 250, strike: 2900, type: "CE", expiry: "2026-11-26", tickSize: 0.05 },
     qty: 250,

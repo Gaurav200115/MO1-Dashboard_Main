@@ -158,7 +158,7 @@ process.env.MARKET_DATA = "kotak";
     schedule: () => () => {},
   });
   const trade = {
-    _id: `${DAY}:breakout-retrace-21ema:TVSMOTOR:A:1`, strategyId: "breakout-retrace-21ema", setup: "A", symbol: "TVSMOTOR",
+    _id: `${DAY}:breakout-retrace-21ema:TVSMOTOR:B:1`, strategyId: "breakout-retrace-21ema", setup: "B", symbol: "TVSMOTOR",
     instrument: { tradingsymbol: KOTAK, lotSize: 250, strike: 2900, type: "CE", expiry: "2027-01-26", tickSize: 0.05 },
     qty: 250, riskPerUnit: 2.2, stop: 27.8,
   };

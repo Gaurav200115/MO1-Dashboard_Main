@@ -1,12 +1,12 @@
-"""The 1-hour swing (A-H1 / B-H1 / C-H1, A-H1EQ / B-H1EQ) - hour_swing.py, Gaurav 2026-12-24.
+"""The 1-hour swing (A-H1 / B-H1 / C-H1) - hour_swing.py, Gaurav 2026-12-24 (A-H1EQ / B-H1EQ removed 2026-12-30).
 
   - 1-hour candles from 09:15, closing with their last minute; a missing last minute closes late
   - the 55 EMA and the ATR(14) on them, across sessions; a corporate action rescales both
   - the exit: SL = ATR / 2, cost at +1 ATR, then +1 ATR for every further ATR; a gap fills at the open
   - the rule: the desk's entry params exactly, but the 55 EMA on 1-hour candles; books kept apart
-  - delivery charges, Python and charges.ts the same
-  - whole runs over a stand-in archive: the stock held 3 sessions to its time exit, the option
-    stopped on an overnight gap, an option out on its expiry day, one position a stock
+  - delivery charges (MTF's base, and stored stock runs), Python and charges.ts the same
+  - whole runs over a stand-in archive: an option held 3 sessions to its time exit, one stopped on an
+    overnight gap, one out on its expiry day, one position a stock
 
     py -3.12 tests/test_hour_swing.py
 """
@@ -94,11 +94,11 @@ close("... and the ATR", clock.atr, 1.125)
 # ---------------- the exit ----------------
 
 
-def pos(entry=100.0, qty=10, opt="EQ"):
-    p = Position(symbol="X", setup="A-H1EQ", trading_date="2026-10-12", strategy_id="s", strategy_version=1,
+def pos(entry=100.0, qty=10, opt="CE"):
+    p = Position(symbol="X", setup="A-H1", trading_date="2026-10-12", strategy_id="s", strategy_version=1,
                  option_type=opt, expiry=None, strike=None, qty=qty, entry=entry, entry_at=at(D0, 10, 14),
                  risk_per_unit=0, risk_capped=False, stop=0, target=0)
-    return H.arm(p, 4.0, S.H1EQ_RISK)
+    return H.arm(p, 4.0, S.H1_RISK)
 
 
 p = pos()
@@ -142,16 +142,13 @@ check("entry params are the desk's live ones, but for the EMA and the 1-hour swi
       {k: v for k, v in desk.items() if k not in ("emaPeriod", "emaIntervalMinutes", "entryCutoffIst")})
 check("v2: entries on any 1-hour close up to 15:14 (cutoff 15:15, strictly before)", mine["entryCutoffIst"], "15:15")
 check("... the desk itself keeps 13:00", desk["entryCutoffIst"], "13:00")
-check("v2 on all three strategies", [st["version"] for st in (S.H1_LONG, S.H1_SHORT, S.H1EQ_LONG)], [2, 2, 2])
+check("v2 on both strategies", [st["version"] for st in (S.H1_LONG, S.H1_SHORT)], [2, 2])
 check("55 EMA on 1-hour candles", (mine["emaPeriod"], mine["emaIntervalMinutes"], mine["signalBarMinutes"]),
       (55, 60, 60))
 check("ATR(14) on 1-hour, / 2, cost at +1 ATR, steps of 1 ATR",
       tuple(S.H1_RISK[k] for k in ("atrPeriod", "atrIntervalMinutes", "atrStopDivisor", "breakevenAtAtr",
                                    "ladderStepAtr")), (14, 60, 2, 1, 1))
 check("held up to 3 sessions", mine["holdSessions"], 3)
-check("the stock: delivery, Rs 35,000 a trade",
-      (S.H1EQ_RISK["product"], S.H1EQ_RISK["cashPerTradeRupees"]), ("CNC", 35000))
-check("the stock book has A and B only", S.H1EQ_LONG["setups"], ["A-H1EQ", "B-H1EQ"])
 check("the option book has all three", sorted(S.H1_LONG["setups"] + S.H1_SHORT["setups"]),
       ["A-H1", "B-H1", "C-H1"])
 check("A-H1 B-H1 C-H1 run together", S.selection(["A-H1", "B-H1", "C-H1"])[0],
@@ -166,21 +163,18 @@ def refused(ids):
     return False
 
 
-check("the option and the stock books never share a run", refused(["A-H1", "A-H1EQ"]), True)
+check("the stock version is gone", [s for s in S.SETUPS if "H1EQ" in s], [])
 check("nor the 1-hour swing with the desk", refused(["A-H1", "B"]), True)
 check("nor with ATR600", refused(["C-H1", "B-ATR600"]), True)
 check("the live desk's registry mirror is untouched", S.check_against_registry(), [])
-check("shares = Rs 35,000 // price", H.stock_shares(1025.0, S.H1EQ_RISK), 34)
-check("a stock over Rs 35,000 a share buys nothing", H.stock_shares(40000.0, S.H1EQ_RISK), 0)
-check("two lots when lots grow: Rs 70,000", H.stock_shares(1000.0, S.H1EQ_RISK, 2), 70)
 
 ts = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts").read_text(encoding="utf-8")
-rows = re.findall(r'\["([ABC]-H1(?:EQ)?)", "([\w-]+)", "[^"]*", "(LONG|SHORT)", "([\w-]+)"\]', ts)
-check("setups.ts lists the same five legs, strategies, sides and books",
+rows = re.findall(r'\["([ABC]-H1)", "([\w-]+)", "[^"]*", "(LONG|SHORT)", "([\w-]+)"\]', ts)
+check("setups.ts lists the same three legs, strategies, sides and books",
       sorted(rows), sorted((s, m["strategy"], m["side"], S.book_of(S.STRATEGIES[m["strategy"]]))
                            for s, m in S.SETUPS.items() if "-H1" in s))
 
-# ---------------- delivery charges ----------------
+# ---------------- delivery charges (the MTF swing's base; stored stock runs) ----------------
 
 TS_CHARGES = (Path(__file__).resolve().parents[3] / "src" / "lib" / "strategy" / "charges.ts").read_text(encoding="utf-8")
 start = TS_CHARGES.index("export const BACKTEST_EQUITY_DELIVERY_RATES = {")
@@ -202,9 +196,9 @@ close("an option is charged as before", charges.of_position(opt), charges.round_
 #
 #   day 1  09:15-10:13 at 1018, 10:14 closes 1025 -> B at 10:14, spot 1025
 #          the candle's true range against the 1000 close before it: 25 -> ATR (4 x 13 + 25) / 14 = 5.5
-#          SL 1025 - 2.75 = 1022.25; cost at 1030.50; +1 ATR at 1036
-#   day 2  opens 1032 (cost), then 1037 (SL +1 ATR = 1030.50)
-#   day 3  1037 all day -> out at 15:15 on the 3rd session, at the last price
+#   the ATM call: 20 at the entry -> SL 20 - 2.75 = 17.25 in premium points; cost at +1 ATR = 25.50,
+#          +1 ATR locked at 31; day 2 opens 27 (cost), then 32 (SL 25.50); day 3 32 all day -> out at
+#          15:15 on the 3rd session, at the last price
 
 DAYS = [dt.date(2026, 10, 12), dt.date(2026, 10, 13), dt.date(2026, 10, 14), dt.date(2026, 10, 15),
         dt.date(2026, 10, 16)]
@@ -313,26 +307,36 @@ def run(setups, fake, end=DAYS[-1], capital=None):
         H.db, runner._session_plans = real_db, real_plans
 
 
-closed, notes, ledger, sessions = run(["B-H1EQ"], FakeDb(stock_path), end=DAYS[0], capital=210000)
-check("one stock trade (entries on day 1 only)", len(closed), 1)
+def option_run(day, h, m):
+    if day == DAYS[0]:
+        return 20.0 if (h, m) <= (10, 14) else 21.0
+    if day == DAYS[1]:
+        return 27.0 if (h, m) < (10, 0) else 32.0
+    return 32.0
+
+
+def flat_option(day, h, m):
+    return 20.0
+
+
+closed, notes, ledger, sessions = run(["B-H1"], FakeDb(stock_path, option_run), end=DAYS[0], capital=70000)
+check("one trade (entries on day 1 only)", len(closed), 1)
 t = closed[0]
-check("B on the 10:14 close over R1", (t.setup, t.entry_at, t.entry), ("B-H1EQ", at(DAYS[0], 10, 14), 1025.0))
-check("34 shares (Rs 35,000 // 1025)", t.qty, 34)
+check("B on the 10:14 close over R1", (t.setup, t.entry_at, t.entry), ("B-H1", at(DAYS[0], 10, 14), 20.0))
+check("1 lot", t.qty, 250)
 close("ATR 5.5 at the entry candle", t.context["h1Atr"]["atr"], 5.5)
-close("SL 1022.25 at entry", t.context["h1Atr"]["stop"], 1022.25)
+close("SL 17.25 at entry", t.context["h1Atr"]["stop"], 17.25)
 check("held till the 3rd session", t.context["holdUntil"], DAYS[2].isoformat())
-check("cost at day 2's open, then +1 ATR", [round(s["stop"], 2) for s in t.ladder], [1025.0, 1030.5])
+check("cost at day 2's open, then +1 ATR", [round(s["stop"], 2) for s in t.ladder], [20.0, 25.5])
 check("out on the 3rd session at the last price, as a time exit",
-      (t.exit_reason, t.exit_price, t.exit_at.date()), ("time-exit", 1037.0, DAYS[2]))
-close("profit (1037 - 1025) x 34", t.profit, 408.0)
-check("delivery charges booked in the ledger",
-      round(ledger.balance, 2), round(210000 + 408 - charges.round_trip(1025 * 34, 1037 * 34,
-                                                                        charges.EQUITY_DELIVERY_RATES), 2))
-check("the stock book's trade is marked as delivery", t.context["cash"]["product"], "CNC")
+      (t.exit_reason, t.exit_price, t.exit_at.date()), ("time-exit", 32.0, DAYS[2]))
+close("profit (32 - 20) x 250", t.profit, 3000.0)
+check("option charges booked in the ledger",
+      round(ledger.balance, 2), round(70000 + 3000 - charges.round_trip(20 * 250, 32 * 250), 2))
 
 # One position a stock: the same stock signalling again on day 2 while held is turned away.
-closed, notes, _, _ = run(["B-H1EQ"], FakeDb(
-    lambda d, h, m: stock_path(DAYS[0], h, m) if d == DAYS[0] else 1026.0))
+closed, notes, _, _ = run(["B-H1"], FakeDb(
+    lambda d, h, m: stock_path(DAYS[0], h, m) if d == DAYS[0] else 1026.0, flat_option))
 check("never a second position in a stock already held", notes["rejected"].get("already holding the stock", 0) > 0, True)
 check("... so one trade on it at a time", len({(p.entry_at) for p in closed if p.entry_at.date() <= DAYS[2]}), 1)
 
@@ -359,7 +363,7 @@ check("out on its expiry day as `expiry`", (t.exit_reason, t.exit_at.date()), ("
 
 
 # A position still open when the range ends runs on to its own exit; no new entries after the end.
-closed, _, _, sessions = run(["B-H1EQ"], FakeDb(stock_path), end=DAYS[0])
+closed, _, _, sessions = run(["B-H1"], FakeDb(stock_path, flat_option), end=DAYS[0])
 check("a trade opened on the last day of the range runs on to its 3rd session",
       (len(closed), closed[0].exit_at.date(), closed[0].exit_reason), (1, DAYS[2], "time-exit"))
 check("the run counts only the range's sessions", sessions, 1)
@@ -370,15 +374,16 @@ for (h, m), label in (((13, 14), "13:14"), ((15, 14), "15:14")):
         if day != DAYS[0]:
             return 1026.0
         return 1018.0 if (hh, mm) < (h, m) else 1025.0
-    closed, _, _, _ = run(["B-H1EQ"], FakeDb(late), end=DAYS[0])
+    closed, _, _, _ = run(["B-H1"], FakeDb(late, flat_option), end=DAYS[0])
     check(f"a 1-hour close over the level at {label} is taken",
-          [(p.entry_at.time(), p.entry) for p in closed], [(dt.time(h, m), 1025.0)])
+          [(p.entry_at.time(), p.entry) for p in closed], [(dt.time(h, m), 20.0)])
 check("... and the 15:14 entry is held overnight, not flattened at 15:15 the same day",
       closed[0].exit_at.date() > DAYS[0], True)
 
 # The short 15:15 candle (15:15 to the close) never enters.
-closed, _, _, _ = run(["B-H1EQ"], FakeDb(
-    lambda d, hh, mm: (1018.0 if (hh, mm) < (15, 20) else 1025.0) if d == DAYS[0] else 1018.0), end=DAYS[0])
+closed, _, _, _ = run(["B-H1"], FakeDb(
+    lambda d, hh, mm: (1018.0 if (hh, mm) < (15, 20) else 1025.0) if d == DAYS[0] else 1018.0, flat_option),
+    end=DAYS[0])
 check("a move after 15:15 gives no entry", closed, [])
 
 # A short (C) buys the put.
