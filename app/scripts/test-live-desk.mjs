@@ -188,9 +188,9 @@ let seq = 0;
 function trade(symbol = "TVSMOTOR", over = {}) {
   seq += 1;
   return {
-    _id: `${DAY}:breakout-retrace-21ema:${symbol}:A:${seq}`,
+    _id: `${DAY}:breakout-retrace-21ema:${symbol}:B:${seq}`,
     strategyId: "breakout-retrace-21ema",
-    setup: "A",
+    setup: "B",
     symbol,
     instrument: { tradingsymbol: `${symbol}26NOV2900CE`, lotSize: 250, strike: 2900, type: "CE", expiry: "2026-11-26" },
     qty: 250,
@@ -722,6 +722,22 @@ fresh("fast-poll");
   check("then every 500 ms", buySleeps.slice(14, 16), [500, 500]);
   const [p] = (await desk.status()).positions;
   check("and the fill is still picked up", [p.state, p.entry.status], ["open", "filled"]);
+}
+
+// ------------------------------------------------------------ B only (2026-12-30)
+
+fresh("b-only");
+{
+  const kite = new FakeKite();
+  const { desk } = makeDesk(kite);
+  check("live sends setup B only", [...mode.LIVE_SETUPS], ["B"]);
+  await desk.onEntry(trade("ALPHA", { setup: "A" }), quote(30, 29.9, 30));
+  await desk.onEntry(trade("CHARLIE", { setup: "C", strategyId: "breakdown-retrace-21ema" }), quote(30, 29.9, 30));
+  check("an A or a C entry stays on paper: no order, no position",
+        [kite.count("place"), (await desk.status()).positions.length], [0, 0]);
+  await desk.onEntry(trade("BRAVO"), quote(30, 29.9, 30));
+  check("a B entry is sent", [kite.count("place", (c) => c[1].transactionType === "BUY"), (await desk.status()).positions.map((p) => p.setup)],
+        [1, ["B"]]);
 }
 
 rmSync(runtime, { recursive: true, force: true });

@@ -6,7 +6,7 @@ import { kiteBroker } from "./broker";
 import { kiteBrokerOnDeskSymbols, warmKiteSymbols } from "./kiteSymbols";
 import { kotakJournal, readDay, saveDay } from "./journal";
 import { kotakBroker, registerKotakContract, warmKotakOrders } from "@/lib/kotak/orders";
-import { kiteModeStore, kotakModeStore, liveEntriesOn, liveMaxOpen, type ExecutionMode, type ModeStore } from "./mode";
+import { kiteModeStore, kotakModeStore, LIVE_SETUPS, liveEntriesOn, liveMaxOpen, type ExecutionMode, type ModeStore } from "./mode";
 import { DEFAULT_TICK, entryLimit, exitPrice, limitUnder, orderTag, stopPrices, tickDown } from "./orderMath";
 import { accountOf, checkCapital, describeAccount, describeCapital, type Account } from "@/lib/strategy/capital";
 import {
@@ -165,6 +165,11 @@ export class LiveDesk {
     this.remember(trade.instrument.tradingsymbol, quote);
     if (!(await this.deps.entriesOn())) return;
     if (this.find(trade._id)) return;
+    // B only for real orders (mode.ts LIVE_SETUPS, 2026-12-30); A and C stay on paper.
+    if (!LIVE_SETUPS.has(trade.setup)) {
+      this.log(`${trade.symbol}: setup ${trade.setup} is paper only - live sends ${[...LIVE_SETUPS].join(", ")}`);
+      return;
+    }
     if (this.activeCount() >= this.deps.maxOpen()) {
       this.log(`${trade.symbol}: live cap of ${this.deps.maxOpen()} reached - paper only`);
       return;
