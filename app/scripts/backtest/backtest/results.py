@@ -218,6 +218,7 @@ def queue_run(db, run_id, payload, setup_ids, start, end, requested_by=None):
             "spreadTicks": payload.get("spreadTicks"),
             "fixedCapital": payload.get("fixedCapital"),
             "dayLossLimitRupees": payload.get("dayLossLimitRupees"),
+            "topStocks": payload.get("topStocks"),
             "status": "queued",
             "progress": {"done": 0, "total": None, "day": None},
             "requestedBy": requested_by,
@@ -308,6 +309,8 @@ def save_results(db, run_id, positions, report):
         "ledger": report.get("ledger"),
         # The MTF swing: the marks written under the run (idea_check.py), as text lines.
         "ideaCheck": report.get("ideaCheck"),
+        # Top stocks: each month's stocks the run was limited to, in rank order.
+        "topStocksByMonth": report.get("topStocksByMonth"),
         "trades": report["summary"]["trades"],
         "chargesBroker": charges.BROKER,
         "error": None,
