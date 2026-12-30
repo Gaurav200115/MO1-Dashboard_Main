@@ -12,7 +12,7 @@ import { SWING_RULE } from "./types";
  */
 
 /** A jump between two closes no trading explains (a split Kite has not adjusted yet): start again. */
-const BREAK_MOVE = 0.4;
+export const BREAK_MOVE = 0.4;
 
 export type PivotsFor = (day: string) => PivotSet | null;
 

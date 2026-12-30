@@ -114,18 +114,33 @@ Three caveats the panel does not hide:
 
 ## The Swing section
 
-A list to study by hand (2026-12-30): stocks of the top 5 sectors by 1-month return whose 15-minute
-closes have stayed between weekly S1 and R2 for 5 sessions or more, and whose 55 EMA crossed over the
-144 EMA in the latest session or the 2 before it. It places no trades, on paper or live. The numbers
-are `SWING_RULE` in `src/lib/swing/types.ts`; the rule itself is the MTF swing backtest's.
+A list to study by hand (2026-12-30): stocks of the top 5 sectors by 1-month return, and of the best 3
+others in the Improving quadrant of the Rotation page, whose 15-minute closes have stayed between weekly
+S1 and R2 for 5 sessions or more, and whose 55 EMA crossed over the 144 EMA in the latest session or the
+2 before it. It places no trades, on paper or live. The numbers are `SWING_RULE` in
+`src/lib/swing/types.ts`; the rule itself is the MTF swing backtest's.
+
+**The sectors are chosen once a week**, on the last close before it. Read every day, about half of the
+places in the top 5 and in Improving lasted only 1 or 2 days, against a holding time of up to 10.
+
+**No trade.** A sector lower than 5 sessions ago is weakening. That is checked on every close, not weekly.
+It stays on the page, marked, and its stocks are recorded apart, so the month can show whether skipping
+them was right.
+
+**The record.** Every stock that comes on the list is followed for 10 sessions from its first price
+there, also after the exit rules of the MTF backtest would have sold it (stop at the second weekly pivot
+under that price, 1.5R at 2R and so on, out at 15:15 on day 10). A record stores its start; the rest is
+worked out from the 15-minute candles on every pass, so a missed pass loses nothing.
 
 | Path | Role |
 | --- | --- |
 | `src/lib/swing/setup.ts` | Range, cross, volume profile, stop level - pure |
+| `src/lib/swing/sectors.ts` | The week's sectors, and which of them are No trade - pure |
+| `src/lib/swing/record.ts` | When a record starts, and where its stock went and was sold - pure |
 | `src/lib/swing/service.ts` | One pass after each 15-minute close; waits for `src/lib/liveStart.ts` |
 | `src/lib/swing/news.ts` | Headlines from Google News' RSS search |
-| `src/lib/swing/store.ts` | `swing_days` in Mongo: each day's last list and every stock that was on it |
-| `src/components/Swing.tsx` | The page |
+| `src/lib/swing/store.ts` | `swing_days` in Mongo: each day's last list and every stock that was on it; `swing_picks`: the record |
+| `src/components/Swing.tsx`, `SwingRecord.tsx` | The page |
 
 `node scripts/test-swing.mjs` checks it without a network.
 
