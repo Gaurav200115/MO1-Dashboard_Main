@@ -80,6 +80,7 @@ export async function POST(request: NextRequest) {
     spreadTicks?: unknown;
     fixedCapital?: unknown;
     dayLossLimit?: unknown;
+    topStocks?: unknown;
   };
   try {
     body = await request.json();
@@ -127,6 +128,18 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Top stocks: only the month's N most liquid option stocks. Empty = every stock in the month's list.
+  const topStocks = body.topStocks === null || body.topStocks === undefined || body.topStocks === "" ? null : Number(body.topStocks);
+  if (topStocks !== null) {
+    if (!Number.isInteger(topStocks) || topStocks < 1 || topStocks > 200) {
+      return NextResponse.json({ error: "top stocks must be a whole number from 1 to 200" }, { status: 400 });
+    }
+    // The same rules as the daily loss limit: the desk's day replay, the one that reads the month's list.
+    if (!takesDayLimit(listSetups().filter((s) => ids.includes(s.setup)))) {
+      return NextResponse.json({ error: "top stocks works on the desk's day trades only (A/B/C and their variants)" }, { status: 400 });
+    }
+  }
+
   try {
     await ensureIndexes();
     // Lots growing with the balance (1 per ₹35,000) only means something on a ledger.
@@ -134,7 +147,7 @@ export async function POST(request: NextRequest) {
     // Realistic costs: 0, 1 or 2 ticks each way; fixed capital only means something with a capital.
     const spreadTicks = [1, 2].includes(Number(body.spreadTicks)) ? Number(body.spreadTicks) : 0;
     const fixedCapital = capital !== null && body.fixedCapital === true;
-    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital, dayLossLimit);
+    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital, dayLossLimit, topStocks);
     const setups = [...new Set(ids)].sort();
     const strategyIds = strategiesFor(setups);
     const catalogue = listSetups();
@@ -158,6 +171,7 @@ export async function POST(request: NextRequest) {
       spreadTicks: spreadTicks || null,
       fixedCapital: fixedCapital || null,
       dayLossLimitRupees: dayLossLimit,
+      topStocks,
     });
 
     return ok({ run, created, queued: created || run.status === "queued" });

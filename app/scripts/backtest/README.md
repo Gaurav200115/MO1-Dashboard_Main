@@ -391,6 +391,17 @@ hold for days or trade once. The run counts the days it was reached and the sign
 joins the run id only when set (`|daylimit=2500`). Backtest only: the paper and live desks have no
 such limit. `tests/test_day_loss_limit.py`.
 
+## Top stocks (dashboard "Top stocks"; `--top 15`)
+
+Added 2026-12-30, to test the desk's rules on a small, focused list. Each day replays only the first N
+stocks of its month's liquid list - `liquidity_rank` where `selected`, in its `rank` order (1 = most
+liquid: ATM+-3 option volume from 2026-12-15, turnover before) - so the list is re-picked every month
+with the ranking. Empty = every stock in the month's list, as before. Only for the desk's day replay
+(A/B/C, -ATR600, -ATR600U, -WALL); the 1-hour swing and the rules with their own replay refuse it. The
+run stores each month's stocks (`topStocksByMonth`, shown on the "top N" tag in the runs list) and joins
+the run id only when set (`|top=15`). Backtest only: the live desk's list is untouched.
+`tests/test_top_stocks.py`.
+
 ## Lots that grow with the balance (`--capital 35000 --grow-lots`; the dashboard's "Lots grow with balance" box)
 
 As Gaurav asked on 2026-11-29, to see what bigger size does to a year: on a run with a capital
@@ -500,6 +511,7 @@ python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, 
 python tests/test_ledger.py      the capital ledger: balance, skips, the 2x account rule
 python tests/test_costs.py       realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_day_loss_limit.py  no new trade once the day's closed trades have lost the limit
+python tests/test_top_stocks.py  top stocks: the month's first N by rank only, re-picked each month
 python tests/test_charges.py     charges per trade and run.py recharge
 python tests/test_what_if.py     every trade under the live exit and the 1.5R break-even
 python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000

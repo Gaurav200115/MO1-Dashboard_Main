@@ -234,7 +234,7 @@ def _seed_closes(conn, day, prev, symbols, period, interval):
 
 
 def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None,
-                   day_loss_limit=None):
+                   day_loss_limit=None, top_stocks=None):
     """Replays one session. Returns (closed_positions, notes).
 
     `setups` limits which legs may fire, as {strategy id: {setup ids}}. Left out,
@@ -246,6 +246,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     `day_loss_limit` (rupees): once the day's closed trades have lost this much after
     charges, no new trade that day - also when an open one then brings the day back.
     Open trades run on to their own exits.
+
+    `top_stocks` (N): only the first N stocks of the month's liquid list, in its rank order.
     """
     if any(is_hour_swing(st) for st in strategies):
         raise SystemExit("the 1-hour swing (-H1 / -H1EQ) holds trades across sessions - replay it with "
@@ -275,6 +277,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         plans = _index_plans(conn, day, prev, strategies, index)
     else:
         universe = db.option_universe(conn, day)
+        if top_stocks:                                  # the run's "top stocks", re-picked with each month's list
+            universe = notes["universe"] = universe[:top_stocks]
         if not universe:
             notes["skipped"]["no option universe for the month"] += 1
             return [], notes
@@ -595,7 +599,7 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
 # ---------------- the run ----------------
 
 def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, fixed_capital=False,
-            day_loss_limit=None):
+            day_loss_limit=None, top_stocks=None):
     """A run's id, from the three things the person actually chose.
 
     Deliberately *not* a hash of everything that decides the result. The
@@ -629,11 +633,13 @@ def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, 
         base += "|fixed"
     if day_loss_limit:
         base += f"|daylimit={int(round(day_loss_limit))}"
+    if top_stocks:
+        base += f"|top={int(top_stocks)}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
 def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_step=None,
-                spread_ticks=0, fixed_capital=False, day_loss_limit=None):
+                spread_ticks=0, fixed_capital=False, day_loss_limit=None, top_stocks=None):
     """(run id, everything that decided the result) - the latter stored for the record."""
     setup_ids = sorted(setup_ids)
     strategy_ids, _ = selection(setup_ids)
@@ -658,9 +664,12 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_
         payload["fixedCapital"] = True
     if day_loss_limit:
         payload["dayLossLimitRupees"] = int(round(day_loss_limit))
+    if top_stocks:
+        payload["topStocks"] = int(top_stocks)
     blob = json.dumps(payload, sort_keys=True, default=str)
     payload["conditions"] = hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
-    return run_key(setup_ids, start, end, capital, lot_step, spread_ticks, fixed_capital, day_loss_limit), payload
+    return (run_key(setup_ids, start, end, capital, lot_step, spread_ticks, fixed_capital, day_loss_limit,
+                    top_stocks), payload)
 
 
 def data_revision(conn, start, end, setup_ids=()):
@@ -729,7 +738,7 @@ def summarise(positions):
 
 
 def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None,
-              lot_step=None, spread_ticks=0, fixed_capital=False, day_loss_limit=None):
+              lot_step=None, spread_ticks=0, fixed_capital=False, day_loss_limit=None, top_stocks=None):
     """Replays every trading day in [start, end]. Returns (positions, report).
 
     `setup_ids` names the legs to replay - A, B, C or any mix. One leg at a time
@@ -740,6 +749,12 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
     if day_loss_limit and any(is_hour_swing(st) or engine_of(st) for st in strategies):
         raise SystemExit("the daily loss limit works on the desk's day trades only (A/B/C, -ATR600, -ATR600U, -WALL)")
+    # Top stocks: the session replay's stock list only. The 1-hour swing and the rules with an engine of
+    # their own pick their stocks their own way, so they refuse it rather than ignore it.
+    if top_stocks and (top_stocks < 1 or any(is_hour_swing(st) or engine_of(st) or st["params"].get("instrument")
+                                             for st in strategies)):
+        raise SystemExit("top stocks (1 or more) works on the desk's day trades on stocks only "
+                         "(A/B/C, -ATR600, -ATR600U, -WALL) - not the 1-hour swing or the rules with their own replay")
 
     # The 1-hour swing (A-H1 / B-H1 / C-H1, A-H1EQ / B-H1EQ): positions held across sessions, so it
     # is replayed by its own multi-day loop (hour_swing.py), reported in the same shape.
@@ -778,6 +793,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     rejected = defaultdict(int)
     skipped = defaultdict(int)
     by_setup = defaultdict(int)
+    top_by_month = {}                                   # top stocks: the month's stocks, to check the run by
 
     # The capital ledger, when the run has a capital: carried across every day.
     ledger = Ledger(capital, lot_step, fixed_capital) if capital else None
@@ -788,7 +804,10 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         if ledger is not None:
             ledger.start_day(day)
         day_positions, notes = replay_session(conn, day, strategies, floors, log=log,
-                                              setups=chosen, ledger=ledger, day_loss_limit=day_loss_limit)
+                                              setups=chosen, ledger=ledger, day_loss_limit=day_loss_limit,
+                                              top_stocks=top_stocks)
+        if top_stocks and "universe" in notes:
+            top_by_month[f"{day:%Y-%m}"] = notes["universe"]
         if ledger is not None:
             # Anything the day's replay did not book minute by minute is booked here,
             # at the end of its day.
@@ -831,6 +850,8 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         "ledger": ledger.report() if ledger is not None else None,
         "spreadTicks": int(spread_ticks or 0),
     }
+    if top_stocks:
+        report["topStocksByMonth"] = top_by_month
     costs.configure(0)
     return positions, report
 

@@ -66,6 +66,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   // No new trade once the day's closed trades have lost this much. Off unless ticked.
   const [limitOn, setLimitOn] = useState(false);
   const [dayLimit, setDayLimit] = useState(String(DAY_LIMIT.default));
+  // Only the month's N most liquid option stocks, re-picked each month. Empty = every stock in the list.
+  const [topStocks, setTopStocks] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -168,6 +170,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
           spreadTicks,
           fixedCapital: capital.trim() !== "" && fixedCapital,
           dayLossLimit: limitOn && limitFits ? Number(dayLimit) : null,
+          topStocks: limitFits && topStocks.trim() !== "" ? Number(topStocks) : null,
         }),
       });
       const body = await res.json();
@@ -232,6 +235,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             dayLimit={dayLimit}
             onDayLimit={setDayLimit}
             limitFits={limitFits}
+            topStocks={topStocks}
+            onTopStocks={setTopStocks}
             coverage={coverage}
             outOfRange={!!outOfRange}
             busy={busy}
@@ -303,6 +308,8 @@ function Ask({
   dayLimit,
   onDayLimit,
   limitFits,
+  topStocks,
+  onTopStocks,
   coverage,
   outOfRange,
   busy,
@@ -333,6 +340,9 @@ function Ask({
   onDayLimit: (v: string) => void;
   /** False for the rules that hold for days or trade once: they have no such limit. */
   limitFits: boolean;
+  /** Top stocks: the same rules as the limit (the desk's day replay) take it. */
+  topStocks: string;
+  onTopStocks: (v: string) => void;
   coverage: ArchiveCoverage | null;
   outOfRange: boolean;
   busy: boolean;
@@ -344,8 +354,10 @@ function Ask({
   const spotBounds = boundsFor(setups, picked, coverage);
   const bounds = spotBounds ?? options;
   const limited = limitOn && limitFits;
+  const top = limitFits && topStocks.trim() !== "" ? Number(topStocks) : null;
+  const topOk = top === null || (Number.isInteger(top) && top >= 1 && top <= 200);
   const ready =
-    picked.length > 0 && !!from && !!to && from <= to && !busy && (!limited || Number(dayLimit) >= DAY_LIMIT.min);
+    picked.length > 0 && !!from && !!to && from <= to && !busy && (!limited || Number(dayLimit) >= DAY_LIMIT.min) && topOk;
 
   // By default only the live legs, the two newest strategy groups and ATR600;
   // everything older sits behind "Show older". A picked leg always stays visible.
@@ -563,6 +575,30 @@ function Ask({
             className="w-20 rounded-[4px] border border-line bg-surface px-2 py-0.5 font-mono text-[12px] text-ink disabled:text-faint"
           />
         </div>
+
+        <label
+          className={`flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] ${limitFits ? "text-muted" : "text-faint"}`}
+          title={
+            limitFits
+              ? "Only the N most liquid option stocks of each month, in the month's own liquidity ranking (the list its options were downloaded for), re-picked every month. Empty = every stock in the month's list. Backtest only."
+              : "For the desk's day trades only (A/B/C and their variants)"
+          }
+        >
+          <span>
+            Top stocks <span className="font-normal normal-case tracking-normal">(by option liquidity, monthly)</span>
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={200}
+            step={1}
+            value={topStocks}
+            placeholder="all"
+            disabled={!limitFits}
+            onChange={(e) => onTopStocks(e.target.value)}
+            className="w-20 rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink disabled:text-faint"
+          />
+        </label>
 
         <button
           type="button"
@@ -787,6 +823,16 @@ function RunRow({
             title="No new trade once the day's closed trades had lost this much after charges"
           >
             day limit ₹{fmt(run.dayLossLimitRupees)}
+          </span>
+        ) : null}
+        {run.topStocks ? (
+          <span
+            className="ml-2 rounded-[3px] border border-line px-1 py-px text-[9.5px] text-ink2"
+            title={`Only the ${run.topStocks} most liquid option stocks of each month${Object.entries(run.topStocksByMonth ?? {})
+              .map(([month, stocks]) => `\n${month}: ${stocks.length} - ${stocks.join(", ")}`)
+              .join("")}`}
+          >
+            top {run.topStocks}
           </span>
         ) : null}
       </td>
