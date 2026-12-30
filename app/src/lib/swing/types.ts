@@ -8,8 +8,12 @@
 
 /** The rule, in the numbers agreed for the MTF swing backtest (29 Dec) unless marked. */
 export const SWING_RULE = {
-  /** Sectors by 1-month (21-session) return at the previous close; the backtest had 3. */
+  /** Sectors by 1-month (21-session) return at the last close of the week before; the backtest had 3. */
   topSectors: 5,
+  /** And the best-ranked sectors of the Improving quadrant from outside those, at the same close. */
+  topImproving: 3,
+  /** A sector lower than this many sessions ago is weakening: "No trade". Checked on every close. */
+  weakSessions: 5,
   candleMinutes: 15,
   /** Every 15-minute close of at least this many sessions is between weekly S1 and R2. */
   rangeSessionsMin: 5,
@@ -24,6 +28,15 @@ export const SWING_RULE = {
   stopPivotsBelow: 2,
   newsDays: 7,
   newsMax: 5,
+  /**
+   * How a record ends, as in the MTF backtest. From 2R (R = start to stop) the stop follows 0.5R
+   * behind, one whole R at a time; else out at 15:15 on the 10th session, the first day being day 1.
+   */
+  trailStartR: 2,
+  trailGapR: 0.5,
+  trailStepR: 1,
+  holdSessions: 10,
+  exitMinute: 15 * 60 + 15,
 } as const;
 
 export interface SwingNews {
@@ -49,6 +62,7 @@ export interface SwingStock {
   high: number;
   /** The price that traded the most from the range's start to the cross. Null when unread. */
   mostTraded: number | null;
+  /** The second weekly pivot under the price the stock came on the list at. */
   stop: { name: string; price: number } | null;
   monthReturnPct: number | null;
   news: SwingNews[];
@@ -60,6 +74,11 @@ export interface SwingSector {
   place: number;
   sector: string;
   returnPct: number | null;
+  /** Return over the last 5 sessions, to `checkedOn`; under zero is No trade. Absent in lists before 31 Dec. */
+  weekPct?: number | null;
+  noTrade?: boolean;
+  /** In the Improving quadrant of the Rotation page when it was chosen. */
+  improving?: boolean;
   /** Stocks read, and how many of those are inside the range now, crossed or not. */
   read: number;
   inRange: number;
@@ -73,8 +92,10 @@ export interface SwingList {
   /** The 15-minute close the list stands on, epoch ms. */
   asOf: number;
   scannedAt: number;
-  /** The session the sector ranking runs to, and the horizon it is ranked on (m1 = 1 month). */
+  /** The close the sectors were chosen on, and the horizon they are ranked on (m1 = 1 month). */
   sectorsAsOf: string;
+  /** The last close they were checked for weakness on. Absent in older lists. */
+  checkedOn?: string;
   rankedOn: string;
   sectors: SwingSector[];
   unread: string[];
@@ -96,6 +117,47 @@ export interface SwingDay {
   day: string;
   list: SwingList;
   seen: SwingSeen[];
+}
+
+export interface PickDay {
+  day: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+}
+
+/**
+ * What became of one stock after it came on the list: its price followed for 10 sessions, and where
+ * the MTF exit rules would have sold it. A record, not a trade.
+ */
+export interface SwingPick {
+  id: string;
+  symbol: string;
+  name: string;
+  sector: string;
+  place: number;
+  /** The sector's 5-session return at the start, and whether that made it a "No trade". */
+  weekPct: number | null;
+  noTrade: boolean;
+  startedAt: number;
+  /** The first price on the list. */
+  start: number;
+  stop: { name: string; price: number };
+  /** The stock's card as it stood at the start. Null for one that had left when its record was made. */
+  facts: SwingStock | null;
+
+  /** Where the stop is now, or was when it was sold. */
+  stopNow: number;
+  sold: { at: number; price: number; why: "stop" | "raised-stop" | "time" | "price-jump" } | null;
+  last: { at: number; price: number };
+  /** Since the start, after a sale too. */
+  high: { at: number; price: number };
+  low: { at: number; price: number };
+  /** The first day's row is that whole day. */
+  days: PickDay[];
+  /** All 10 sessions are in. */
+  done: boolean;
 }
 
 export interface SwingReply {

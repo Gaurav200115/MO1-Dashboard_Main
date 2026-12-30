@@ -3,7 +3,6 @@ import path from "node:path";
 import { dailyCandles, minuteCandles, quarterHourCandles, type Candle } from "@/lib/kite/history";
 import { liveStartBusy } from "@/lib/liveStart";
 import { dataSessionReady, noSessionDetail } from "@/lib/marketData";
-import { computeRotation } from "@/lib/sector/rotation";
 import { readSeries } from "@/lib/sector/store";
 import type { SectorSeries } from "@/lib/sector/types";
 import { effectiveSector } from "@/lib/sectors";
@@ -11,13 +10,16 @@ import { isTradingDay } from "@/lib/strategy/expiryRoll";
 import { istClock, istDate, istMinutes } from "@/lib/strategy/ist";
 import type { CompanySummary, DeskIndex } from "@/lib/types";
 import { fetchNews } from "./news";
+import { follow, newPick, nextStart } from "./record";
+import { chooseSectors } from "./sectors";
 import { monthReturn, mostTradedPrice, readSetup, stopUnder, weeklyPivots, type PivotsFor, type Setup } from "./setup";
-import { loadDay, saveDay } from "./store";
-import { SWING_RULE, type SwingDay, type SwingList, type SwingNews, type SwingReply, type SwingSector, type SwingStock } from "./types";
+import { loadDay, loadPicks, saveDay, savePicks } from "./store";
+import { SWING_RULE, type SwingDay, type SwingList, type SwingNews, type SwingPick, type SwingReply, type SwingSector, type SwingStock } from "./types";
 
 /**
- * Keeps the Swing list current: one pass over the leading sectors' stocks after each 15-minute close
- * in market hours, and one after a start or when the sector ranking moves to a new session.
+ * Keeps the Swing list current: one pass over the week's sectors' stocks after each 15-minute close
+ * in market hours, and one after a start or when the sector index gets a new session. The same
+ * pass brings the record of every stock that has been on it up to date (record.ts).
  *
  * Reads only. It takes one candle request at a time at background priority, waits while the live
  * desk is starting its day, and nothing on the desk reads its result.
@@ -46,11 +48,15 @@ export interface SwingDeps {
   news: (symbol: string, name: string) => Promise<SwingNews[]>;
   save: (day: SwingDay) => Promise<void>;
   load: () => Promise<SwingDay | null>;
+  savePicks: (picks: SwingPick[]) => Promise<void>;
+  loadPicks: () => Promise<SwingPick[]>;
 }
 
 interface State {
   day: SwingDay | null;
-  /** What the shown list was made from: the 15-minute close and the sector ranking's session. */
+  /** The record; null until it has been read from the database. */
+  picks: SwingPick[] | null;
+  /** What the shown list was made from: the 15-minute close and the sector index's last session. */
   key: string | null;
   restored: boolean;
   scanning: boolean;
@@ -67,6 +73,7 @@ const ref = globalThis as typeof globalThis & { __swing?: State; __swingDeps?: S
 function state(): State {
   return (ref.__swing ??= {
     day: null,
+    picks: null,
     key: null,
     restored: false,
     scanning: false,
@@ -96,6 +103,8 @@ export const swingDeps: SwingDeps = (ref.__swingDeps ??= {
   news: fetchNews,
   save: saveDay,
   load: () => loadDay(),
+  savePicks,
+  loadPicks,
 });
 
 /** Forgets everything (tests). */
@@ -162,10 +171,22 @@ async function newsOf(symbol: string, name: string): Promise<{ news: SwingNews[]
   }
 }
 
-async function readStock(company: CompanySummary, asOf: number, today: string) {
+/** A stock's finished 15-minute candles, read once a pass. */
+type Read = Map<string, Candle[]>;
+
+async function candlesOf(symbol: string, asOf: number, read: Read): Promise<Candle[]> {
+  let candles = read.get(symbol);
+  if (!candles) {
+    candles = (await swingDeps.candles(symbol)).filter((c) => c.t + CANDLE_MS <= asOf);
+    if (candles.length === 0) throw new Error("no 15-minute candles");
+    read.set(symbol, candles);
+  }
+  return candles;
+}
+
+async function readStock(company: CompanySummary, asOf: number, today: string, read: Read) {
   const { symbol, name } = company;
-  const candles = (await swingDeps.candles(symbol)).filter((c) => c.t + CANDLE_MS <= asOf);
-  if (candles.length === 0) throw new Error("no 15-minute candles");
+  const candles = await candlesOf(symbol, asOf, read);
   const pivotsFor = await pivotsOf(symbol, today);
   const setup = readSetup(candles, pivotsFor);
   const session = setup.sessions[setup.sessions.length - 1];
@@ -179,10 +200,13 @@ async function readStock(company: CompanySummary, asOf: number, today: string) {
   } catch (err) {
     console.warn(`[swing] 1-minute candles for ${symbol}: ${message(err)}`);
   }
+  const close = candles[candles.length - 1].c;
+  // The stop of the record it is on, so the card and the record never show two.
+  const held = state().picks?.filter((p) => p.symbol === symbol && !p.sold).sort((a, b) => a.startedAt - b.startedAt).pop();
   const stock: SwingStock = {
     symbol,
     name,
-    close: candles[candles.length - 1].c,
+    close,
     crossedAt: candles[cross.index].t + CANDLE_MS,
     crossedSessionsAgo: setup.sessions.length - 1 - cross.session,
     rangeFrom: istDate(candles[setup.rangeFrom].t),
@@ -190,7 +214,7 @@ async function readStock(company: CompanySummary, asOf: number, today: string) {
     low: pivots.s1,
     high: pivots.r2,
     mostTraded,
-    stop: mostTraded == null ? null : stopUnder(pivots, mostTraded),
+    stop: held?.stop ?? stopUnder(pivots, close),
     monthReturnPct: monthReturn(candles, setup),
     ...(await newsOf(symbol, name)),
   };
@@ -198,10 +222,9 @@ async function readStock(company: CompanySummary, asOf: number, today: string) {
 }
 
 /** One pass. Throws when there is nothing to rank or most stocks could not be read. */
-async function scan(series: SectorSeries | null, asOf: number): Promise<SwingList> {
-  const rotation = series ? computeRotation(series) : null;
-  if (!rotation || rotation.rows.length === 0) throw new Error("the sector ranking is not built yet");
-  const leaders = [...rotation.rows].sort((a, b) => a.rank - b.rank).slice(0, SWING_RULE.topSectors);
+async function scan(series: SectorSeries | null, asOf: number, candles: Read): Promise<SwingList> {
+  const choice = series && chooseSectors(series, istDate(asOf));
+  if (!choice) throw new Error("the sector ranking is not built yet");
   const companies = await swingDeps.companies();
   const today = istDate(swingDeps.now());
 
@@ -209,19 +232,12 @@ async function scan(series: SectorSeries | null, asOf: number): Promise<SwingLis
   const unread: string[] = [];
   let session = "";
   let read = 0;
-  for (const [i, leader] of leaders.entries()) {
-    const sector: SwingSector = {
-      place: i + 1,
-      sector: leader.sector,
-      returnPct: leader.ret[rotation.rankedOn],
-      read: 0,
-      inRange: 0,
-      stocks: [],
-    };
-    for (const company of companies.filter((c) => effectiveSector(c) === leader.sector)) {
+  for (const chosen of choice.sectors) {
+    const sector: SwingSector = { ...chosen, read: 0, inRange: 0, stocks: [] };
+    for (const company of companies.filter((c) => effectiveSector(c) === chosen.sector)) {
       while (swingDeps.busy()) await swingDeps.sleep(5_000);
       try {
-        const result = await readStock(company, asOf, today);
+        const result = await readStock(company, asOf, today, candles);
         sector.read += 1;
         if (result.inRange) sector.inRange += 1;
         if (result.stock) sector.stocks.push(result.stock);
@@ -236,7 +252,8 @@ async function scan(series: SectorSeries | null, asOf: number): Promise<SwingLis
     sectors.push(sector);
   }
   if (read <= unread.length) throw new Error(`only ${read} of ${read + unread.length} stocks could be read`);
-  return { session, asOf, scannedAt: swingDeps.now(), sectorsAsOf: rotation.asOf, rankedOn: rotation.rankedOn, sectors, unread };
+  const { chosenOn, checkedOn, rankedOn } = choice;
+  return { session, asOf, scannedAt: swingDeps.now(), sectorsAsOf: chosenOn, checkedOn, rankedOn, sectors, unread };
 }
 
 /** The day's record with a new list: a stock already on it keeps the time and price it came in at. */
@@ -259,6 +276,54 @@ export function withList(before: SwingDay | null, day: string, list: SwingList):
   return { day, list, seen: [...seen.values()] };
 }
 
+/**
+ * Starts a record for each stock that is new on the day's list and follows the ones on record. Never
+ * throws: the list does not depend on it, and the next pass reads the same candles again.
+ */
+async function updatePicks(day: SwingDay, candles: Read, startNew: boolean): Promise<void> {
+  const s = state();
+  try {
+    const picks = (s.picks ??= await swingDeps.loadPicks());
+    const { asOf, sectors } = day.list;
+    const names = new Map((await swingDeps.companies()).map((c) => [c.symbol, c.name]));
+    const changed: SwingPick[] = [];
+
+    for (const seen of startNew ? day.seen : []) {
+      const { symbol, sector, place } = seen;
+      // Seen before the sectors were chosen anew, in one that is no longer among them.
+      const from = sectors.find((x) => x.sector === sector);
+      if (!from) continue;
+      const stock = from.stocks.find((x) => x.symbol === symbol) ?? null;
+      const noTrade = from.noTrade ?? false;
+      const begin = nextStart(seen, stock, noTrade, picks, asOf);
+      if (!begin) continue;
+      try {
+        const stop = stopUnder((await pivotsOf(symbol, istDate(swingDeps.now())))(istDate(begin.at)), begin.price);
+        if (!stop) throw new Error("no second pivot under the start price");
+        const facts = stock && { ...stock, stop };
+        const name = names.get(symbol) ?? symbol;
+        const weekPct = from.weekPct ?? null;
+        picks.push(newPick({ symbol, name, sector, place, weekPct, noTrade, startedAt: begin.at, start: begin.price, stop, facts }));
+      } catch (err) {
+        console.warn(`[swing] no record started for ${symbol}: ${message(err)}`);
+      }
+    }
+    for (const [i, pick] of picks.entries()) {
+      if (pick.done) continue;
+      while (swingDeps.busy()) await swingDeps.sleep(5_000);
+      try {
+        picks[i] = follow(pick, await candlesOf(pick.symbol, asOf, candles), asOf);
+        changed.push(picks[i]);
+      } catch (err) {
+        console.warn(`[swing] record of ${pick.symbol}: ${message(err)}`);
+      }
+    }
+    await swingDeps.savePicks(changed);
+  } catch (err) {
+    console.warn(`[swing] record not updated: ${message(err)}`);
+  }
+}
+
 /** Scans when there is something new to read. Never throws. */
 export async function swingTick(): Promise<void> {
   const s = state();
@@ -272,6 +337,8 @@ export async function swingTick(): Promise<void> {
         console.warn(`[swing] stored lists: ${message(err)}`);
         return null;
       });
+      // Not read: `updatePicks` tries again, and starts nothing until it has.
+      s.picks = await swingDeps.loadPicks().catch(() => null);
     }
     const asOf = latestClose(swingDeps.now());
     const series = await swingDeps.series();
@@ -284,7 +351,8 @@ export async function swingTick(): Promise<void> {
     }
 
     const started = swingDeps.now();
-    const list = await scan(series, asOf);
+    const candles: Read = new Map();
+    const list = await scan(series, asOf, candles);
     const day = istDate(asOf);
     const next = withList(s.day, day, list);
     s.day = next;
@@ -296,10 +364,11 @@ export async function swingTick(): Promise<void> {
       `[swing] ${day} ${istClock(asOf).slice(0, 5)}: ${stocks} on the list, ${read} stocks read in ` +
         `${Math.round((swingDeps.now() - started) / 1000)} s${list.unread.length ? `, ${list.unread.length} unread` : ""}`
     );
-    // Next morning's ranking belongs to the new day: it must not rewrite yesterday's record.
-    if (day === istDate(swingDeps.now())) {
-      await swingDeps.save(next).catch((err) => console.warn(`[swing] not stored: ${message(err)}`));
-    }
+    // A day's record is what the page showed in its market hours. Once the sectors are checked on
+    // that day's own close (the night after, the next morning) the list is the next day's.
+    const own = day === istDate(swingDeps.now()) && list.checkedOn! < day;
+    if (own) await swingDeps.save(next).catch((err) => console.warn(`[swing] not stored: ${message(err)}`));
+    await updatePicks(next, candles, own);
   } catch (err) {
     s.detail = `Last scan failed: ${message(err)}`;
     s.retryAt = swingDeps.now() + RETRY_MS;

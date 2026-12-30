@@ -1,13 +1,15 @@
 import type { Collection } from "mongodb";
 import { getDb } from "@/lib/mongo";
-import type { SwingDay } from "./types";
+import type { SwingDay, SwingPick } from "./types";
 
 /**
  * One document per trading day in `swing_days`: the day's last list, and every stock that was on it
- * at any time with its first and last price. What the month of watching is judged on afterwards.
+ * at any time with its first and last price. One per stock's stay in `swing_picks`: how it started
+ * and its prices over the 10 sessions after. The month of watching is judged on these.
  */
 
 const COLLECTION = "swing_days";
+const PICKS = "swing_picks";
 
 type Stored = Omit<SwingDay, "day"> & { _id: string; storedAt: Date };
 
@@ -30,4 +32,23 @@ export async function loadDay(day?: string): Promise<SwingDay | null> {
 export async function listDays(limit = 60): Promise<string[]> {
   const rows = await (await collection())?.find({}, { projection: { _id: 1 } }).sort({ _id: -1 }).limit(limit).toArray();
   return (rows ?? []).map((row) => row._id);
+}
+
+type StoredPick = Omit<SwingPick, "id"> & { _id: string; storedAt: Date };
+
+export async function savePicks(picks: SwingPick[]): Promise<void> {
+  const db = picks.length > 0 ? await getDb() : null;
+  await db?.collection<StoredPick>(PICKS).bulkWrite(
+    picks.map(({ id, ...pick }) => ({
+      replaceOne: { filter: { _id: id }, replacement: { ...pick, storedAt: new Date() }, upsert: true },
+    })),
+    { ordered: false }
+  );
+}
+
+/** Every record, newest start first. */
+export async function loadPicks(): Promise<SwingPick[]> {
+  const db = await getDb();
+  const rows = await db?.collection<StoredPick>(PICKS).find({}, { projection: { storedAt: 0 } }).sort({ startedAt: -1 }).toArray();
+  return (rows ?? []).map(({ _id, ...pick }) => ({ ...pick, id: _id }) as SwingPick);
 }
