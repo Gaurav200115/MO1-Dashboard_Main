@@ -460,11 +460,11 @@ python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessio
 python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold
 python tests/test_b_atr.py       B on the ATR stop: B's risk, A and C as the desk, runs with them, setups.ts
 python tests/test_mtf_swing.py   the MTF swing: sectors, range, cross, volume price, order, stop, trail, a slow second version
-python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
+python tests/test_analysis.py    Trade analytics: the per-trade review, the what-if groups, the exit shapes and the A/C filters
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-1,194 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,019 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.
