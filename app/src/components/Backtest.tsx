@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArchiveCoverage, BacktestRun } from "@/lib/backtest/store";
+import { DAY_LIMIT, takesDayLimit } from "@/lib/backtest/dayLimit";
 import {
   bookFamily,
   instrumentOf,
@@ -62,6 +63,9 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   // 2026-12-06 - and profits not traded with.
   const [spreadTicks, setSpreadTicks] = useState(1);
   const [fixedCapital, setFixedCapital] = useState(true);
+  // No new trade once the day's closed trades have lost this much. Off unless ticked.
+  const [limitOn, setLimitOn] = useState(false);
+  const [dayLimit, setDayLimit] = useState(String(DAY_LIMIT.default));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -143,6 +147,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
     }
   }, [range, from, to]);
 
+  const limitFits = takesDayLimit((reply?.setups ?? []).filter((s) => picked.includes(s.setup)));
+
   const outOfRange =
     bounds && from && to && (from < bounds.from || to > bounds.to);
 
@@ -161,6 +167,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
           growLots: capital.trim() !== "" && growLots,
           spreadTicks,
           fixedCapital: capital.trim() !== "" && fixedCapital,
+          dayLossLimit: limitOn && limitFits ? Number(dayLimit) : null,
         }),
       });
       const body = await res.json();
@@ -220,6 +227,11 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             onSpreadTicks={setSpreadTicks}
             fixedCapital={fixedCapital}
             onFixedCapital={setFixedCapital}
+            limitOn={limitOn}
+            onLimitOn={setLimitOn}
+            dayLimit={dayLimit}
+            onDayLimit={setDayLimit}
+            limitFits={limitFits}
             coverage={coverage}
             outOfRange={!!outOfRange}
             busy={busy}
@@ -286,6 +298,11 @@ function Ask({
   onSpreadTicks,
   fixedCapital,
   onFixedCapital,
+  limitOn,
+  onLimitOn,
+  dayLimit,
+  onDayLimit,
+  limitFits,
   coverage,
   outOfRange,
   busy,
@@ -310,6 +327,12 @@ function Ask({
   onSpreadTicks: (v: number) => void;
   fixedCapital: boolean;
   onFixedCapital: (v: boolean) => void;
+  limitOn: boolean;
+  onLimitOn: (v: boolean) => void;
+  dayLimit: string;
+  onDayLimit: (v: string) => void;
+  /** False for the rules that hold for days or trade once: they have no such limit. */
+  limitFits: boolean;
   coverage: ArchiveCoverage | null;
   outOfRange: boolean;
   busy: boolean;
@@ -320,7 +343,9 @@ function Ask({
   const options = (nifty ? coverage?.indexOptions : coverage?.options) ?? null;
   const spotBounds = boundsFor(setups, picked, coverage);
   const bounds = spotBounds ?? options;
-  const ready = picked.length > 0 && !!from && !!to && from <= to && !busy;
+  const limited = limitOn && limitFits;
+  const ready =
+    picked.length > 0 && !!from && !!to && from <= to && !busy && (!limited || Number(dayLimit) >= DAY_LIMIT.min);
 
   // By default only the live legs, the two newest strategy groups and ATR600;
   // everything older sits behind "Show older". A picked leg always stays visible.
@@ -514,6 +539,30 @@ function Ask({
             <option value={2}>2 ticks each way</option>
           </select>
         </label>
+
+        <div
+          className={`flex items-center gap-1.5 self-end pb-1 text-[11.5px] ${limitFits ? "text-ink2" : "text-faint"}`}
+          title={
+            limitFits
+              ? "Once the day's closed trades have lost this much after charges, no new trade that day. Open trades run on to their own exits. Backtest only: paper and live have no such limit."
+              : "For the desk's day trades only (A/B/C and their variants)"
+          }
+        >
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={limited} disabled={!limitFits} onChange={(e) => onLimitOn(e.target.checked)} />
+            Daily loss limit ₹
+          </label>
+          <input
+            type="number"
+            aria-label="Daily loss limit in rupees"
+            min={DAY_LIMIT.min}
+            step={500}
+            value={dayLimit}
+            disabled={!limited}
+            onChange={(e) => onDayLimit(e.target.value)}
+            className="w-20 rounded-[4px] border border-line bg-surface px-2 py-0.5 font-mono text-[12px] text-ink disabled:text-faint"
+          />
+        </div>
 
         <button
           type="button"
@@ -730,6 +779,14 @@ function RunRow({
           >
             ₹{Math.round(run.capitalRupees / 1000)}k ledger{run.lotStepRupees ? " · lots grow" : ""}
             {run.fixedCapital ? " · fixed" : ""}
+          </span>
+        ) : null}
+        {run.dayLossLimitRupees ? (
+          <span
+            className="ml-2 rounded-[3px] border border-line px-1 py-px text-[9.5px] text-ink2"
+            title="No new trade once the day's closed trades had lost this much after charges"
+          >
+            day limit ₹{fmt(run.dayLossLimitRupees)}
           </span>
         ) : null}
       </td>

@@ -218,6 +218,7 @@ def queue_run(db, run_id, payload, setup_ids, start, end, requested_by=None):
             "lotStepRupees": payload.get("lotStepRupees"),
             "spreadTicks": payload.get("spreadTicks"),
             "fixedCapital": payload.get("fixedCapital"),
+            "dayLossLimitRupees": payload.get("dayLossLimitRupees"),
             "status": "queued",
             "progress": {"done": 0, "total": None, "day": None},
             "requestedBy": requested_by,

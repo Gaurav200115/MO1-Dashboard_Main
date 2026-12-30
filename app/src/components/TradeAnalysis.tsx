@@ -8,6 +8,8 @@ import type { TradeNotes } from "@/lib/useTradeNotes";
 import { useTradeNotes } from "@/lib/useTradeNotes";
 import { TagChips, TradeTagger } from "./TradeTags";
 import LedgerPanel from "./LedgerPanel";
+import RiskPanel from "./RiskPanel";
+import { dayLimitOf } from "@/lib/backtest/dayLimit";
 import { DASH, fmtPrice, grouped } from "@/lib/format";
 import { istClock, istDate } from "@/lib/strategy/ist";
 import {
@@ -247,6 +249,8 @@ export default function TradeAnalysis({
       ) : (
         <Results
           rows={rows}
+          all={all}
+          runCapital={runId ? (run?.capitalRupees ?? null) : undefined}
           set={set}
           pivotBase={pivotBase}
           pivots={options.pivots}
@@ -267,6 +271,8 @@ export default function TradeAnalysis({
 
 function Results({
   rows,
+  all,
+  runCapital,
   set,
   pivotBase,
   pivots,
@@ -277,6 +283,10 @@ function Results({
   broker,
 }: {
   rows: AnalysedTrade[];
+  /** Every closed trade, whatever the filters. */
+  all: AnalysedTrade[];
+  /** A backtest run's account; undefined on the paper record. */
+  runCapital: number | null | undefined;
   set: (p: Partial<Filters>) => void;
   pivotBase: AnalysedTrade[];
   pivots: string[];
@@ -434,6 +444,8 @@ function Results({
           onClick={() => set({ from: worstDay.date, to: worstDay.date })}
         />
       </div>
+
+      <RiskPanel rows={rows} all={all} runCapital={runCapital} />
 
       {/* ---------------- insights ---------------- */}
       {notes.length > 0 ? (
@@ -1264,6 +1276,7 @@ function BacktestBanner({ run, onClear }: { run: BacktestRun; onClear?: () => vo
   const approx = run.gateCounts?.approx ?? 0;
   const ex = run.summaryExApprox;
   const net = run.summary?.net ?? 0;
+  const limit = dayLimitOf(run);
 
   return (
     <section className="rounded-md border border-alert bg-alertsoft px-4 py-3">
@@ -1301,6 +1314,12 @@ function BacktestBanner({ run, onClear }: { run: BacktestRun; onClear?: () => vo
           </>
         ) : null}
       </p>
+      {limit ? (
+        <p className="mt-1 max-w-[86ch] text-[11.5px] leading-snug text-ink2">
+          Daily loss limit of ₹{grouped(limit.rupees)}: reached on <strong className="font-semibold">{limit.days}</strong> of{" "}
+          {limit.sessions} days, and {grouped(limit.refused)} later signals were not taken. Paper and live have no such limit.
+        </p>
+      ) : null}
     </section>
   );
 }

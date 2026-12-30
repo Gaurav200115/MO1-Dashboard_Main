@@ -381,7 +381,7 @@ def _prepare(conn, args):
     revision = data_revision(conn, args.start, args.end, args.setups)
     run_id, payload = fingerprint(args.setups, args.start, args.end,
                                   S.GATE_FLOORS, revision, args.capital, _lot_step(args),
-                                  args.spread_ticks, args.fixed_capital)
+                                  args.spread_ticks, args.fixed_capital, args.day_loss_limit)
     return run_id, payload
 
 
@@ -435,7 +435,7 @@ def cmd_now(args):
         positions, report = run_range(conn, args.setups, args.start, args.end,
                                       S.GATE_FLOORS, on_progress=progress, capital=args.capital,
                                       lot_step=_lot_step(args), spread_ticks=args.spread_ticks,
-                                      fixed_capital=args.fixed_capital)
+                                      fixed_capital=args.fixed_capital, day_loss_limit=args.day_loss_limit)
         results.save_results(db, run_id, positions, report)
 
     print(" " * 40, end="\r")
@@ -556,6 +556,9 @@ def main():
         p.add_argument("--fixed-capital", action="store_true",
                        help="with --capital: profits are not traded with - trades may use half the "
                             "starting capital at most")
+        p.add_argument("--day-loss-limit", type=float, default=None,
+                       help="no new trade once the day's closed trades have lost this many rupees after "
+                            "charges (e.g. 2500); open trades run on. The desk's day trades only")
         p.add_argument("--grow-lots", action="store_true",
                        help="with --capital: 1 lot per Rs 35,000 of the usable half - Rs 70,000 in the "
                             "account (140,000 = 2 lots ...), never coming down")

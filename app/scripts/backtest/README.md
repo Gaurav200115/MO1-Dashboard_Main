@@ -381,6 +381,16 @@ The live desk (long v12 / short v8, same day) now decides on closed 1-minute can
 the monthly liquid top-100 - what this backtest already does - which the worker publishes as
 `coverage.liquidUniverse` (db.archive_coverage).
 
+## Daily loss limit (dashboard "Daily loss limit"; `--day-loss-limit 2500`)
+
+Added 2026-12-30 with the Value at Risk box. Once the day's **closed** trades have lost the limit,
+**after charges**, no new trade that day; wins offset losses, and the day stays stopped even if an
+open trade then wins it back. Open trades run on to their own exits, so a day can still end lower than
+the limit. Only for the rules `replay_session` replays (A/B/C, -ATR600, -ATR600U, -WALL): the others
+hold for days or trade once. The run counts the days it was reached and the signals it refused. It
+joins the run id only when set (`|daylimit=2500`). Backtest only: the paper and live desks have no
+such limit. `tests/test_day_loss_limit.py`.
+
 ## Lots that grow with the balance (`--capital 35000 --grow-lots`; the dashboard's "Lots grow with balance" box)
 
 As Gaurav asked on 2026-11-29, to see what bigger size does to a year: on a run with a capital
@@ -489,6 +499,7 @@ python tests/test_atr_stop.py    A/B/C-ATR600: the 5-min ATR, ATR/3 stop, the Rs
 python tests/test_lot_growth.py  lots growing with the ledger: 1 per Rs 35,000, never down, risk scaled per lot
 python tests/test_ledger.py      the capital ledger: balance, skips, the 2x account rule
 python tests/test_costs.py       realistic costs: spread at close, step-cost gate, fixed capital, run id
+python tests/test_day_loss_limit.py  no new trade once the day's closed trades have lost the limit
 python tests/test_charges.py     charges per trade and run.py recharge
 python tests/test_what_if.py     every trade under the live exit and the 1.5R break-even
 python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
@@ -506,7 +517,7 @@ python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade 
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-1,177 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,194 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (112), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

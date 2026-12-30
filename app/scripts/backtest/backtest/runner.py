@@ -233,7 +233,8 @@ def _seed_closes(conn, day, prev, symbols, period, interval):
     return out
 
 
-def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None):
+def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None,
+                   day_loss_limit=None):
     """Replays one session. Returns (closed_positions, notes).
 
     `setups` limits which legs may fire, as {strategy id: {setup ids}}. Left out,
@@ -241,6 +242,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     Narrowing it is how a run replays setup A on its own: the state machine still
     tracks all three phases, because a break that happened while a leg was not
     selected is still a break, but only the selected legs can produce a trade.
+
+    `day_loss_limit` (rupees): once the day's closed trades have lost this much after
+    charges, no new trade that day - also when an open one then brings the day back.
+    Open trades run on to their own exits.
     """
     if any(is_hour_swing(st) for st in strategies):
         raise SystemExit("the 1-hour swing (-H1 / -H1EQ) holds trades across sessions - replay it with "
@@ -363,6 +368,7 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     # -NATR2: entries a day across every setup in the run, not per rule.
     book_cap = next((st["params"]["maxTradesPerDayBook"] for st in strategies
                      if st["params"].get("maxTradesPerDayBook")), None)
+    stopped = False                                     # the day's loss limit was reached
 
     for minute in minutes:
         # The open book first: a stop that fires this minute frees a slot this
@@ -376,6 +382,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                 if ledger is not None:
                     ledger.close(done)
         open_positions = still_open
+        if day_loss_limit and not stopped and day_net(closed) <= -day_loss_limit:
+            stopped = True
+            notes["skipped"][DAY_LIMIT_DAYS] += 1
 
         still_shadowed = []
         for parent, key, shadow in shadows:
@@ -400,6 +409,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         def take(strategy, symbol, state, signal):
             """The checks every signal meets before it becomes a trade, and the trade itself."""
             sid = strategy["id"]
+            if stopped:                                 # first: it is why no other check mattered
+                notes["rejected"][DAY_LIMIT_REFUSED] += 1
+                return None
             if len(open_positions) >= max_open:
                 notes["rejected"]["book full"] += 1
                 return None
@@ -478,6 +490,16 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         log(f"{day}  {len(symbols)} stocks, {notes['signals']} signals, "
             f"{len(closed)} trades")
     return closed, notes
+
+
+# How a run's report counts its daily loss limit; the Backtest page reads both (lib/backtest/dayLimit.ts).
+DAY_LIMIT_DAYS = "days the daily loss limit was reached"
+DAY_LIMIT_REFUSED = "daily loss limit"
+
+
+def day_net(closed):
+    """The day's P&L on closed trades, after charges: wins offset losses, open trades do not count."""
+    return sum(p.profit - charges.of_position(p) for p in closed if p.profit is not None)
 
 
 def _try_fill(conn, day, prev, strategy, signal, plan, minute, floors,
@@ -572,7 +594,8 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
 
 # ---------------- the run ----------------
 
-def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, fixed_capital=False):
+def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, fixed_capital=False,
+            day_loss_limit=None):
     """A run's id, from the three things the person actually chose.
 
     Deliberately *not* a hash of everything that decides the result. The
@@ -604,11 +627,13 @@ def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, 
         base += f"|spread={int(spread_ticks)}"
     if fixed_capital and capital:
         base += "|fixed"
+    if day_loss_limit:
+        base += f"|daylimit={int(round(day_loss_limit))}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
 def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_step=None,
-                spread_ticks=0, fixed_capital=False):
+                spread_ticks=0, fixed_capital=False, day_loss_limit=None):
     """(run id, everything that decided the result) - the latter stored for the record."""
     setup_ids = sorted(setup_ids)
     strategy_ids, _ = selection(setup_ids)
@@ -631,9 +656,11 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_
         payload["spreadTicks"] = int(spread_ticks)
     if fixed_capital and capital:
         payload["fixedCapital"] = True
+    if day_loss_limit:
+        payload["dayLossLimitRupees"] = int(round(day_loss_limit))
     blob = json.dumps(payload, sort_keys=True, default=str)
     payload["conditions"] = hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
-    return run_key(setup_ids, start, end, capital, lot_step, spread_ticks, fixed_capital), payload
+    return run_key(setup_ids, start, end, capital, lot_step, spread_ticks, fixed_capital, day_loss_limit), payload
 
 
 def data_revision(conn, start, end, setup_ids=()):
@@ -702,7 +729,7 @@ def summarise(positions):
 
 
 def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None,
-              lot_step=None, spread_ticks=0, fixed_capital=False):
+              lot_step=None, spread_ticks=0, fixed_capital=False, day_loss_limit=None):
     """Replays every trading day in [start, end]. Returns (positions, report).
 
     `setup_ids` names the legs to replay - A, B, C or any mix. One leg at a time
@@ -711,6 +738,8 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     """
     strategy_ids, chosen = selection(setup_ids)
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
+    if day_loss_limit and any(is_hour_swing(st) or engine_of(st) for st in strategies):
+        raise SystemExit("the daily loss limit works on the desk's day trades only (A/B/C, -ATR600, -ATR600U, -WALL)")
 
     # The 1-hour swing (A-H1 / B-H1 / C-H1, A-H1EQ / B-H1EQ): positions held across sessions, so it
     # is replayed by its own multi-day loop (hour_swing.py), reported in the same shape.
@@ -759,7 +788,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         if ledger is not None:
             ledger.start_day(day)
         day_positions, notes = replay_session(conn, day, strategies, floors, log=log,
-                                              setups=chosen, ledger=ledger)
+                                              setups=chosen, ledger=ledger, day_loss_limit=day_loss_limit)
         if ledger is not None:
             # Anything the day's replay did not book minute by minute is booked here,
             # at the end of its day.

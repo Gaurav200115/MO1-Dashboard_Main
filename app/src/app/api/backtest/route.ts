@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { mongoMessage } from "@/lib/mongo";
+import { DAY_LIMIT, takesDayLimit } from "@/lib/backtest/dayLimit";
 import { LOT_STEP_RUPEES, runKey } from "@/lib/backtest/key";
 import {
   deleteRun,
@@ -78,6 +79,7 @@ export async function POST(request: NextRequest) {
     growLots?: unknown;
     spreadTicks?: unknown;
     fixedCapital?: unknown;
+    dayLossLimit?: unknown;
   };
   try {
     body = await request.json();
@@ -114,6 +116,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "capital must be between ₹1,000 and ₹10 crore" }, { status: 400 });
   }
 
+  const dayLossLimit =
+    body.dayLossLimit === null || body.dayLossLimit === undefined || body.dayLossLimit === "" ? null : Math.round(Number(body.dayLossLimit));
+  if (dayLossLimit !== null) {
+    if (!(dayLossLimit >= DAY_LIMIT.min && dayLossLimit <= DAY_LIMIT.max)) {
+      return NextResponse.json({ error: "the daily loss limit must be between ₹500 and ₹10 lakh" }, { status: 400 });
+    }
+    if (!takesDayLimit(listSetups().filter((s) => ids.includes(s.setup)))) {
+      return NextResponse.json({ error: "the daily loss limit works on the desk's day trades only (A/B/C and their variants)" }, { status: 400 });
+    }
+  }
+
   try {
     await ensureIndexes();
     // Lots growing with the balance (1 per ₹35,000) only means something on a ledger.
@@ -121,7 +134,7 @@ export async function POST(request: NextRequest) {
     // Realistic costs: 0, 1 or 2 ticks each way; fixed capital only means something with a capital.
     const spreadTicks = [1, 2].includes(Number(body.spreadTicks)) ? Number(body.spreadTicks) : 0;
     const fixedCapital = capital !== null && body.fixedCapital === true;
-    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital);
+    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital, dayLossLimit);
     const setups = [...new Set(ids)].sort();
     const strategyIds = strategiesFor(setups);
     const catalogue = listSetups();
@@ -144,6 +157,7 @@ export async function POST(request: NextRequest) {
       lotStepRupees: lotStep,
       spreadTicks: spreadTicks || null,
       fixedCapital: fixedCapital || null,
+      dayLossLimitRupees: dayLossLimit,
     });
 
     return ok({ run, created, queued: created || run.status === "queued" });
