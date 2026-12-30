@@ -1,4 +1,4 @@
-"""The 1-hour swing replay: A-H1 / B-H1 / C-H1 (the ATM option) and A-H1EQ / B-H1EQ (the stock).
+"""The 1-hour swing replay: A-H1 / B-H1 / C-H1 (the ATM option).
 
 As Gaurav specified it on 2026-12-24 (strategies.py H1_* has the rule in one place):
 
@@ -15,7 +15,7 @@ As Gaurav specified it on 2026-12-24 (strategies.py H1_* has the rule in one pla
           option is also out at 15:15 on its expiry day (`expiry`) - the archive holds only the
           nearest monthly, so there is nothing to roll into.
   stop    the stock's 1-hour ATR(14) / 2 under the entry, the ATR read at the entry candle's close.
-          The option: those points straight off the premium (as ATR600U). The stock: off its price.
+          Those points straight off the option's premium (as ATR600U).
   ladder  at +1 ATR the stop goes to the entry; at +2 ATR to +1 ATR; at +3 to +2, and on. Read on
           each minute's high after the stop was tested on its low (a minute that does both is a
           stop at the old level), and a session that opens through the stop fills at its open -
@@ -32,13 +32,13 @@ import datetime as dt
 import math
 from collections import defaultdict
 
-from . import charges, costs, db
+from . import db
 from .config import IST, ist_time
 from .gate import assess, contract_tick, fill_price, step_too_costly
 from .ledger import Ledger
 from .position import PREMIUM_FLOOR, Position, close_position
 from .signals import Ema, evaluate_symbol, initial_state
-from .strategies import is_stock, leg_of, option_type, setup_for_leg
+from .strategies import leg_of, option_type, setup_for_leg
 
 SESSION_START = 9 * 60 + 15
 # The desk's seed takes emaPeriod x 4 settled candles (runner.SEED_BAR_MULTIPLE).
@@ -163,9 +163,8 @@ def arm(position, atr, risk):
     """Sets a just-opened position's stop and first rung from the ATR at its entry candle."""
     points = atr / risk["atrStopDivisor"]
     raw = position.entry - points
-    floor = PREMIUM_FLOOR if position.option_type != "EQ" else 0.05
-    position.risk_capped = raw <= floor
-    position.stop = floor if position.risk_capped else raw
+    position.risk_capped = raw <= PREMIUM_FLOOR
+    position.stop = PREMIUM_FLOOR if position.risk_capped else raw
     position.risk_per_unit = points
     position.ladder_unit = atr * risk["ladderStepAtr"]
     position.target = position.entry + atr * risk["breakevenAtAtr"]
@@ -179,8 +178,7 @@ def arm(position, atr, risk):
 
 
 def apply_bar(position, bar, at):
-    """One minute of what the position holds (the option, or the stock): stop on the low first,
-    then the ladder on the high."""
+    """One minute of the option held: stop on the low first, then the ladder on the high."""
     if bar["low"] <= position.stop:
         reason = ("trail-stop" if position.stop > position.entry + 1e-9
                   else "breakeven" if abs(position.stop - position.entry) <= 1e-9 else "stop")
@@ -224,28 +222,6 @@ def _new_position(signal, strategy, price, qty, expiry, strike, opt, gate, day):
         })
 
 
-def stock_shares(price, risk, lots=1):
-    """Shares for one stock trade: the fixed rupees a trade (x lots when lots grow) / the price."""
-    if not price or price <= 0:
-        return 0
-    return int((risk["cashPerTradeRupees"] * lots) // price)
-
-
-def open_stock(signal, strategy, risk, price, atr, day, notes, lots=1):
-    shares = stock_shares(price, risk, lots)
-    if shares < 1:
-        notes["rejected"]["price over the rupees a trade"] += 1
-        return None
-    position = _new_position(signal, strategy, price, shares, None, None, "EQ", "clear", day)
-    position.context["cash"] = {"side": strategy["sides"][signal.setup], "product": risk["product"],
-                                "leverage": 1, "entryValue": round(price * shares, 2),
-                                "rupeesPerTrade": risk["cashPerTradeRupees"] * lots}
-    position.context["tick"] = costs.TICK
-    if lots != 1:
-        position.context["lots"] = lots
-    return arm(position, atr, risk)
-
-
 def _hold_until(conn, day, sessions):
     """The session a position entered on `day` is out by: the `sessions`-th, counting `day`."""
     days = db.trading_days(conn, day, day + dt.timedelta(days=sessions * 3 + 10))
@@ -264,7 +240,6 @@ class _Book:
         self.ledger = ledger
         self.params = strategies[0]["params"]
         self.risk = strategies[0]["risk"]
-        self.stock = is_stock(strategies[0])
         self.clocks = {}
         self.clock_day = {}           # symbol -> the last session its clock ran through
         self.open = []
@@ -370,16 +345,13 @@ def replay_day(conn, book, day, prev, entries_allowed, log=None):
                       and position.context["holdUntil"] != day.isoformat() else "time-exit")
             _close(book, position, position.last_price, position.last_at, reason)
             return True
-        if position.option_type == "EQ":
-            bar = bar_at.get(position.symbol, {}).get(minute)
-        else:
-            by_strike, band = option_series(position.symbol, position.expiry, position.option_type)
-            bar = by_strike.get(position.strike, {}).get(minute)
-            if bar is None:
-                present = band.get(minute)
-                if present is not None and not (present[0] <= position.strike <= present[1]):
-                    _close(book, position, position.last_price, position.last_at, "out-of-band")
-                    return True
+        by_strike, band = option_series(position.symbol, position.expiry, position.option_type)
+        bar = by_strike.get(position.strike, {}).get(minute)
+        if bar is None:
+            present = band.get(minute)
+            if present is not None and not (present[0] <= position.strike <= present[1]):
+                _close(book, position, position.last_price, position.last_at, "out-of-band")
+                return True
         if bar is None:
             return False
         position.last_price, position.last_at = bar["close"], minute
@@ -447,10 +419,7 @@ def replay_day(conn, book, day, prev, entries_allowed, log=None):
             notes["rejected"]["no 1-hour ATR yet"] += 1
             return
         lots = ledger.lots_now() if ledger is not None else 1
-        if book.stock:
-            position = open_stock(signal, strategy, risk, signal.spot, atr, day, notes, lots)
-        else:
-            position = fill_option(strategy, signal, plans[sid][symbol], minute, atr, lots)
+        position = fill_option(strategy, signal, plans[sid][symbol], minute, atr, lots)
         if position is None:
             return
         if ledger is not None and not ledger.fits(book.open, position):

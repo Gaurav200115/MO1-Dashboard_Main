@@ -66,7 +66,7 @@ check("trades are added up by day after charges, oldest day first",
 
 // ---------------- the daily loss limit ----------------
 check("it is for the desk's day trades: these and no others", listSetups().filter((s) => takesDayLimit([s])).map((s) => s.setup).sort(),
-  ["A", "A-ATR600", "A-ATR600U", "A-WALL3", "A-WALL5", "B", "B-ATR600", "B-WALL3", "B-WALL5", "C", "C-ATR600", "C-ATR600U", "C-WALL3", "C-WALL5"]);
+  ["A", "A-ATR600", "A-ATR600U", "A-BATR", "B", "B-ATR600", "B-BATR", "C", "C-ATR600", "C-ATR600U", "C-BATR"]);
 {
   const runner = readFileSync(path.join(root, "scripts/backtest/backtest/runner.py"), "utf8");
   const named = (key) => runner.match(new RegExp(`^${key} = "(.+)"`, "m"))[1];

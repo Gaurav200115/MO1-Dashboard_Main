@@ -153,7 +153,7 @@ def takes_limit(setup):
 
 check("the desk's day trades take it, every other rule refuses it (test-risk.mjs pins the same list)",
       sorted(s for s in S.SETUPS if takes_limit(s)),
-      sorted(f"{leg}{v}" for leg in "ABC" for v in ("", "-ATR600", "-ATR600U", "-WALL3", "-WALL5") if leg + v != "B-ATR600U"))
+      sorted(f"{leg}{v}" for leg in "ABC" for v in ("", "-ATR600", "-ATR600U", "-BATR") if leg + v != "B-ATR600U"))
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:

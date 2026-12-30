@@ -195,24 +195,18 @@ Way 2 (the close at the EMA) and B do not read it; A-ATR600U / C-ATR600U do not 
 - v13 / v9 frozen as `strategies.DESK_V13_LONG` / `DESK_V13_SHORT` (not selectable) as the control.
   `tests/test_desk_v14.py`; the live script's parity run now gives every candle a wick.
 
-## Backtest-only rule: stronger OI walls (`--setups A-WALL3 B-WALL3 C-WALL3` / `A-WALL5 B-WALL5 C-WALL5`)
+## Backtest-only rule: B on the ATR stop (`--setups A-BATR B-BATR C-BATR`)
 
-As Gaurav specified it on 2026-12-24. The desk's A, B and C exactly as they run live (long v14 / short
-v10); only what counts as an OI wall changes. The desk marks a strike at 1.8x, which the OTM side often
-carries anyway. Here a wall needs both:
+As Gaurav asked for it on 2026-12-30 ("test B also on the ATR basis"). The desk exactly as it runs live
+(long v14 / short v10) - entries, levels, caps, A's and C's exits - with one change: **B trades A's and
+C's exit instead of the Rs 550**: SL = the stock's 5-min ATR(14) in premium points, capped at Rs 1,000 a
+lot (points floored to the tick), then the Rs 600 ladder - cost at +900, +600 locked at +1,200, every
++600 (`U_STOP_RISK`, as the desk's `legRisk` for A and C). A-BATR and C-BATR are the desk's A and C
+unchanged, and A and B still share the long rule's one trade a stock a day, so the three together are
+the desk with only B's exit changed; B-BATR alone is B on the ATR stop. Book `desk-b-atr`. Compare
+with `A B C` on the same dates. `tests/test_b_atr.py`.
 
-- **ratio** - call OI at least **3x** put OI for a resistance, put OI at least 3x call OI for a support
-  (**5x** for -WALL5) - `params.wallRatio`;
-- **size** - that side's OI among the **3 highest** of its side in the ATM±8 window -
-  `params.wallTopOi`, `levels.top_oi_walls`. 600 calls against 100 puts is 6x but no wall.
-
-It applies to every marked level: the majors and the levels B crosses. The desk's own bar for the major
-(5x for R1, R3, S1, S3) stays, so in -WALL3 the 3x decides R2, S2, P and B's crosses. Books `wall-3x`
-and `wall-5x`: each leg runs alone or with the others of its book; 3x and 5x are separate runs.
-A stronger filter can also **add** a trade: with a weak strike gone, its pivot may pair with another
-strike in the band, or another level becomes the major. `tests/test_oi_walls.py`.
-
-## Backtest-only rule: the 1-hour swing (`--setups A-H1 B-H1 C-H1` / `--setups A-H1EQ B-H1EQ`)
+## Backtest-only rule: the 1-hour swing (`--setups A-H1 B-H1 C-H1`)
 
 As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H1_*` in `strategies.py`.
 
@@ -230,14 +224,11 @@ As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H
   **Ladder:** at +1 ATR the stop goes to cost (`breakeven`); at +2 ATR to +1 ATR, at +3 to +2, and
   on (`trail-stop`). Stop tested on each minute's low before the ladder on its high. A session that
   opens through the stop fills at its **open** - overnight gaps are real losses here.
-- **Two books, never one run.** `-H1` buys the ATM option, 1 lot, the ATR straight in premium points
-  (as ATR600U), with the option gate and the step-cost gate. The archive holds only the nearest
+- **The ATM option**, 1 lot, the ATR straight in premium points (as ATR600U), with the option gate
+  and the step-cost gate. The archive holds only the nearest
   monthly, so an option held into its expiry day is out at 15:15 that day (`expiry`) - no roll. One
   whose strike leaves ATM±3 closes `out-of-band` at its last price (overnight, that price is the
-  previous evening's). `-H1EQ` buys the stock **for delivery**, no leverage, **Rs 35,000 a trade**
-  (`cashPerTradeRupees`; x lots when lots grow), the ATR on the stock's price, delivery charges
-  (STT 0.1% both sides, stamp 0.015%; no DP charge). A and B only - a cash short cannot be held
-  overnight. With a capital, the 2x rule applies to the stock's value: 3 open trades need Rs 2.1 lakh.
+  previous evening's). (The stock version, `-H1EQ`, was removed 2026-12-30.)
 - The EMA and ATR run across sessions and the whole run, seeded once per stock (4 x 55 candles);
   a stock back on the month's list after time off is seeded afresh. A corporate action rescales them
   and closes a position held through it (`corporate-action`). Positions open at the range's end run on
@@ -246,92 +237,9 @@ As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H
 
 ```
 python run.py now --from 2025-12-01 --to 2026-11-30 --setups A-H1 B-H1 C-H1 --capital 70000
-python run.py now --from 2025-12-01 --to 2026-11-30 --setups A-H1EQ B-H1EQ --capital 210000
 ```
 
 `tests/test_hour_swing.py`.
-
-## The quant ideas (`--setups IDEA0`, `A1`, `A1-PB`, `B1`, `B2`, `B2-D1`, `B2-D3`, `B3`, `C1`, `C1-PUT`, `C1-WARN`; 2026-12-25)
-
-Ideas 0, A1, B1, B2, B3 and C1 of `reports/Quant ideas for NIFTY 200 stocks.pdf`. Backtest only, one idea a
-run, and the range may be longer than 400 days: they read stock prices, which go back 5 years. The desk's
-A, B and C are not changed.
-
-| Setup | What it does |
-|---|---|
-| `IDEA0` | A study, no trades (`edge_test.py`). How the stock moved after every A, B and C signal, less NIFTY's move, against a random day at the same time, a later minute, random levels and levels without an OI wall. Also written to `LOGS/edge-test-<from>_<to>.csv` |
-| `A1` | Highest close of 250 sessions -> buy the next open. Trail 3 daily ATR under the highest close, out at the next open. Size Rs 600 / the stop (`daily_ideas.py`) |
-| `A1-PB` | A1 after a pullback to the 21-day EMA and a fresh close over the level that was broken |
-| `B1` | Over the 200-day average, 6-month return in the top half: the 3 weakest over 3 sessions, next open. Out after a close over the 5-day average or 5 sessions, emergency stop 3 daily ATR. Rs 35,000, 3 open |
-| `B2` | Every B signal in the stock, delivery, Rs 35,000, stop 1 daily ATR, out 15:15 on day 2. `B2-D1` / `B2-D3`: day 1 / day 3 (`stock_ideas.py`) |
-| `B3` | B2, only when a win-chance formula says 50% or more |
-| `C1` | Every C signal sold short in the stock for the day, stop 1 daily ATR, out 15:15 |
-| `C1-PUT` | The same with a bought ATM put, 1 lot, out when the stock reaches that stop |
-| `C1-WARN` | B2 without the B signals in a stock whose C signal already fired that day |
-
-**The marks** (`idea_check.py`; "Check" on the run's row, or printed by `run.py now`): above zero after costs,
-ahead of the market over the same hours, t above 2 counted on days, good in the first 70% and the last 30% of
-the days, above zero with double slippage. The marks count DP Rs 23.60 per delivery sale and slippage (0.05% a
-side on a stock, 1% of the premium on an option) themselves; **the run's own P&L column does not**.
-
-**Choices the report left open:**
-- B2 day 2 is the main test, fixed before any run; D1 and D3 are records, not a menu to pick the best from.
-- One daily ATR = the mean true range of the 14 sessions before. C1's stop is one of them (the report gave none).
-- IDEA0 never compares with minutes *before* a signal on the same day: a breakout signal exists only because the
-  price had just risen, so those entries would know the future.
-- B3 is refitted monthly on trades already finished and takes nothing before it has seen 100.
-- A1 has no cap on open trades. With a capital, the most traded stocks come first.
-- Dividends, splits and bonuses while a stock is held are followed. Trades still open at the end are closed at
-  the last price.
-
-**Limits:**
-- A1 and B1 use *today's* NIFTY 200 list for old years too - the archive has no dated lists - so their rupees read
-  too well. Trust "against the list" more: it has the same fault on both sides.
-- B1's "skip if results are due in 5 days" is not applied: there is no results calendar.
-- B2, B3 and C1 trade the stocks whose options were downloaded that month (60 to 100).
-- C1 cannot see a stock locked at its upper circuit.
-
-`tests/test_ideas.py`.
-
-## Gamma Blast on NIFTY (`--setups GB4`, `GB3`, `GB1400`; 2026-12-27)
-
-The expiry-day alerts of `app/scripts/gamma_alert`, traded over the archive (`gamma_blast.py`). Backtest only,
-one of them a run; NIFTY only, there is no SENSEX in the archive. The score is not a copy: the live script's own
-`signals.read` and repeat rule run on the archive's minutes, and a test checks that the same day gets the same
-score at every poll.
-
-| Setup | What it buys |
-|---|---|
-| `GB4` | Every 4/4 alert: 1 lot of the ATM call (up) or put (down). The main test |
-| `GB3` | Every 3/4 and 4/4 alert, towards the wall the score is about |
-| `GB1400` | The ATM call and the ATM put at 14:00 on every expiry, no score: the yardstick |
-
-- **Entry:** the poll at 14:20 sees the minutes up to 14:19; the trade is bought at the open of 14:21. No entry
-  on a poll after 15:10. One trade open at a time, 2 a day.
-- **Stop:** 50% of the premium. Once the premium has doubled, half of the highest premium since entry (so the
-  entry price at first).
-- **Exit:** 15:20 at the latest.
-- **Expiry days** come from NSE's own file, so an expiry moved by a holiday is right by itself.
-
-**"Check" on the run's row** gives the average trade after charges and 1% slippage a side, how often each score and
-each point came, how far the options ran, and two comparisons: the same option bought at the same minute on the
-other expiry days, and every poll sorted by its score. Six marks: above zero after costs, ahead of that same buy, t
-above 2 on days, good in the first 70% and the last 30%, above zero with double slippage, above zero without its
-best trade. Under 30 trades it says so and judges nothing.
-
-**What the archive cannot give:**
-- It holds ATM±10, the live chain every strike. A strike outside is known by its last open interest of today, else
-  by yesterday's close, so a bigger wall far away counts as it does live.
-- A held contract that leaves ATM±10 is about 500 points in or out of the money: it is priced at what it is worth
-  against spot (spot less strike). The check says how many trades needed that.
-- No bid/ask: the live script reads the middle of the quote, this the last trade of the minute.
-- Days with ATM±5 only are used and counted. Days without minute open interest, or before NSE's file carries the
-  lot size (July 2024), are skipped and counted.
-
-The worker loads the scoring once, at its start. A deploy that changes this folder restarts it; after a change in
-`app/scripts/gamma_alert` alone: `systemctl restart backtest-worker`.
-
-`tests/test_gamma_blast.py`.
 
 ## Removed 2026-12-21
 
@@ -342,6 +250,16 @@ branch `archive/removed-strategies-2026-12-21`. The engine's NIFTY path (index o
 day cap across setups, no-expiry-day) stays, unused by any rule now; `tests/test_lot_growth.py` keeps
 it exercised with a test-local NIFTY rule. Stored runs of the removed rules stay in Mongo but can no
 longer be re-run or analysed.
+
+## Removed 2026-12-30
+
+A-H1EQ / B-H1EQ (the 1-hour swing in the stock), the OI-wall variants -WALL3 / -WALL5, the quant ideas
+(IDEA0, A1, A1-PB, B1, B2, B2-D1, B2-D3, B3, C1, C1-PUT, C1-WARN - `edge_test.py`, `daily_ideas.py`,
+`stock_ideas.py`) and NIFTY's Gamma Blast (GB4, GB3, GB1400 - `gamma_blast.py`) - Gaurav, 2026-12-30.
+Their code, tests and README sections are on the branch `archive/removed-strategies-2026-12-30`. Kept
+because the MTF swing uses them: `idea_check.py` (the marks), the trade's `idea` / `cash` records and the
+equity delivery charges. The live Gamma Blast alerts (`app/scripts/gamma_alert`) are untouched. Stored
+runs of the removed rules stay in Mongo until deleted on the Backtest page.
 
 ## Hold study: what if we had held? (`run.py holdstudy --run R [R ...]`, 2026-12-15)
 
@@ -386,7 +304,7 @@ the monthly liquid top-100 - what this backtest already does - which the worker 
 Added 2026-12-30 with the Value at Risk box. Once the day's **closed** trades have lost the limit,
 **after charges**, no new trade that day; wins offset losses, and the day stays stopped even if an
 open trade then wins it back. Open trades run on to their own exits, so a day can still end lower than
-the limit. Only for the rules `replay_session` replays (A/B/C, -ATR600, -ATR600U, -WALL): the others
+the limit. Only for the rules `replay_session` replays (A/B/C, -ATR600, -ATR600U, -BATR): the others
 hold for days or trade once. The run counts the days it was reached and the signals it refused. It
 joins the run id only when set (`|daylimit=2500`). Backtest only: the paper and live desks have no
 such limit. `tests/test_day_loss_limit.py`.
@@ -509,9 +427,8 @@ python tests/test_daycheck.py    run.py daycheck: the desk's day against the arc
 python tests/test_candles.py     run.py candles: the traded stocks' 1-minute day + option minutes -> trade_candles
 python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days that kept going
 python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessions on, from the 15:14 close
-python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold, both books
-python tests/test_ideas.py       the quant ideas: signals, exits, the short, the score, the edge test, the marks
-python tests/test_gamma_blast.py Gamma Blast on NIFTY: the live script's score on the archive, entry, stop, exit, the marks
+python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold
+python tests/test_b_atr.py       B on the ATR stop: B's risk, A and C as the desk, runs with them, setups.ts
 python tests/test_mtf_swing.py   the MTF swing: sectors, range, cross, volume price, order, stop, trail, a slow second version
 python tests/test_analysis.py    Trade analytics on the desk's A: the per-trade review and the what-if groups
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST

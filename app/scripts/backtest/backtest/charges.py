@@ -29,7 +29,7 @@ ZERODHA_RATES = {
 RATES = dict(ZERODHA_RATES, brokeragePerOrder=0, gstPct=0)
 BROKER = "Kotak Neo"
 
-# The stock itself, bought for delivery (A-H1EQ / B-H1EQ, hour_swing.py, 2026-12-24): equity delivery
+# The stock itself, bought for delivery (2026-12-24; the base of MTF_RATES below): equity delivery
 # statutory rates, with Kotak Neo's no brokerage and no GST as above. From https://zerodha.com/charges,
 # Equity - Delivery: STT 0.1% on both the buy and the sell, stamp duty 0.015% on the buy. The DP
 # charge a depository takes on each delivery sale (a broker's, not statutory) is not included.
@@ -44,7 +44,7 @@ EQUITY_DELIVERY_RATES = {
     "gstPct": 0,
 }
 
-# The stock itself, intraday (quant idea C1's short, stock_ideas.py): equity intraday statutory rates,
+# The stock itself, intraday (quant idea C1, removed 2026-12-30 - kept so its stored runs still price): equity intraday statutory rates,
 # Kotak Neo's no brokerage and no GST. charges.ts BACKTEST_EQUITY_INTRADAY_RATES holds the same.
 EQUITY_INTRADAY_RATES = {
     "brokeragePerOrder": 0,

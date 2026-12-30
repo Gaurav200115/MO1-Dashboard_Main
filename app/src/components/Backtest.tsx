@@ -134,7 +134,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
     [options]
   );
   const bounds = boundsFor(reply?.setups ?? [], picked, coverage) ?? range;
-  // The instruments with a rule to run (NIFTY: the Gamma Blast rules, 2026-12-27).
+  // The instruments with a rule to run (NIFTY: none since 2026-12-30, so its switch is hidden).
   const instruments = useMemo(
     () => INSTRUMENTS.filter((i) => (reply?.setups ?? []).some((s) => instrumentOf(s) === i.value)),
     [reply]
@@ -258,10 +258,10 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * Strategy groups kept visible in the picker however old: every backtest rule
  * still in the code.
  */
-const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "h1-option", "h1-stock", "wall-3x", "wall-5x"];
-const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("idea-") || book.startsWith("gamma-") || book.startsWith("mtf-");
+const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "desk-b-atr", "h1-option"];
+const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("mtf-");
 
-/** The quant ideas and the MTF swing read stock prices, which go back further than the options: their dates, else null. */
+/** The MTF swing reads stock prices, which go back further than the options: their dates, else null. */
 function boundsFor(setups: SetupOption[], picked: string[], coverage: ArchiveCoverage | null) {
   const chosen = setups.filter((s) => picked.includes(s.setup));
   return chosen.length > 0 && chosen.every((s) => s.trades) ? (coverage?.spot ?? null) : null;
@@ -269,7 +269,6 @@ function boundsFor(setups: SetupOption[], picked: string[], coverage: ArchiveCov
 
 /** What a leg buys, as shown beside it. */
 function sideText(s: SetupOption): string {
-  if (s.trades === "study") return "study · no trades";
   if (s.trades === "stock") return s.side === "SHORT" ? "short · stock" : "long · stock";
   return s.side === "LONG" ? "long · CE" : s.side === "SHORT" ? "short · PE" : "CE or PE";
 }

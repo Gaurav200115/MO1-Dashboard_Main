@@ -26,8 +26,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import (atr_stop, charges, costs, daily_ideas, db, edge_test, gamma_blast, hour_swing,
-               mtf_swing, stock_ideas, what_if)
+from . import atr_stop, charges, costs, db, hour_swing, mtf_swing, what_if
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -248,11 +247,10 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     Open trades run on to their own exits.
     """
     if any(is_hour_swing(st) for st in strategies):
-        raise SystemExit("the 1-hour swing (-H1 / -H1EQ) holds trades across sessions - replay it with "
+        raise SystemExit("the 1-hour swing (-H1) holds trades across sessions - replay it with "
                          "`now` or `queue` over a range, not one session")
     if any(engine_of(st) for st in strategies):
-        raise SystemExit("the quant ideas (IDEA0, A1, B1, B2, B3, C1 ...) run over a range - use `now` or "
-                         "`queue`, not one session")
+        raise SystemExit("the MTF swing (MTF-1M, MTF-3M) runs over a range - use `now` or `queue`, not one session")
     notes = {"signals": 0, "rejected": defaultdict(int), "skipped": defaultdict(int),
              "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
 
@@ -739,9 +737,9 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     strategy_ids, chosen = selection(setup_ids)
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
     if day_loss_limit and any(is_hour_swing(st) or engine_of(st) for st in strategies):
-        raise SystemExit("the daily loss limit works on the desk's day trades only (A/B/C, -ATR600, -ATR600U, -WALL)")
+        raise SystemExit("the daily loss limit works on the desk's day trades only (A/B/C, -ATR600, -ATR600U)")
 
-    # The 1-hour swing (A-H1 / B-H1 / C-H1, A-H1EQ / B-H1EQ): positions held across sessions, so it
+    # The 1-hour swing (A-H1 / B-H1 / C-H1): positions held across sessions, so it
     # is replayed by its own multi-day loop (hour_swing.py), reported in the same shape.
     if any(is_hour_swing(st) for st in strategies):
         costs.configure(spread_ticks)
@@ -753,15 +751,12 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
             costs.configure(0)
         return positions, _report(positions, setup_ids, sessions, notes, ledger, spread_ticks)
 
-    # The quant ideas (2026-12-25), Gamma Blast (2026-12-27) and the MTF swing (2026-12-29): each has its own
-    # engine, one a run, reported in the same shape plus the marks written under it (idea_check.py, gamma_blast.py).
-    engine = engine_of(strategies[0])
-    if engine:
-        module = {"edge": edge_test, "daily": daily_ideas, "intraday": stock_ideas, "gamma": gamma_blast,
-                  "mtf": mtf_swing}[engine]
+    # The MTF swing (2026-12-29): its own engine, one a run, reported in the same shape plus the marks
+    # written under it (idea_check.py).
+    if engine_of(strategies[0]) == "mtf":
         costs.configure(spread_ticks)
         try:
-            positions, notes, ledger, sessions, check = module.run_range(
+            positions, notes, ledger, sessions, check = mtf_swing.run_range(
                 conn, strategies, start, end, floors, on_progress=on_progress, capital=capital,
                 lot_step=lot_step, fixed_capital=fixed_capital)
         finally:
