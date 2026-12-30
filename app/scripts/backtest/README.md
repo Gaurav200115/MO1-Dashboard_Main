@@ -418,6 +418,24 @@ day count. The analysis page's trailing what-if shows, for a backtest run: **Cur
 **SL to 0 at 1.5R** from this replay (exact), then the exit study and the previous rule (modelled
 off the ladder). Runs made before this have no replay: re-run them to fill those two rows.
 
+## Trade analytics: exit shapes and A/C filters (`analysis.py`, 2026-12-30)
+
+Two sections of the dashboard's Trade analytics tab, both scored per leg on the whole run and on the
+W4 grid's split (first 2/3 of trading days pick, last 1/3 check; a pick needs 30+ pick trades).
+**Exit shapes** replay every replayable trade, through the same exit code, fills, spread and charges,
+in its own R (entry - its stop: the ATR stop for A / C, the Rs 550 for B): `now` (its rule), `T2` /
+`T3` (a fixed target at +2R / +3R; no break-even, no ladder), `W2` / `W3` (no break-even; the stop
+stays put until the high reaches +2R / +3R, then sits 1R behind and moves up 1R per further 1R). A
+minute that touches stop and target is the stop. **A/C filters** take the A and C trades' stored
+results (B untouched) and every combination of: F1 `niftyAgrees` - at the entry minute the last
+closed 5-min NIFTY candle closed above (A) / below (C) NIFTY's 21 EMA, the clock kept and seeded as
+the runner keeps a stock's (a candle closes when the next one's first minute arrives); F2
+`roomToRun` - 2+ five-minute ATRs (`trigger.atrStop.atr`) from the entry price (`trigger.spot`) to
+the nearest of the day's seven Fibonacci pivots beyond it (none beyond = kept), with the trades by
+room bucket; F3 `way1Only` - `trigger.retracement.path` is "re-break". A filter that cannot be read
+(no NIFTY minutes that day, no ATR or path on the trade) is counted as unknown and dropped wherever
+that filter is on.
+
 ## Backtest-only rule: the ATR600 exit (`--setups A-ATR600 B-ATR600 C-ATR600`)
 
 Defined as `BREAKOUT_RETRACE_21EMA_ATR600` / `BREAKDOWN_RETRACE_21EMA_ATR600` (book `atr-stop-600`)
