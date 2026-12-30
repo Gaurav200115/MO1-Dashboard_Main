@@ -71,6 +71,34 @@ export interface Grid {
   picks: Record<string, { bestExpectancy: number | null; bestAtGoal: number | null }>;
 }
 
+/** One row's stats on the whole run (full), its first ⅔ of days (pick) and last ⅓ (check); each keyed "all" + leg. */
+export interface SplitStats {
+  full: Record<string, Stats>;
+  pick: Record<string, Stats>;
+  check: Record<string, Stats>;
+}
+
+/** W5: every leg's trades under five exits in the trade's own R (analysis.py SHAPES). */
+export interface ExitShapes {
+  legs: string[];
+  checkFrom: string;
+  minTrades: number;
+  shapes: (SplitStats & { shape: string })[];
+  best: Record<string, number | null>; // index into shapes: best ₹ a trade on the first ⅔
+}
+
+/** F: the A/C filters and every combination of them, on the A and C trades' own exits. */
+export interface AcFilters {
+  legs: string[];
+  checkFrom: string;
+  minTrades: number;
+  roomMinAtr: number;
+  unknown: Record<string, number>;
+  combos: (SplitStats & { filters: string[] })[];
+  best: Record<string, number | null>; // index into combos
+  room: (SplitStats & { bucket: string })[];
+}
+
 export interface DeskDay {
   day: string;
   backtest: number;
@@ -106,6 +134,8 @@ export interface AnalysisResult {
     tables: Record<string, WhatIfRow[]>;
     grid?: Grid | null; // absent on analyses made before 2026-12-15
   };
+  exitShapes?: ExitShapes | null; // absent on analyses made before 2026-12-30; null: nothing replayed
+  acFilters?: AcFilters | null; // absent before 2026-12-30; null: no A or C trades
   monteCarlo: {
     paths: number;
     trades: number;
