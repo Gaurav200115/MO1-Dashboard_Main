@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArchiveCoverage, BacktestRun } from "@/lib/backtest/store";
 import { DAY_LIMIT, takesDayLimit } from "@/lib/backtest/dayLimit";
+import { ENTRY_UNTIL, ENTRY_UNTIL_CHOICES } from "@/lib/backtest/entryUntil";
 import {
   bookFamily,
   instrumentOf,
@@ -68,6 +69,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [dayLimit, setDayLimit] = useState(String(DAY_LIMIT.default));
   // Only the month's N most liquid option stocks, re-picked each month. Empty = every stock in the list.
   const [topStocks, setTopStocks] = useState("");
+  // New entries until this time instead of the desk's 13:00 (lib/backtest/entryUntil.ts). Backtest only.
+  const [entryUntil, setEntryUntil] = useState<string>(ENTRY_UNTIL.default);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -136,7 +139,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
     [options]
   );
   const bounds = boundsFor(reply?.setups ?? [], picked, coverage) ?? range;
-  // The instruments with a rule to run (NIFTY: none since 2026-12-30, so its switch is hidden).
+  // The instruments with a rule to run (NIFTY: -NBATR since 2026-12-31; with none, its switch hides).
   const instruments = useMemo(
     () => INSTRUMENTS.filter((i) => (reply?.setups ?? []).some((s) => instrumentOf(s) === i.value)),
     [reply]
@@ -170,7 +173,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
           spreadTicks,
           fixedCapital: capital.trim() !== "" && fixedCapital,
           dayLossLimit: limitOn && limitFits ? Number(dayLimit) : null,
-          topStocks: limitFits && topStocks.trim() !== "" ? Number(topStocks) : null,
+          topStocks: limitFits && !nifty && topStocks.trim() !== "" ? Number(topStocks) : null,
+          entryUntil: limitFits ? entryUntil : null,
         }),
       });
       const body = await res.json();
@@ -237,6 +241,8 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
             limitFits={limitFits}
             topStocks={topStocks}
             onTopStocks={setTopStocks}
+            entryUntil={entryUntil}
+            onEntryUntil={setEntryUntil}
             coverage={coverage}
             outOfRange={!!outOfRange}
             busy={busy}
@@ -263,7 +269,7 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * Strategy groups kept visible in the picker however old: every backtest rule
  * still in the code.
  */
-const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "desk-b-atr", "h1-option"];
+const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "desk-b-atr", "nifty-b-atr", "h1-option"];
 const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("mtf-");
 
 /** The MTF swing reads stock prices, which go back further than the options: their dates, else null. */
@@ -309,6 +315,8 @@ function Ask({
   limitFits,
   topStocks,
   onTopStocks,
+  entryUntil,
+  onEntryUntil,
   coverage,
   outOfRange,
   busy,
@@ -342,6 +350,9 @@ function Ask({
   /** Top stocks: the same rules as the limit (the desk's day replay) take it. */
   topStocks: string;
   onTopStocks: (v: string) => void;
+  /** Entries until: the same rules as the limit take it; the desk's own 13:00 is the rule as live. */
+  entryUntil: string;
+  onEntryUntil: (v: string) => void;
   coverage: ArchiveCoverage | null;
   outOfRange: boolean;
   busy: boolean;
@@ -353,7 +364,9 @@ function Ask({
   const spotBounds = boundsFor(setups, picked, coverage);
   const bounds = spotBounds ?? options;
   const limited = limitOn && limitFits;
-  const top = limitFits && topStocks.trim() !== "" ? Number(topStocks) : null;
+  // Top stocks picks among the month's stocks: NIFTY's legs trade the one index.
+  const topFits = limitFits && !nifty;
+  const top = topFits && topStocks.trim() !== "" ? Number(topStocks) : null;
   const topOk = top === null || (Number.isInteger(top) && top >= 1 && top <= 200);
   const ready =
     picked.length > 0 && !!from && !!to && from <= to && !busy && (!limited || Number(dayLimit) >= DAY_LIMIT.min) && topOk;
@@ -576,11 +589,11 @@ function Ask({
         </div>
 
         <label
-          className={`flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] ${limitFits ? "text-muted" : "text-faint"}`}
+          className={`flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] ${topFits ? "text-muted" : "text-faint"}`}
           title={
-            limitFits
+            topFits
               ? "Only the N most liquid option stocks of each month, in the month's own liquidity ranking (the list its options were downloaded for), re-picked every month. Empty = every stock in the month's list. Backtest only."
-              : "For the desk's day trades only (A/B/C and their variants)"
+              : "For the desk's day trades on stocks only (A/B/C and their variants)"
           }
         >
           <span>
@@ -593,10 +606,33 @@ function Ask({
             step={1}
             value={topStocks}
             placeholder="all"
-            disabled={!limitFits}
+            disabled={!topFits}
             onChange={(e) => onTopStocks(e.target.value)}
             className="w-20 rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink disabled:text-faint"
           />
+        </label>
+
+        <label
+          className={`flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] ${limitFits ? "text-muted" : "text-faint"}`}
+          title={
+            limitFits
+              ? "New entries until this time (the last on the minute before it) instead of the desk's 13:00. Every trade is still closed at 15:15. Backtest only: paper and live keep 13:00."
+              : "For the desk's day trades only (A/B/C and their variants) - the 1-hour swing and the MTF swing keep their own entry times"
+          }
+        >
+          Entries until
+          <select
+            value={entryUntil}
+            disabled={!limitFits}
+            onChange={(e) => onEntryUntil(e.target.value)}
+            className="rounded-[4px] border border-line bg-surface px-2 py-1 font-mono text-[12px] font-normal normal-case tracking-normal text-ink disabled:text-faint"
+          >
+            {ENTRY_UNTIL_CHOICES.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
         </label>
 
         <button
@@ -832,6 +868,14 @@ function RunRow({
               .join("")}`}
           >
             top {run.topStocks}
+          </span>
+        ) : null}
+        {run.entryUntilIst ? (
+          <span
+            className="ml-2 rounded-[3px] border border-line px-1 py-px text-[9.5px] text-ink2"
+            title={`New entries until ${run.entryUntilIst} instead of the desk's 13:00; every trade closed at 15:15`}
+          >
+            till {run.entryUntilIst}
           </span>
         ) : null}
       </td>

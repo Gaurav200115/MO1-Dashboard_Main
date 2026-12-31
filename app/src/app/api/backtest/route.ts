@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { mongoMessage } from "@/lib/mongo";
 import { DAY_LIMIT, takesDayLimit } from "@/lib/backtest/dayLimit";
+import { entryUntilFor } from "@/lib/backtest/entryUntil";
 import { LOT_STEP_RUPEES, runKey } from "@/lib/backtest/key";
 import {
   deleteRun,
@@ -13,7 +14,7 @@ import {
   readCoverage,
   runTrades,
 } from "@/lib/backtest/store";
-import { isKnownSetup, listSetups, mixError, strategiesFor } from "@/lib/backtest/setups";
+import { instrumentOf, isKnownSetup, listSetups, mixError, strategiesFor } from "@/lib/backtest/setups";
 import { deleteRunNotes } from "@/lib/strategy/notes";
 import { deleteAnalysis } from "@/lib/backtest/analysis";
 
@@ -81,6 +82,7 @@ export async function POST(request: NextRequest) {
     fixedCapital?: unknown;
     dayLossLimit?: unknown;
     topStocks?: unknown;
+    entryUntil?: unknown;
   };
   try {
     body = await request.json();
@@ -134,10 +136,23 @@ export async function POST(request: NextRequest) {
     if (!Number.isInteger(topStocks) || topStocks < 1 || topStocks > 200) {
       return NextResponse.json({ error: "top stocks must be a whole number from 1 to 200" }, { status: 400 });
     }
-    // The same rules as the daily loss limit: the desk's day replay, the one that reads the month's list.
-    if (!takesDayLimit(listSetups().filter((s) => ids.includes(s.setup)))) {
-      return NextResponse.json({ error: "top stocks works on the desk's day trades only (A/B/C and their variants)" }, { status: 400 });
+    // The same rules as the daily loss limit: the desk's day replay, the one that reads the month's list -
+    // on stocks: NIFTY's legs trade the one index.
+    const picked = listSetups().filter((s) => ids.includes(s.setup));
+    if (!takesDayLimit(picked) || picked.some((s) => instrumentOf(s) !== "STOCKS")) {
+      return NextResponse.json({ error: "top stocks works on the desk's day trades on stocks only (A/B/C and their variants)" }, { status: 400 });
     }
+  }
+
+  // Entries until: new entries until this time instead of the rule's 13:00. The rule's own 13:00 is no setting.
+  let entryUntil: string | null;
+  try {
+    entryUntil = entryUntilFor(body.entryUntil);
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+  }
+  if (entryUntil !== null && !takesDayLimit(listSetups().filter((s) => ids.includes(s.setup)))) {
+    return NextResponse.json({ error: "entries until works on the desk's day trades only (A/B/C and their variants)" }, { status: 400 });
   }
 
   try {
@@ -147,7 +162,7 @@ export async function POST(request: NextRequest) {
     // Realistic costs: 0, 1 or 2 ticks each way; fixed capital only means something with a capital.
     const spreadTicks = [1, 2].includes(Number(body.spreadTicks)) ? Number(body.spreadTicks) : 0;
     const fixedCapital = capital !== null && body.fixedCapital === true;
-    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital, dayLossLimit, topStocks);
+    const id = runKey(ids, from, to, capital, lotStep, spreadTicks, fixedCapital, dayLossLimit, topStocks, entryUntil);
     const setups = [...new Set(ids)].sort();
     const strategyIds = strategiesFor(setups);
     const catalogue = listSetups();
@@ -172,6 +187,7 @@ export async function POST(request: NextRequest) {
       fixedCapital: fixedCapital || null,
       dayLossLimitRupees: dayLossLimit,
       topStocks,
+      entryUntilIst: entryUntil,
     });
 
     return ok({ run, created, queued: created || run.status === "queued" });

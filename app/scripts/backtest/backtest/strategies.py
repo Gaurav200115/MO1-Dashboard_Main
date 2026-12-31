@@ -303,6 +303,46 @@ B_ATR_LONG = _b_on_atr(BREAKOUT_RETRACE_21EMA)
 B_ATR_SHORT = _b_on_atr(BREAKDOWN_RETRACE_21EMA)
 
 
+# ---------------- B on the ATR stop, on NIFTY (2026-12-31, Gaurav: "let's try this BATR in the Nifty as well") ----
+#
+# A-BATR / B-BATR / C-BATR exactly - the desk's long v14 / short v10 with B on A's and C's ATR stop - traded on
+# NIFTY's own weekly options instead of the stock options, through the engine's NIFTY path (runner._index_plans),
+# the one A/B/C-NIFTY (2026-11-21) and -NATR2 used:
+#   levels  NIFTY's previous session: the Fibonacci pivots, confirmed by the weekly chain's OI (OPTIDX, nearest
+#           expiry after that session) with the desk's per-pivot skew bar; the 21 EMA, the ADR and the 5-min
+#           ATR(14) are NIFTY's own
+#   option  the nearest weekly, ATM, 1 lot at NSE's lot of the day (65 in 2026). On expiry day that is the
+#           contract expiring that day - as the stock rule trades its month's contract on its expiry day
+#   stop    NIFTY's 5-min ATR(14) in premium points, capped at Rs 1,000 a lot, then the Rs 600 ladder (U_STOP_RISK)
+#   a day   each setup at most once a day, 3 open (A/B/C-NIFTY v2's rule: one symbol, so no per-stock cap and
+#           no 15-a-day cap); the stock-liquidity checks of the gate are skipped (NIFTY is not in that list)
+NIFTY_BATR_PARAMS = {"instrument": "NIFTY", "maxTradesPerDay": None, "maxTradesPerSymbolPerDay": None,
+                     "skipStockLiquidity": True}
+
+
+def _on_nifty(batr):
+    ids = {setup: setup.replace("-BATR", "-NBATR") for setup in batr["setups"]}
+    return {
+        "id": f"nifty-{batr['id']}",
+        "version": 1,
+        "name": f"NIFTY {batr['name']}",
+        "backtestOnly": True,
+        "instrument": "NIFTY",
+        "book": "nifty-b-atr",
+        "setups": list(ids.values()),
+        "setupLabels": {ids[s]: f"NIFTY {batr['setupLabels'][s]}" for s in ids},
+        "sides": {ids[s]: batr["sides"][s] for s in ids},
+        "legs": {ids[s]: batr["legs"][s] for s in ids},
+        "params": dict(copy.deepcopy(batr["params"]), **NIFTY_BATR_PARAMS),
+        "risk": copy.deepcopy(batr["risk"]),
+        "legRisk": copy.deepcopy(batr["legRisk"]),
+    }
+
+
+NIFTY_B_ATR_LONG = _on_nifty(B_ATR_LONG)
+NIFTY_B_ATR_SHORT = _on_nifty(B_ATR_SHORT)
+
+
 # ---------------- 1-hour swing (2026-12-24, as Gaurav specified it) ----------------
 #
 # The desk's A, B and C entries exactly as they run live (long v14 / short v10: A and C the ATR600U way
@@ -414,7 +454,7 @@ def leg_of(strategy, setup):
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                  B_ATR_LONG, B_ATR_SHORT, H1_LONG, H1_SHORT) + MTFS
+                  B_ATR_LONG, B_ATR_SHORT, NIFTY_B_ATR_LONG, NIFTY_B_ATR_SHORT, H1_LONG, H1_SHORT) + MTFS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -525,8 +565,8 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -BATR), the 1-hour swing and the MTF swings are alternatives, not additions - replay "
-                         "each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
+        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -BATR), NIFTY's -NBATR, the 1-hour swing and the MTF swings are alternatives, "
+                         "not additions - replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]
         twice = sorted({leg for leg in legs if legs.count(leg) > 1})

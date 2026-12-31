@@ -370,7 +370,8 @@ def _prepare(conn, args):
     revision = data_revision(conn, args.start, args.end, args.setups)
     run_id, payload = fingerprint(args.setups, args.start, args.end,
                                   S.GATE_FLOORS, revision, args.capital, _lot_step(args),
-                                  args.spread_ticks, args.fixed_capital, args.day_loss_limit, args.top)
+                                  args.spread_ticks, args.fixed_capital, args.day_loss_limit, args.top,
+                                  args.entry_until)
     return run_id, payload
 
 
@@ -425,7 +426,7 @@ def cmd_now(args):
                                       S.GATE_FLOORS, on_progress=progress, capital=args.capital,
                                       lot_step=_lot_step(args), spread_ticks=args.spread_ticks,
                                       fixed_capital=args.fixed_capital, day_loss_limit=args.day_loss_limit,
-                                      top_stocks=args.top)
+                                      top_stocks=args.top, entry_until=args.entry_until)
         results.save_results(db, run_id, positions, report)
 
     print(" " * 40, end="\r")
@@ -552,6 +553,9 @@ def main():
         p.add_argument("--top", type=int, default=None,
                        help="only the N most liquid option stocks of each month (its liquidity rank, "
                             "re-picked monthly), e.g. 15; default every stock in the month's list")
+        p.add_argument("--entry-until", default=None, metavar="HH:MM",
+                       help="new entries until this IST time instead of the rule's 13:00, e.g. 15:15 (the "
+                            "latest - every trade is flat at 15:15). The desk's day trades only; backtest only")
         p.add_argument("--grow-lots", action="store_true",
                        help="with --capital: 1 lot per Rs 35,000 of the usable half - Rs 70,000 in the "
                             "account (140,000 = 2 lots ...), never coming down")
