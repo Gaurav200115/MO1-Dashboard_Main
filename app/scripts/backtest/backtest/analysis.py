@@ -623,8 +623,10 @@ def compliance(docs, cards, run):
         s = STRATEGIES[d["strategyId"]]
         p, trig = s["params"], d["trigger"]
         entry_at, exit_at = _at(d["buy"]["at"]), _at(d["sell"]["at"])
-        if p.get("entryCutoffIst") and entry_at.time() >= ist_time(p["entryCutoffIst"]):
-            flag(i, f"entry {_hhmm(entry_at)} at or after the {p['entryCutoffIst']} cutoff")
+        # The run's own "entries until" (runner.entry_until_for) when it had one, else the rule's cutoff.
+        cutoff = run.get("entryUntilIst") or p.get("entryCutoffIst")
+        if cutoff and entry_at.time() >= ist_time(cutoff):
+            flag(i, f"entry {_hhmm(entry_at)} at or after the {cutoff} cutoff")
         if p.get("flattenIst") and exit_at.time() > ist_time(p["flattenIst"]):
             flag(i, f"exit {_hhmm(exit_at)} after the {p['flattenIst']} flatten")
         risk = risk_of(s, d["setup"])

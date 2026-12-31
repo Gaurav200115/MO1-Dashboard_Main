@@ -66,9 +66,11 @@ def execute(run, conn, db):
     day_loss_limit = run.get("dayLossLimitRupees") or None
     # Only the month's N most liquid option stocks, when asked for.
     top_stocks = run.get("topStocks") or None
+    # New entries until this time instead of the rule's 13:00, when asked for (runner.entry_until_for).
+    entry_until = run.get("entryUntilIst") or None
     _, payload = fingerprint(setup_ids, start, end, floors,
                              data_revision(conn, start, end, setup_ids), capital, lot_step,
-                             spread_ticks, fixed_capital, day_loss_limit, top_stocks)
+                             spread_ticks, fixed_capital, day_loss_limit, top_stocks, entry_until)
     results.record_conditions(db, run_id, payload)
 
     log(f"run {run_id}: setups {describe(setup_ids)} from {start} to {end}")
@@ -81,7 +83,7 @@ def execute(run, conn, db):
     positions, report = run_range(conn, setup_ids, start, end,
                                   floors, log=None, on_progress=on_progress, capital=capital,
                                   lot_step=lot_step, spread_ticks=spread_ticks, fixed_capital=fixed_capital,
-                                  day_loss_limit=day_loss_limit, top_stocks=top_stocks)
+                                  day_loss_limit=day_loss_limit, top_stocks=top_stocks, entry_until=entry_until)
     results.save_results(db, run_id, positions, report)
 
     summary = report["summary"]

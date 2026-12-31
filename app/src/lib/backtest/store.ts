@@ -95,6 +95,8 @@ export interface BacktestRun {
   topStocks?: number | null;
   /** Top-stocks runs: each month's stocks the run was limited to, rank 1 first ("2026-10": [...]). */
   topStocksByMonth?: Record<string, string[]> | null;
+  /** New entries until this IST time instead of the rule's 13:00 (lib/backtest/entryUntil.ts); absent = 13:00. */
+  entryUntilIst?: string | null;
   /** The capital ledger (backtest/ledger.py), on runs with a capital. */
   ledger?: LedgerReport | null;
   /** The quant ideas: the marks written under the run (backtest/idea_check.py), as text lines. */
@@ -220,7 +222,7 @@ export interface DeskRunDays {
 
 /**
  * The days of the longest finished run of exactly the desk's live legs at their live versions, one lot,
- * with the spread paid, no daily loss limit and every stock: how the rule that trades today has behaved.
+ * with the spread paid, no daily loss limit, every stock and the 13:00 cutoff: how the rule that trades today has behaved.
  */
 export async function deskRunDays(): Promise<DeskRunDays | null> {
   const [runCollection, tradeCollection] = await Promise.all([runs(), trades()]);
@@ -235,6 +237,7 @@ export async function deskRunDays(): Promise<DeskRunDays | null> {
       lotStepRupees: null,
       dayLossLimitRupees: null,
       topStocks: null,
+      entryUntilIst: null,
     },
     { sort: { sessions: -1, finishedAt: -1 }, projection: { "ledger.low": 1 } }
   );

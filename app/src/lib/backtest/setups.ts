@@ -32,7 +32,7 @@ export interface SetupOption {
   standalone?: boolean;
   /**
    * Which book the leg trades on. A run holds exactly one: the desk's own legs
-   * ("desk") or a variant of them ("atr-stop-600", "atr600-u", "desk-b-atr"). S1-0930 / S1-0945, -P15 / -RV5 / -RV3,
+   * ("desk") or a variant of them ("atr-stop-600", "atr600-u", "desk-b-atr", NIFTY's "nifty-b-atr"). S1-0930 / S1-0945, -P15 / -RV5 / -RV3,
    * the -SEC filters and NIFTY's -NATR2 were removed 2026-12-21 (archive/removed-strategies-2026-12-21);
    * -H1EQ, -WALL3 / -WALL5, the quant ideas and NIFTY's Gamma Blast 2026-12-30 (archive/removed-strategies-2026-12-30).
    * Mirrors `book_of` in backtest/strategies.py.
@@ -145,7 +145,7 @@ const BACKTEST_ONLY: SetupOption[] = [
     description:
       "After the break: back under the level -> retrace within 0.15% of the 21 EMA, enter on a 1-min close above " +
       "the level; never back under -> enter on a 1-min close at or below the 21 EMA. SL = 5-min ATR, max ₹1,000. " +
-      "ATR600 exit, till 13:00.",
+      "ATR600 exit; entries until the run's \"Entries until\" (13:00 as live).",
     backtestOnly: true,
     book: "atr600-u",
     tag: "ATR600U",
@@ -161,7 +161,7 @@ const BACKTEST_ONLY: SetupOption[] = [
     description:
       "After the breakdown: back above the level -> rally within 0.15% of the 21 EMA, enter on a 1-min close below " +
       "the level; never back above -> enter on a 1-min close at or above the 21 EMA. SL = 5-min ATR, max ₹1,000. " +
-      "ATR600 exit, till 13:00.",
+      "ATR600 exit; entries until the run's \"Entries until\" (13:00 as live).",
     backtestOnly: true,
     book: "atr600-u",
     tag: "ATR600U",
@@ -202,6 +202,46 @@ const BACKTEST_ONLY: SetupOption[] = [
       backtestOnly: true,
       book: "desk-b-atr",
       tag: leg === "B" ? "B · ATR stop" : "as the desk",
+    })
+  ),
+
+  /*
+   * B on the ATR stop, on NIFTY (2026-12-31, Gaurav: "let's try this BATR in the Nifty as well"). A-BATR /
+   * B-BATR / C-BATR exactly, on NIFTY's own weekly options: levels from NIFTY's previous session (pivots +
+   * the weekly chain's OI), NIFTY's 21 EMA and 5-min ATR, the nearest weekly ATM option, 1 lot (65). B on A's
+   * and C's exit: SL = NIFTY's 5-min ATR(14) in premium points, max ₹1,000 a lot, then the ₹600 ladder. Each
+   * setup at most once a day, 3 open. Expiry day trades the contract expiring that day.
+   *
+   * Python: `NIFTY_B_ATR_LONG` / `NIFTY_B_ATR_SHORT` in backtest/strategies.py; tests/test_nifty_batr.py
+   * checks these entries match.
+   */
+  ...(
+    [
+      ["A", "breakout-retrace-21ema", "Break & retrace", "LONG"],
+      ["B", "breakout-retrace-21ema", "Support hold & level cross", "LONG"],
+      ["C", "breakdown-retrace-21ema", "Breakdown & retrace", "SHORT"],
+    ] as const
+  ).map(
+    ([leg, strategy, label, side]): SetupOption => ({
+      setup: `${leg}-NBATR`,
+      strategy: `nifty-${strategy}-batr`,
+      strategyName: `NIFTY ${
+        side === "SHORT" ? "Support Break → 21 EMA Retrace (Short)" : "Level Break → 21 EMA Retrace"
+      } [B on the ATR stop]`,
+      version: 1,
+      label: `NIFTY ${label.toLowerCase()}`,
+      side,
+      option: side === "LONG" ? "CE" : "PE",
+      description:
+        (leg === "B"
+          ? "Setup B on NIFTY with A's and C's exit: SL = NIFTY's 5-min ATR(14) in option premium points, max ₹1,000 a lot; " +
+            "SL to cost at +₹900, +₹600 locked at +₹1,200, then every +₹600. No ₹550."
+          : `Setup ${leg} on NIFTY exactly as the desk runs it on stocks - run it with B-NBATR to see the whole set on NIFTY.`) +
+        " NIFTY's weekly ATM option, 1 lot; levels from NIFTY's previous session and its weekly chain's OI; each setup once a day.",
+      backtestOnly: true,
+      book: "nifty-b-atr",
+      tag: leg === "B" ? "NIFTY · B · ATR stop" : "NIFTY · as the desk",
+      instrument: "NIFTY",
     })
   ),
 
@@ -325,7 +365,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C, its variants (-ATR600, -ATR600U, -BATR), the 1-hour swing and the MTF swings are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C, its variants (-ATR600, -ATR600U, -BATR), NIFTY's -NBATR, the 1-hour swing and the MTF swings are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

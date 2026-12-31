@@ -21,9 +21,11 @@ Two deliberate departures from DATA/BACKTEST-PLAN.md, both to avoid look-ahead:
     reports a rule that had more room than it really had. Running both together
     is what the desk did.
 """
+import datetime as dt
 import hashlib
 import json
 import math
+import re
 from collections import defaultdict
 
 from . import atr_stop, charges, costs, db, hour_swing, mtf_swing, what_if
@@ -233,7 +235,7 @@ def _seed_closes(conn, day, prev, symbols, period, interval):
 
 
 def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=None, only_symbols=None,
-                   day_loss_limit=None, top_stocks=None):
+                   day_loss_limit=None, top_stocks=None, entry_until=None):
     """Replays one session. Returns (closed_positions, notes).
 
     `setups` limits which legs may fire, as {strategy id: {setup ids}}. Left out,
@@ -247,6 +249,9 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     Open trades run on to their own exits.
 
     `top_stocks` (N): only the first N stocks of the month's liquid list, in its rank order.
+
+    `entry_until` ("HH:MM", entry_until_for): new entries strictly before this time instead of the rule's own
+    cutoff (13:00). Open trades are managed and flattened exactly as before.
     """
     if any(is_hour_swing(st) for st in strategies):
         raise SystemExit("the 1-hour swing (-H1) holds trades across sessions - replay it with "
@@ -339,7 +344,7 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
                                  else (expiry,) + db.option_day(conn, day, symbol, expiry, side))
         return option_cache[key]
 
-    cutoff = ist_time(strategies[0]["params"]["entryCutoffIst"])
+    cutoff = ist_time(entry_until or strategies[0]["params"]["entryCutoffIst"])
     flatten = ist_time(strategies[0]["params"]["flattenIst"])
     max_open = max(st["params"]["maxOpenTrades"] for st in strategies)
 
@@ -596,8 +601,45 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
 
 # ---------------- the run ----------------
 
+# ---------------- entries until (2026-12-31) ----------------
+#
+# Gaurav: "open the gates of backtesting for A, B and C for all the time. Previously we have a time constraint
+# of 1 PM. Now it should be till 3:30 PM. Or 3:15 PM." A run setting, backtest only: new entries until this IST
+# time - strictly before it, exactly as the rule's own 13:00 - instead of the rule's cutoff. Every trade is
+# still flat at 15:15, so nothing can be entered after that: 15:15 (the last entry on the 15:14 close) is the
+# latest. The live desk and the registry mirror keep 13:00; a run left at 13:00 is the run it always was.
+ENTRY_UNTIL_EARLIEST = dt.time(9, 16)
+
+
+def entry_until_for(setup_ids, value):
+    """The run's "entries until" as "HH:MM", or None when it is the rules' own cutoff - so a 13:00 run keeps
+    the id it always had. Refused for the rules with their own replay (the 1-hour swing and the MTF swing,
+    which have their own entry times) and for a time outside 09:16 .. the flatten (15:15)."""
+    if value is None or str(value).strip() == "":
+        return None
+    text = str(value).strip()
+    if not re.fullmatch(r"\d{2}:\d{2}", text):
+        raise SystemExit(f"entries until must be a time like 15:15, not {value!r}")
+    strategy_ids, _ = selection(setup_ids)
+    strategies = [STRATEGIES[sid] for sid in strategy_ids]
+    if any(is_hour_swing(st) or engine_of(st) for st in strategies):
+        raise SystemExit("entries until works on the desk's day trades only (A/B/C, -ATR600, -ATR600U, -BATR, "
+                         "NIFTY's -NBATR) - the 1-hour swing and the MTF swing keep their own entry times")
+    latest = min(ist_time(st["params"]["flattenIst"]) for st in strategies)
+    try:
+        at = ist_time(text)
+    except ValueError:
+        raise SystemExit(f"entries until must be a time like 15:15, not {value!r}")
+    if not ENTRY_UNTIL_EARLIEST <= at <= latest:
+        raise SystemExit(f"entries until must be from {ENTRY_UNTIL_EARLIEST:%H:%M} to {latest:%H:%M} "
+                         f"(every trade is flat by then), not {text}")
+    if all(st["params"]["entryCutoffIst"] == text for st in strategies):
+        return None
+    return text
+
+
 def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, fixed_capital=False,
-            day_loss_limit=None, top_stocks=None):
+            day_loss_limit=None, top_stocks=None, entry_until=None):
     """A run's id, from the three things the person actually chose.
 
     Deliberately *not* a hash of everything that decides the result. The
@@ -633,14 +675,18 @@ def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, 
         base += f"|daylimit={int(round(day_loss_limit))}"
     if top_stocks:
         base += f"|top={int(top_stocks)}"
+    # Entries until another time than the rule's own 13:00 (entry_until_for): its own run, the same way.
+    if entry_until:
+        base += f"|until={entry_until}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
 def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_step=None,
-                spread_ticks=0, fixed_capital=False, day_loss_limit=None, top_stocks=None):
+                spread_ticks=0, fixed_capital=False, day_loss_limit=None, top_stocks=None, entry_until=None):
     """(run id, everything that decided the result) - the latter stored for the record."""
     setup_ids = sorted(setup_ids)
     strategy_ids, _ = selection(setup_ids)
+    entry_until = entry_until_for(setup_ids, entry_until)
     payload = {
         "setups": [{"setup": s, **SETUPS[s]} for s in setup_ids],
         "strategies": [{"id": sid, "version": STRATEGIES[sid]["version"],
@@ -664,10 +710,12 @@ def fingerprint(setup_ids, start, end, floors, data_revision, capital=None, lot_
         payload["dayLossLimitRupees"] = int(round(day_loss_limit))
     if top_stocks:
         payload["topStocks"] = int(top_stocks)
+    if entry_until:
+        payload["entryUntilIst"] = entry_until
     blob = json.dumps(payload, sort_keys=True, default=str)
     payload["conditions"] = hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
     return (run_key(setup_ids, start, end, capital, lot_step, spread_ticks, fixed_capital, day_loss_limit,
-                    top_stocks), payload)
+                    top_stocks, entry_until), payload)
 
 
 def data_revision(conn, start, end, setup_ids=()):
@@ -736,7 +784,8 @@ def summarise(positions):
 
 
 def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, capital=None,
-              lot_step=None, spread_ticks=0, fixed_capital=False, day_loss_limit=None, top_stocks=None):
+              lot_step=None, spread_ticks=0, fixed_capital=False, day_loss_limit=None, top_stocks=None,
+              entry_until=None):
     """Replays every trading day in [start, end]. Returns (positions, report).
 
     `setup_ids` names the legs to replay - A, B, C or any mix. One leg at a time
@@ -746,13 +795,16 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
     strategy_ids, chosen = selection(setup_ids)
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
     if day_loss_limit and any(is_hour_swing(st) or engine_of(st) for st in strategies):
-        raise SystemExit("the daily loss limit works on the desk's day trades only (A/B/C, -ATR600, -ATR600U)")
+        raise SystemExit("the daily loss limit works on the desk's day trades only (A/B/C, -ATR600, -ATR600U, "
+                         "-BATR, NIFTY's -NBATR)")
     # Top stocks: the session replay's stock list only. The 1-hour swing and the rules with an engine of
     # their own pick their stocks their own way, so they refuse it rather than ignore it.
     if top_stocks and (top_stocks < 1 or any(is_hour_swing(st) or engine_of(st) or st["params"].get("instrument")
                                              for st in strategies)):
         raise SystemExit("top stocks (1 or more) works on the desk's day trades on stocks only "
                          "(A/B/C, -ATR600, -ATR600U, -BATR) - not the 1-hour swing or the rules with their own replay")
+    # Entries until (entry_until_for): refused for the same rules, and None when it is their own 13:00.
+    entry_until = entry_until_for(setup_ids, entry_until)
 
     # The 1-hour swing (A-H1 / B-H1 / C-H1): positions held across sessions, so it
     # is replayed by its own multi-day loop (hour_swing.py), reported in the same shape.
@@ -800,7 +852,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
             ledger.start_day(day)
         day_positions, notes = replay_session(conn, day, strategies, floors, log=log,
                                               setups=chosen, ledger=ledger, day_loss_limit=day_loss_limit,
-                                              top_stocks=top_stocks)
+                                              top_stocks=top_stocks, entry_until=entry_until)
         if top_stocks and "universe" in notes:
             top_by_month[f"{day:%Y-%m}"] = notes["universe"]
         if ledger is not None:

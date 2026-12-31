@@ -206,6 +206,19 @@ unchanged, and A and B still share the long rule's one trade a stock a day, so t
 the desk with only B's exit changed; B-BATR alone is B on the ATR stop. Book `desk-b-atr`. Compare
 with `A B C` on the same dates. `tests/test_b_atr.py`.
 
+## Backtest-only rule: B on the ATR stop, on NIFTY (`--setups A-NBATR B-NBATR C-NBATR`)
+
+As Gaurav asked for it on 2026-12-31 ("let's try this BATR in the Nifty as well"). A-BATR / B-BATR /
+C-BATR exactly, on NIFTY's own weekly options, through the engine's NIFTY path (`_index_plans`, the one
+A/B/C-NIFTY and -NATR2 used): levels from NIFTY's previous session (Fibonacci pivots confirmed by the
+weekly chain's OI, the desk's per-pivot skew bar), NIFTY's own 21 EMA, ADR and 5-min ATR; the nearest
+weekly ATM option, 1 lot at NSE's lot of the day (65 in 2026). B on A's and C's exit - NIFTY's 5-min
+ATR(14) in premium points, capped at Rs 1,000 a lot, then the Rs 600 ladder; A and C as the desk. Each
+setup at most once a day, no cap across them (A/B/C-NIFTY v2's rule), 3 open; the gate's stock-liquidity
+checks are skipped. Expiry day is traded, on the contract expiring that day - the stock rule does the
+same with its month's contract. The dashboard's NIFTY switch lists them; the dates are bounded by
+NIFTY's archived weekly options. Book `nifty-b-atr`. `tests/test_nifty_batr.py`.
+
 ## Backtest-only rule: the 1-hour swing (`--setups A-H1 B-H1 C-H1`)
 
 As Gaurav specified it on 2026-12-24. `hour_swing.py` replays it; the rule is `H1_*` in `strategies.py`.
@@ -304,7 +317,7 @@ the monthly liquid top-100 - what this backtest already does - which the worker 
 Added 2026-12-30 with the Value at Risk box. Once the day's **closed** trades have lost the limit,
 **after charges**, no new trade that day; wins offset losses, and the day stays stopped even if an
 open trade then wins it back. Open trades run on to their own exits, so a day can still end lower than
-the limit. Only for the rules `replay_session` replays (A/B/C, -ATR600, -ATR600U, -BATR): the others
+the limit. Only for the rules `replay_session` replays (A/B/C, -ATR600, -ATR600U, -BATR, NIFTY's -NBATR): the others
 hold for days or trade once. The run counts the days it was reached and the signals it refused. It
 joins the run id only when set (`|daylimit=2500`). Backtest only: the paper and live desks have no
 such limit. `tests/test_day_loss_limit.py`.
@@ -318,7 +331,22 @@ with the ranking. Empty = every stock in the month's list, as before. Only for t
 (A/B/C, -ATR600, -ATR600U, -BATR); the 1-hour swing and the rules with their own replay refuse it. The
 run stores each month's stocks (`topStocksByMonth`, shown on the "top N" tag in the runs list) and joins
 the run id only when set (`|top=15`). Backtest only: the live desk's list is untouched.
-`tests/test_top_stocks.py`.
+`tests/test_top_stocks.py`. NIFTY's -NBATR refuses it too: it trades the one index.
+
+## Entries until (dashboard "Entries until"; `--entry-until 15:15`)
+
+Added 2026-12-31 (Gaurav: "open the gates of backtesting for A, B and C for all the time ... previously
+we have a time constraint of 1 PM, now it should be till 3:15 PM"). New entries until this IST time
+instead of the rule's own 13:00 - strictly before it, as the 13:00 always was. Every trade is still flat
+at 15:15, so 15:15 is the latest: the last entry is the 15:14 close, and the 15:15 flatten closes it on
+that same close (in and out at once, paying only its costs). The dashboard offers 13:00 (as live) and
+15:15, and **starts on 15:15**; the command line keeps 13:00 unless `--entry-until` is given (any time
+from 09:16 to 15:15). For the desk's day replay (A/B/C, -ATR600, -ATR600U, -BATR, NIFTY's -NBATR); the
+1-hour swing and the MTF swing keep their own entry times and refuse it. A run left at 13:00 stores no
+setting and keeps the id it always had; any other time joins the id (`|until=15:15`), is stored on the
+run (`entryUntilIst`, a "till 15:15" tag in the runs list) and is what the Trade analytics rule check
+reads. The VaR yardstick (`deskRunDays`) uses 13:00 runs only. Backtest only: the paper and live desks,
+and the registry mirror, keep 13:00. `tests/test_entry_until.py`.
 
 ## Lots that grow with the balance (`--capital 35000 --grow-lots`; the dashboard's "Lots grow with balance" box)
 
@@ -448,6 +476,7 @@ python tests/test_ledger.py      the capital ledger: balance, skips, the 2x acco
 python tests/test_costs.py       realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_day_loss_limit.py  no new trade once the day's closed trades have lost the limit
 python tests/test_top_stocks.py  top stocks: the month's first N by rank only, re-picked each month
+python tests/test_entry_until.py entries until: 13:00 by default, till 15:15 when set, run id, the rule check
 python tests/test_charges.py     charges per trade and run.py recharge
 python tests/test_what_if.py     every trade under the live exit and the 1.5R break-even
 python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
@@ -459,12 +488,13 @@ python tests/test_trend_study.py run.py trendstudy: stopped-out trades on days t
 python tests/test_hold_study.py  run.py holdstudy: each trade's stock 1-3 sessions on, from the 15:14 close
 python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 SL and ladder, 3-session hold
 python tests/test_b_atr.py       B on the ATR stop: B's risk, A and C as the desk, runs with them, setups.ts
+python tests/test_nifty_batr.py  -BATR on NIFTY's weekly options: the switches, 1 lot of 65, capped ATR stop, once a day
 python tests/test_mtf_swing.py   the MTF swing: sectors, range, cross, volume price, order, stop, trail, a slow second version
 python tests/test_analysis.py    Trade analytics: the per-trade review, the what-if groups, the exit shapes and the A/C filters
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-1,019 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,066 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

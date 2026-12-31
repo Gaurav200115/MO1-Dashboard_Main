@@ -72,7 +72,7 @@ check("never with the desk's legs", refused(["A", "B-BATR", "C"]), True)
 check("nor with ATR600U / ATR600", (refused(["A-ATR600U", "B-BATR"]), refused(["B-BATR", "C-ATR600"])), (True, True))
 
 ts = (Path(__file__).resolve().parents[3] / "src" / "lib" / "backtest" / "setups.ts").read_text(encoding="utf-8")
-block = ts[ts.index("B on the ATR stop (2026-12-30"):ts.index("The 1-hour swing (2026-12-24")]
+block = ts[ts.index("B on the ATR stop (2026-12-30"):ts.index("B on the ATR stop, on NIFTY (2026-12-31")]
 rows = re.findall(r'\["([ABC])", "([\w-]+)", "[^"]*", "(LONG|SHORT)"\]', block)
 check("setups.ts lists the same three legs, strategies and sides",
       sorted((f"{leg}-BATR", f"{sid}-batr", side) for leg, sid, side in rows),

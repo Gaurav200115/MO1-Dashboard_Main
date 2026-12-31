@@ -16,6 +16,8 @@ const jiti = createJiti(import.meta.url, { alias: { "@": src } });
 const { dayRisk, netByDay } = await jiti.import(path.join(src, "lib/strategy/risk.ts"));
 const { DAY_LIMIT, dayLimitOf, takesDayLimit } = await jiti.import(path.join(src, "lib/backtest/dayLimit.ts"));
 const { listSetups } = await jiti.import(path.join(src, "lib/backtest/setups.ts"));
+const { ENTRY_UNTIL, entryUntilFor } = await jiti.import(path.join(src, "lib/backtest/entryUntil.ts"));
+const { activeStrategies } = await jiti.import(path.join(src, "lib/strategy/registry.ts"));
 const { POST } = await jiti.import(path.join(src, "app/api/backtest/route.ts"));
 
 let passed = 0;
@@ -66,7 +68,7 @@ check("trades are added up by day after charges, oldest day first",
 
 // ---------------- the daily loss limit ----------------
 check("it is for the desk's day trades: these and no others", listSetups().filter((s) => takesDayLimit([s])).map((s) => s.setup).sort(),
-  ["A", "A-ATR600", "A-ATR600U", "A-BATR", "B", "B-ATR600", "B-BATR", "C", "C-ATR600", "C-ATR600U", "C-BATR"]);
+  ["A", "A-ATR600", "A-ATR600U", "A-BATR", "A-NBATR", "B", "B-ATR600", "B-BATR", "B-NBATR", "C", "C-ATR600", "C-ATR600U", "C-BATR", "C-NBATR"]);
 {
   const runner = readFileSync(path.join(root, "scripts/backtest/backtest/runner.py"), "utf8");
   const named = (key) => runner.match(new RegExp(`^${key} = "(.+)"`, "m"))[1];
@@ -81,6 +83,25 @@ check("it is for the desk's day trades: these and no others", listSetups().filte
   };
   check("a limit that is too small, or not a number, is refused", [await ask({ dayLossLimit: DAY_LIMIT.min - 1 }), await ask({ dayLossLimit: "x" })], [[400, true], [400, true]]);
   check("and on a rule that holds for days", await ask({ setups: ["MTF-1M"], dayLossLimit: 2500 }), [400, true]);
+}
+
+// ---------------- entries until (lib/backtest/entryUntil.ts) ----------------
+{
+  const as = (v) => { try { return entryUntilFor(v); } catch { return "refused"; } };
+  check("none, empty and the desk's own 13:00 are no setting; 09:16 to 15:15 kept",
+    [null, "", "13:00", "15:15", "14:30", "09:16"].map(as), [null, null, null, "15:15", "14:30", "09:16"]);
+  check("after the 15:15 flatten, at the open, or not a time: refused", ["15:16", "15:30", "09:15", "9:30", "25:00", "3pm"].map(as),
+    Array(6).fill("refused"));
+  check("13:00 is the live desk's cutoff (registry.ts), the one the setting leaves out",
+    [...new Set(activeStrategies().map((s) => s.params.entryCutoffIst))], [ENTRY_UNTIL.own]);
+  check("the page starts on 15:15, the latest", [ENTRY_UNTIL.default, ENTRY_UNTIL.latest], ["15:15", "15:15"]);
+  const ask = async (body, word) => {
+    const res = await POST(new Request("http://x/api/backtest", { method: "POST", body: JSON.stringify({ setups: ["A"], from: "2026-01-01", to: "2026-02-01", ...body }) }));
+    return [res.status, new RegExp(word).test((await res.json()).error ?? "")];
+  };
+  check("a time after 15:15 is refused", await ask({ entryUntil: "15:30" }, "entries until"), [400, true]);
+  check("and on the 1-hour swing (its own entry times)", await ask({ setups: ["B-H1"], entryUntil: "15:15" }, "entries until"), [400, true]);
+  check("top stocks is refused on NIFTY's legs (one index)", await ask({ setups: ["B-NBATR"], topStocks: 15 }, "top stocks"), [400, true]);
 }
 
 console.log(`${passed} passed, ${failed.length} failed`);

@@ -39,6 +39,14 @@ check("top 15 stocks: the id the Python side pins (test_top_stocks.py)",
 check("top 15 with a daily loss limit: the limit first (test_top_stocks.py)",
   runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, 2500, 15), "7b76a94ec32adaca");
 check("no top stocks: unchanged", runKey(legs, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null), "53b0c9b66fae9e3b");
+// Entries until (lib/backtest/entryUntil.ts): tests/test_entry_until.py pins the same ids.
+const desk = ["A", "B", "C"];
+check("entries until 15:15: the id the Python side pins (test_entry_until.py)",
+  runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null, "15:15"), "82491163ed69e0e3");
+check("with top 15 and a daily limit: the limit, top, then the time (test_entry_until.py)",
+  runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, 2500, 15, "15:15"), "5160cf1cd2bf9a6f");
+check("no time: unchanged", runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null, null),
+  runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true));
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
 process.exit(failed.length ? 1 : 0);

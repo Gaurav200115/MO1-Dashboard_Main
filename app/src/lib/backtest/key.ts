@@ -33,7 +33,8 @@ export function runKey(
   spreadTicks?: number | null,
   fixedCapital?: boolean | null,
   dayLossLimit?: number | null,
-  topStocks?: number | null
+  topStocks?: number | null,
+  entryUntil?: string | null
 ): string {
   let base = [[...setupIds].sort().join(","), from, to].join("|");
   // A run with a capital ledger is its own run: the capital joins the id, and
@@ -51,5 +52,7 @@ export function runKey(
   if (dayLossLimit) base += `|daylimit=${Math.round(dayLossLimit)}`;
   // Top stocks (only the month's N most liquid option stocks): its own run, the same way.
   if (topStocks) base += `|top=${Math.round(topStocks)}`;
+  // Entries until another time than the rule's own 13:00 (lib/backtest/entryUntil.ts): its own run, the same way.
+  if (entryUntil) base += `|until=${entryUntil}`;
   return createHash("sha1").update(base, "utf8").digest("hex").slice(0, 16);
 }
