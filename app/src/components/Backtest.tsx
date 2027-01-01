@@ -69,7 +69,7 @@ export default function Backtest({ onOpenRun }: { onOpenRun?: (runId: string) =>
   const [dayLimit, setDayLimit] = useState(String(DAY_LIMIT.default));
   // Only the month's N most liquid option stocks, re-picked each month. Empty = every stock in the list.
   const [topStocks, setTopStocks] = useState("");
-  // New entries until this time instead of the desk's 13:00 (lib/backtest/entryUntil.ts). Backtest only.
+  // New entries until this time: 15:00 for every backtest, 13:00 to compare with live (lib/backtest/entryUntil.ts).
   const [entryUntil, setEntryUntil] = useState<string>(ENTRY_UNTIL.default);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -616,7 +616,7 @@ function Ask({
           className={`flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.13em] ${limitFits ? "text-muted" : "text-faint"}`}
           title={
             limitFits
-              ? "New entries until this time (the last on the minute before it) instead of the desk's 13:00. Every trade is still closed at 15:15. Backtest only: paper and live keep 13:00."
+              ? "New entries until this time (the last on the minute before it): 15:00 for every backtest, or the desk's 13:00 to compare with live. Every trade is still closed at 15:15. Backtest only: paper and live keep 13:00."
               : "For the desk's day trades only (A/B/C and their variants) - the 1-hour swing and the MTF swing keep their own entry times"
           }
         >
@@ -873,7 +873,7 @@ function RunRow({
         {run.entryUntilIst ? (
           <span
             className="ml-2 rounded-[3px] border border-line px-1 py-px text-[9.5px] text-ink2"
-            title={`New entries until ${run.entryUntilIst} instead of the desk's 13:00; every trade closed at 15:15`}
+            title={`New entries until ${run.entryUntilIst}${run.entryUntilIst === ENTRY_UNTIL.own ? " - the desk's own time" : " instead of the desk's 13:00"}; every trade closed at 15:15`}
           >
             till {run.entryUntilIst}
           </span>

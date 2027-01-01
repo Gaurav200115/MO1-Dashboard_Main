@@ -22,7 +22,7 @@ from . import db as archive
 from . import market_hours
 from . import results
 from .config import LOGS, S
-from .runner import data_revision, fingerprint, run_range
+from .runner import ENTRY_UNTIL_OWN, data_revision, entry_until_for, fingerprint, run_range
 from .strategies import SETUPS, check_against_registry, describe
 
 
@@ -66,8 +66,9 @@ def execute(run, conn, db):
     day_loss_limit = run.get("dayLossLimitRupees") or None
     # Only the month's N most liquid option stocks, when asked for.
     top_stocks = run.get("topStocks") or None
-    # New entries until this time instead of the rule's 13:00, when asked for (runner.entry_until_for).
-    entry_until = run.get("entryUntilIst") or None
+    # New entries until this time (runner.entry_until_for): every run asked from 2027-01-01 stores one (15:00
+    # unless 13:00 was picked); a run stored without one was asked before that, under the rule's 13:00.
+    entry_until = entry_until_for(setup_ids, run.get("entryUntilIst"), default=ENTRY_UNTIL_OWN)
     _, payload = fingerprint(setup_ids, start, end, floors,
                              data_revision(conn, start, end, setup_ids), capital, lot_step,
                              spread_ticks, fixed_capital, day_loss_limit, top_stocks, entry_until)

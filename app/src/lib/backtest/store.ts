@@ -95,7 +95,7 @@ export interface BacktestRun {
   topStocks?: number | null;
   /** Top-stocks runs: each month's stocks the run was limited to, rank 1 first ("2026-10": [...]). */
   topStocksByMonth?: Record<string, string[]> | null;
-  /** New entries until this IST time instead of the rule's 13:00 (lib/backtest/entryUntil.ts); absent = 13:00. */
+  /** New entries until this IST time (lib/backtest/entryUntil.ts): 15:00 from 2027-01-01 unless 13:00 was picked; absent = 13:00 (asked before). */
   entryUntilIst?: string | null;
   /** The capital ledger (backtest/ledger.py), on runs with a capital. */
   ledger?: LedgerReport | null;
@@ -237,7 +237,7 @@ export async function deskRunDays(): Promise<DeskRunDays | null> {
       lotStepRupees: null,
       dayLossLimitRupees: null,
       topStocks: null,
-      entryUntilIst: null,
+      entryUntilIst: { $in: [null, "13:00"] },
     },
     { sort: { sessions: -1, finishedAt: -1 }, projection: { "ledger.low": 1 } }
   );

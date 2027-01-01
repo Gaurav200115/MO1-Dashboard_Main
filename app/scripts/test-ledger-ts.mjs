@@ -45,8 +45,11 @@ check("entries until 15:15: the id the Python side pins (test_entry_until.py)",
   runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null, "15:15"), "82491163ed69e0e3");
 check("with top 15 and a daily limit: the limit, top, then the time (test_entry_until.py)",
   runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, 2500, 15, "15:15"), "5160cf1cd2bf9a6f");
-check("no time: unchanged", runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null, null),
-  runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true));
+check("entries until 15:00 (every backtest's default): the id the Python side pins",
+  runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null, "15:00"), "1456bfaa797c0a6d");
+check("no time, and the desk's own 13:00: the id the runs before the setting had",
+  [null, "13:00"].map((u) => runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true, null, null, u)).join(),
+  Array(2).fill(runKey(desk, "2025-10-23", "2026-11-12", 35000, null, 1, true)).join());
 console.log(`${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log("  FAIL  " + f);
 process.exit(failed.length ? 1 : 0);

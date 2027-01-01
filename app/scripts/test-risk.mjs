@@ -88,13 +88,16 @@ check("it is for the desk's day trades: these and no others", listSetups().filte
 // ---------------- entries until (lib/backtest/entryUntil.ts) ----------------
 {
   const as = (v) => { try { return entryUntilFor(v); } catch { return "refused"; } };
-  check("none, empty and the desk's own 13:00 are no setting; 09:16 to 15:15 kept",
-    [null, "", "13:00", "15:15", "14:30", "09:16"].map(as), [null, null, null, "15:15", "14:30", "09:16"]);
+  check("none or empty is 15:00 (every backtest, 2027-01-01); 13:00 and 09:16 to 15:15 kept",
+    [null, "", "13:00", "15:15", "14:30", "09:16"].map(as), ["15:00", "15:00", "13:00", "15:15", "14:30", "09:16"]);
+  const swing = (v) => { try { return entryUntilFor(v, false); } catch { return "refused"; } };
+  check("the swings: no time of their own to set, and one given is refused", [null, "", "15:00"].map(swing),
+    [null, null, "refused"]);
   check("after the 15:15 flatten, at the open, or not a time: refused", ["15:16", "15:30", "09:15", "9:30", "25:00", "3pm"].map(as),
     Array(6).fill("refused"));
   check("13:00 is the live desk's cutoff (registry.ts), the one the setting leaves out",
     [...new Set(activeStrategies().map((s) => s.params.entryCutoffIst))], [ENTRY_UNTIL.own]);
-  check("the page starts on 15:15, the latest", [ENTRY_UNTIL.default, ENTRY_UNTIL.latest], ["15:15", "15:15"]);
+  check("every backtest runs till 15:00; 15:15 the latest", [ENTRY_UNTIL.default, ENTRY_UNTIL.latest], ["15:00", "15:15"]);
   const ask = async (body, word) => {
     const res = await POST(new Request("http://x/api/backtest", { method: "POST", body: JSON.stringify({ setups: ["A"], from: "2026-01-01", to: "2026-02-01", ...body }) }));
     return [res.status, new RegExp(word).test((await res.json()).error ?? "")];

@@ -310,7 +310,12 @@ check("so do different gate floors", pa["conditions"] == pd["conditions"], False
 # these two ever disagree, "already run" silently stops working.
 import hashlib as _h
 expected = _h.sha1(f"A|{DAY}|{DAY}".encode()).hexdigest()[:16]
-check("the id is a plain sha1 of the request, as key.ts computes it", a, expected)
+# Every backtest runs till 15:00 unless asked otherwise (2027-01-01), so a request without a time joins
+# `|until=15:00`; at the desk's own 13:00 the id is the plain request, as it was before the setting.
+check("the id is a plain sha1 of the request, as key.ts computes it (15:00, every backtest's default)",
+      a, _h.sha1(f"A|{DAY}|{DAY}|until=15:00".encode()).hexdigest()[:16])
+check("... and at the desk's own 13:00, the plain request alone",
+      fingerprint(["A"], DAY, DAY, floors, "100@20261015", entry_until="13:00")[0], expected)
 
 
 # ---------------- the summary ----------------
