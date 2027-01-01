@@ -554,8 +554,8 @@ def main():
                        help="only the N most liquid option stocks of each month (its liquidity rank, "
                             "re-picked monthly), e.g. 15; default every stock in the month's list")
         p.add_argument("--entry-until", default=None, metavar="HH:MM",
-                       help="new entries until this IST time instead of the rule's 13:00, e.g. 15:15 (the "
-                            "latest - every trade is flat at 15:15). The desk's day trades only; backtest only")
+                       help="new entries until this IST time; default 15:00 for the desk's day trades (13:00 = as "
+                            "live; 15:15 the latest - every trade is flat at 15:15). Backtest only")
         p.add_argument("--grow-lots", action="store_true",
                        help="with --capital: 1 lot per Rs 35,000 of the usable half - Rs 70,000 in the "
                             "account (140,000 = 2 lots ...), never coming down")

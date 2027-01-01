@@ -1,9 +1,12 @@
 """Entries until (2026-12-31, Gaurav: "open the gates of backtesting for A, B and C for all the time ...
-previously we have a time constraint of 1 PM, now it should be till 3:15 PM"). Backtest only.
+previously we have a time constraint of 1 PM"; 2027-01-01: "in every run, in every backtest, we would be
+running till 15, means 3 p.m."). Backtest only.
 
-  - the setting: "HH:MM" from 09:16 to the 15:15 flatten; the rule's own 13:00 is no setting (a 13:00 run
-    keeps the id it always had); refused for the 1-hour swing and the MTF swing, which have their own times
-  - the run id: joins it only when set (|until=15:15) - key.ts pins the same ids (test-ledger-ts.mjs)
+  - the setting: 15:00 when none is given (every new backtest of the desk's day trades), 13:00 when a stored
+    run has none (asked before 2027-01-01), any "HH:MM" from 09:16 to the 15:15 flatten when asked; refused
+    for the 1-hour swing and the MTF swing, which have their own times
+  - the run id: |until=HH:MM for any time but 13:00, so 13:00 runs keep their ids - key.ts pins the same ids
+  - run_range starts on 15:00 by itself; replay_session left alone is the rule's 13:00 (the day check)
   - the replay: a signal at 13:20 is refused at 13:00 and taken till 15:15; strictly before the time, as the
     13:00 always was; the last entry is the 15:14 close and it is flat at 15:15
   - the analysis's rule check reads the run's time, so a 14:00 entry of a 15:15 run is not a "break"
@@ -21,7 +24,7 @@ from fake_archive import FakeArchive, Stock, at
 from settings import GATE_FLOORS
 from backtest import analysis
 from backtest import strategies as S
-from backtest.runner import entry_until_for, fingerprint, replay_session, run_key, run_range
+from backtest.runner import ENTRY_UNTIL_OWN, entry_until_for, fingerprint, replay_session, run_key, run_range
 from backtest.strategies import selection
 
 DAY = dt.date(2026, 10, 15)
@@ -45,21 +48,27 @@ def refused(fn):
 
 
 # ---------------- the setting ----------------
-check("none, empty and the rule's own 13:00 are no setting",
-      [entry_until_for(["A", "B", "C"], v) for v in (None, "", "13:00", " 13:00 ")], [None, None, None, None])
+check("none or empty: 15:00, every backtest's default",
+      [entry_until_for(["A", "B", "C"], v) for v in (None, "", "  ")], ["15:00", "15:00", "15:00"])
+check("a stored run with none (asked before 2027-01-01): the rule's 13:00, as the worker reads it",
+      [entry_until_for(["A", "B", "C"], v, default=ENTRY_UNTIL_OWN) for v in (None, "")], ["13:00", "13:00"])
+check("13:00 asked for: kept (to compare with live)", [entry_until_for(["B"], v) for v in ("13:00", " 13:00 ")],
+      ["13:00", "13:00"])
 check("15:15 and any time in between are kept",
       [entry_until_for(["B"], v) for v in ("15:15", "14:30", "09:16", "12:00")], ["15:15", "14:30", "09:16", "12:00"])
-check("the same for every desk variant and NIFTY's",
-      [entry_until_for([s], "15:15") for s in ("A-ATR600", "B-ATR600", "A-ATR600U", "B-BATR", "B-NBATR")],
-      ["15:15"] * 5)
+check("the 15:00 default for every desk variant and NIFTY's",
+      [entry_until_for([s], None) for s in ("A", "C", "A-ATR600", "B-ATR600", "A-ATR600U", "B-BATR", "B-NBATR")],
+      ["15:00"] * 7)
 check("after the 15:15 flatten, at or before the open, or not a time: refused",
       [refused(lambda v=v: entry_until_for(["B"], v)) for v in ("15:16", "15:30", "09:15", "9:30", "25:00", "3pm")],
       [True] * 6)
 check("the 1-hour swing and the MTF swing refuse it (their own entry times)",
       (refused(lambda: entry_until_for(["A-H1", "B-H1"], "15:15")), refused(lambda: entry_until_for(["MTF-1M"], "15:15"))),
       (True, True))
-check("... but not when it is left out", (entry_until_for(["A-H1"], None), entry_until_for(["MTF-1M"], "")), (None, None))
-check("every desk-family rule's own cutoff is 13:00 (key.ts / entryUntil.ts read 13:00 as no setting)",
+check("... and take no default (None) when it is left out, whatever the default",
+      (entry_until_for(["A-H1"], None), entry_until_for(["MTF-1M"], ""), entry_until_for(["B-H1"], None, default="13:00")),
+      (None, None, None))
+check("every desk-family rule's own cutoff is 13:00 (key.ts / entryUntil.ts leave 13:00 out of the id)",
       {s["params"]["entryCutoffIst"] for s in S.ALL_STRATEGIES if not S.is_hour_swing(s) and not S.engine_of(s)},
       {"13:00"})
 check("the live desk's mirror keeps 13:00 and matches registry.ts",
@@ -69,17 +78,23 @@ check("the live desk's mirror keeps 13:00 and matches registry.ts",
 # ---------------- the run id ----------------
 legs = ["A", "B", "C"]
 base = run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None)
-check("no setting: the id every run had", run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None, None, None),
-      base)
+check("no time, or 13:00: the id every run had",
+      [run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None, None, t) for t in (None, "13:00")],
+      [base, base])
+check("entries until 15:00: its own id (key.ts pins the same)",
+      run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None, None, "15:00"), "1456bfaa797c0a6d")
 check("entries until 15:15: its own id (key.ts pins the same)",
       run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None, None, "15:15"), "82491163ed69e0e3")
 check("with top 15 and a daily limit: limit, top, then the time (key.ts pins the same)",
       run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, 2500, 15, "15:15"), "5160cf1cd2bf9a6f")
 fp13 = fingerprint(legs, "2025-10-23", "2026-11-12", GATE_FLOORS, "rev", 35000, None, 1, True, None, None, "13:00")
-fp15 = fingerprint(legs, "2025-10-23", "2026-11-12", GATE_FLOORS, "rev", 35000, None, 1, True, None, None, "15:15")
-check("the fingerprint: 13:00 is the old run, 15:15 its own and on the record",
-      (fp13[0], "entryUntilIst" in fp13[1], fp15[0], fp15[1]["entryUntilIst"]),
-      (base, False, run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None, None, "15:15"), "15:15"))
+fpnone = fingerprint(legs, "2025-10-23", "2026-11-12", GATE_FLOORS, "rev", 35000, None, 1, True, None, None, None)
+check("the fingerprint: 13:00 is the old run (on the record as 13:00); none is 15:00 with its own id",
+      (fp13[0], fp13[1]["entryUntilIst"], fpnone[0], fpnone[1]["entryUntilIst"]),
+      (base, "13:00", run_key(legs, "2025-10-23", "2026-11-12", 35000, None, 1, True, None, None, "15:00"), "15:00"))
+fph1 = fingerprint(["A-H1", "B-H1", "C-H1"], "2025-10-23", "2026-11-12", GATE_FLOORS, "rev")
+check("... the 1-hour swing records none and keeps its id",
+      ("entryUntilIst" in fph1[1], fph1[0]), (False, run_key(["A-H1", "B-H1", "C-H1"], "2025-10-23", "2026-11-12")))
 check("run_range refuses it for the 1-hour swing before reading anything",
       refused(lambda: run_range(None, ["B-H1"], DAY, DAY, GATE_FLOORS, entry_until="15:15")), True)
 
@@ -134,6 +149,23 @@ check("the 15:14 close is the last entry, and the 15:15 flatten closes it on tha
       [("15:14", "15:14", "eod-flatten", True)])
 check("a 15:15 cross: nothing, even till 15:15", trades(at(DAY, 15, 15), until="15:15"), [])
 
+# 15:00, every backtest's default (2027-01-01): the last entry is the 14:59 close, with 15 minutes to run.
+check("till 15:00: the 13:20 and the 14:59 crosses are taken, the 15:00 one is not",
+      ([hhmm(p.entry_at) for p in trades(late, until="15:00")], [hhmm(p.entry_at) for p in trades(at(DAY, 14, 59), until="15:00")],
+       trades(at(DAY, 15, 0), until="15:00")),
+      (["13:20"], ["14:59"], []))
+check("... the 14:59 entry is flat at 15:15 (out on the 15:14 close)",
+      [(hhmm(p.exit_at), p.exit_reason) for p in trades(at(DAY, 14, 59), until="15:00")], [("15:14", "eod-flatten")])
+
+
+def ranged(cross, setups=("B",), **kw):
+    return run_range(FakeArchive(DAY, [b_stock(cross)]), list(setups), DAY, DAY, GATE_FLOORS, **kw)[0]
+
+
+check("run_range on its own: 15:00 - the 13:20 cross is taken", [hhmm(p.entry_at) for p in ranged(late)], ["13:20"])
+check("... B-BATR the same way", [hhmm(p.entry_at) for p in ranged(late, ("B-BATR",))], ["13:20"])
+check("... 13:00 asked for: refused, as live", ranged(late, entry_until="13:00"), [])
+
 
 # ---------------- the analysis's rule check ----------------
 def doc(entry_hm):
@@ -150,7 +182,7 @@ def flags(run):
 
 
 check("a 14:00 entry breaks the rule's 13:00", flags({}), ["entry 14:00 at or after the 13:00 cutoff"])
-check("... and not a run's 15:15", flags({"entryUntilIst": "15:15"}), [])
+check("... and not a run's 15:15 or 15:00", (flags({"entryUntilIst": "15:15"}), flags({"entryUntilIst": "15:00"})), ([], []))
 
 print(f"{passed} passed, {len(failed)} failed")
 for f in failed:

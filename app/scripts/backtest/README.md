@@ -333,20 +333,28 @@ run stores each month's stocks (`topStocksByMonth`, shown on the "top N" tag in 
 the run id only when set (`|top=15`). Backtest only: the live desk's list is untouched.
 `tests/test_top_stocks.py`. NIFTY's -NBATR refuses it too: it trades the one index.
 
-## Entries until (dashboard "Entries until"; `--entry-until 15:15`)
+## Entries until: 15:00 in every backtest (dashboard "Entries until"; `--entry-until`)
 
 Added 2026-12-31 (Gaurav: "open the gates of backtesting for A, B and C for all the time ... previously
-we have a time constraint of 1 PM, now it should be till 3:15 PM"). New entries until this IST time
-instead of the rule's own 13:00 - strictly before it, as the 13:00 always was. Every trade is still flat
-at 15:15, so 15:15 is the latest: the last entry is the 15:14 close, and the 15:15 flatten closes it on
-that same close (in and out at once, paying only its costs). The dashboard offers 13:00 (as live) and
-15:15, and **starts on 15:15**; the command line keeps 13:00 unless `--entry-until` is given (any time
-from 09:16 to 15:15). For the desk's day replay (A/B/C, -ATR600, -ATR600U, -BATR, NIFTY's -NBATR); the
-1-hour swing and the MTF swing keep their own entry times and refuse it. A run left at 13:00 stores no
-setting and keeps the id it always had; any other time joins the id (`|until=15:15`), is stored on the
-run (`entryUntilIst`, a "till 15:15" tag in the runs list) and is what the Trade analytics rule check
-reads. The VaR yardstick (`deskRunDays`) uses 13:00 runs only. Backtest only: the paper and live desks,
-and the registry mirror, keep 13:00. `tests/test_entry_until.py`.
+we have a time constraint of 1 PM, now it should be till 3:15 PM"), and made the default of **every**
+backtest on 2027-01-01 (Gaurav: "now in every run, in every back test, we would be running till 15 means
+3 p.m. ... do it for every backtest thing"). New entries until this IST time instead of the rule's own
+13:00 - strictly before it, as the 13:00 always was - so at 15:00 the last entry is the 14:59 close. Every
+trade is still flat at 15:15, so 15:15 is the latest allowed time (its last entry, the 15:14 close, is
+closed by the flatten on that same close).
+
+**15:00 wherever no time is named**: the dashboard starts on it, the API fills it in for a request without
+one (so a page opened before a deploy still runs till 15:00), and so does the command line
+(`--entry-until`, any time from 09:16 to 15:15; `13:00` runs as live). For the desk's day replay (A/B/C,
+-ATR600, -ATR600U, -BATR, NIFTY's -NBATR); the 1-hour swing and the MTF swing keep their own entry times
+and refuse a time.
+
+Ids: 13:00 adds nothing to the id, so a 13:00 run keeps the id runs had before the setting; any other time
+joins it (`|until=15:00`), is stored on the run (`entryUntilIst`, a "till 15:00" tag in the runs list) and
+is what the Trade analytics rule check reads. A run stored **without** a time (queued before 2026-12-31)
+still means 13:00 to the worker. The VaR yardstick (`deskRunDays`) reads 13:00 runs only (stored as 13:00
+or with no time). `replay_session` without a time, as the day check uses it, keeps the rule's 13:00.
+Backtest only: the paper and live desks, and the registry mirror, keep 13:00. `tests/test_entry_until.py`.
 
 ## Lots that grow with the balance (`--capital 35000 --grow-lots`; the dashboard's "Lots grow with balance" box)
 
@@ -494,7 +502,7 @@ python tests/test_analysis.py    Trade analytics: the per-trade review, the what
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-1,066 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,076 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.

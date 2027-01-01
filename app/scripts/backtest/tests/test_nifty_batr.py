@@ -6,7 +6,7 @@ Nifty as well").
     the stock-liquidity checks skipped; no re-arm, so each setup at most once a day
   - whole sessions on NIFTY's stand-in archive (fake_nifty): B-NBATR buys the weekly ATM call, 1 lot of 65,
     with NIFTY's 5-min ATR stop capped at Rs 1,000 and the Rs 600 ladder; A fires once, not twice; A and B
-    both trade the same day; expiry day trades the contract expiring that day; entries until 15:15 work here too
+    both trade the same day; expiry day trades the contract expiring that day; entries till 15:00 here too
   - runs alone or as the three, never with the stock legs; top stocks refused (one index)
   - setups.ts lists the same three legs on the NIFTY instrument
 
@@ -148,8 +148,8 @@ def late(h, m):
     return out
 
 
-check("a 13:20 cross: refused at 13:00, taken with entries until 15:15",
-      (run(late(13, 20), ["B-NBATR"])[0], [hhmm(p.entry_at) for p in run(late(13, 20), ["B-NBATR"], until="15:15")[0]]),
+check("a 13:20 cross: refused at the rule's 13:00, taken till 15:00 (every backtest's default)",
+      (run(late(13, 20), ["B-NBATR"])[0], [hhmm(p.entry_at) for p in run(late(13, 20), ["B-NBATR"], until="15:00")[0]]),
       ([], ["13:20"]))
 
 print(f"{passed} passed, {len(failed)} failed")

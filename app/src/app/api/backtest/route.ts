@@ -144,15 +144,13 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Entries until: new entries until this time instead of the rule's 13:00. The rule's own 13:00 is no setting.
+  // Entries until: 15:00 for every backtest of the desk's day trades unless another time is asked for - also
+  // when the request names none (an old page). The swings have their own entry times and refuse one.
   let entryUntil: string | null;
   try {
-    entryUntil = entryUntilFor(body.entryUntil);
+    entryUntil = entryUntilFor(body.entryUntil, takesDayLimit(listSetups().filter((s) => ids.includes(s.setup))));
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
-  }
-  if (entryUntil !== null && !takesDayLimit(listSetups().filter((s) => ids.includes(s.setup)))) {
-    return NextResponse.json({ error: "entries until works on the desk's day trades only (A/B/C and their variants)" }, { status: 400 });
   }
 
   try {

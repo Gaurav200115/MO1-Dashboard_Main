@@ -251,7 +251,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
     `top_stocks` (N): only the first N stocks of the month's liquid list, in its rank order.
 
     `entry_until` ("HH:MM", entry_until_for): new entries strictly before this time instead of the rule's own
-    cutoff (13:00). Open trades are managed and flattened exactly as before.
+    cutoff (13:00). Open trades are managed and flattened exactly as before. Left out here it is the rule's
+    13:00 (the day check replays the live desk's day); run_range fills in the backtest's 15:00.
     """
     if any(is_hour_swing(st) for st in strategies):
         raise SystemExit("the 1-hour swing (-H1) holds trades across sessions - replay it with "
@@ -607,34 +608,44 @@ def _fill(conn, day, prev, strategy, signal, plan, minute, floors,
 # of 1 PM. Now it should be till 3:30 PM. Or 3:15 PM." A run setting, backtest only: new entries until this IST
 # time - strictly before it, exactly as the rule's own 13:00 - instead of the rule's cutoff. Every trade is
 # still flat at 15:15, so nothing can be entered after that: 15:15 (the last entry on the 15:14 close) is the
-# latest. The live desk and the registry mirror keep 13:00; a run left at 13:00 is the run it always was.
+# latest. The live desk and the registry mirror keep 13:00.
+#
+# 2027-01-01 (Gaurav: "in every run, in every backtest, we would be running till 15, means 3 p.m. ... do it for
+# every backtest"): 15:00 is the DEFAULT for every one of the desk's day replays - the dashboard, a request
+# that names no time (an old page), run.py. 13:00 can still be asked for, to compare with live. A run asked
+# before this with no time stored was a 13:00 run and keeps meaning one (its id says so): the worker reads a
+# missing time as 13:00. The id gains |until=HH:MM for any time but 13:00, so 13:00 runs keep the ids they had.
 ENTRY_UNTIL_EARLIEST = dt.time(9, 16)
+ENTRY_UNTIL_OWN = "13:00"           # the desk's own cutoff (registry.ts entryCutoffIst) - no suffix in the id
+ENTRY_UNTIL_DEFAULT = "15:00"       # every backtest of the desk's day trades, unless asked otherwise
 
 
-def entry_until_for(setup_ids, value):
-    """The run's "entries until" as "HH:MM", or None when it is the rules' own cutoff - so a 13:00 run keeps
-    the id it always had. Refused for the rules with their own replay (the 1-hour swing and the MTF swing,
-    which have their own entry times) and for a time outside 09:16 .. the flatten (15:15)."""
-    if value is None or str(value).strip() == "":
-        return None
-    text = str(value).strip()
-    if not re.fullmatch(r"\d{2}:\d{2}", text):
-        raise SystemExit(f"entries until must be a time like 15:15, not {value!r}")
+def entry_until_for(setup_ids, value, default=ENTRY_UNTIL_DEFAULT):
+    """The run's "entries until" as "HH:MM": `value`, or `default` when none is given - 15:00 for a new run,
+    13:00 for a stored run asked before 2027-01-01 (the worker passes that). None for the rules with their own
+    replay (the 1-hour swing and the MTF swing, which have their own entry times), which refuse a time; a time
+    outside 09:16 .. the flatten (15:15) is refused too."""
     strategy_ids, _ = selection(setup_ids)
     strategies = [STRATEGIES[sid] for sid in strategy_ids]
-    if any(is_hour_swing(st) or engine_of(st) for st in strategies):
+    own_replay = any(is_hour_swing(st) or engine_of(st) for st in strategies)
+    if value is None or str(value).strip() == "":
+        if own_replay:
+            return None
+        value = default
+    text = str(value).strip()
+    if not re.fullmatch(r"\d{2}:\d{2}", text):
+        raise SystemExit(f"entries until must be a time like 15:00, not {value!r}")
+    if own_replay:
         raise SystemExit("entries until works on the desk's day trades only (A/B/C, -ATR600, -ATR600U, -BATR, "
                          "NIFTY's -NBATR) - the 1-hour swing and the MTF swing keep their own entry times")
     latest = min(ist_time(st["params"]["flattenIst"]) for st in strategies)
     try:
         at = ist_time(text)
     except ValueError:
-        raise SystemExit(f"entries until must be a time like 15:15, not {value!r}")
+        raise SystemExit(f"entries until must be a time like 15:00, not {value!r}")
     if not ENTRY_UNTIL_EARLIEST <= at <= latest:
         raise SystemExit(f"entries until must be from {ENTRY_UNTIL_EARLIEST:%H:%M} to {latest:%H:%M} "
                          f"(every trade is flat by then), not {text}")
-    if all(st["params"]["entryCutoffIst"] == text for st in strategies):
-        return None
     return text
 
 
@@ -675,8 +686,9 @@ def run_key(setup_ids, start, end, capital=None, lot_step=None, spread_ticks=0, 
         base += f"|daylimit={int(round(day_loss_limit))}"
     if top_stocks:
         base += f"|top={int(top_stocks)}"
-    # Entries until another time than the rule's own 13:00 (entry_until_for): its own run, the same way.
-    if entry_until:
+    # Entries until another time than the rule's own 13:00 (entry_until_for): its own run, the same way. 13:00
+    # adds nothing, so a 13:00 run keeps the id every run had before the setting.
+    if entry_until and entry_until != ENTRY_UNTIL_OWN:
         base += f"|until={entry_until}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
@@ -803,7 +815,7 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
                                              for st in strategies)):
         raise SystemExit("top stocks (1 or more) works on the desk's day trades on stocks only "
                          "(A/B/C, -ATR600, -ATR600U, -BATR) - not the 1-hour swing or the rules with their own replay")
-    # Entries until (entry_until_for): refused for the same rules, and None when it is their own 13:00.
+    # Entries until (entry_until_for): 15:00 unless asked otherwise; None for the swings, which refuse a time.
     entry_until = entry_until_for(setup_ids, entry_until)
 
     # The 1-hour swing (A-H1 / B-H1 / C-H1): positions held across sessions, so it

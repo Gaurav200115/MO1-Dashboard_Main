@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ENTRY_UNTIL } from "./entryUntil";
 
 /**
  * A backtest run's id, from the three things the person actually chose: which
@@ -53,6 +54,7 @@ export function runKey(
   // Top stocks (only the month's N most liquid option stocks): its own run, the same way.
   if (topStocks) base += `|top=${Math.round(topStocks)}`;
   // Entries until another time than the rule's own 13:00 (lib/backtest/entryUntil.ts): its own run, the same way.
-  if (entryUntil) base += `|until=${entryUntil}`;
+  // 13:00 adds nothing, so a 13:00 run keeps the id every run had before the setting.
+  if (entryUntil && entryUntil !== ENTRY_UNTIL.own) base += `|until=${entryUntil}`;
   return createHash("sha1").update(base, "utf8").digest("hex").slice(0, 16);
 }
