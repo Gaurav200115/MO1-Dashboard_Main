@@ -28,7 +28,7 @@ import math
 import re
 from collections import defaultdict
 
-from . import atr_stop, charges, costs, db, hour_swing, mtf_swing, what_if
+from . import afternoon, atr_stop, charges, costs, db, hour_swing, mtf_swing, what_if
 from .adr import adr_pct
 from .ledger import ACCOUNT_MULTIPLE, Ledger, scale_risk, scale_strategy
 from .config import S, ist_time
@@ -258,7 +258,8 @@ def replay_session(conn, day, strategies, floors, log=None, setups=None, ledger=
         raise SystemExit("the 1-hour swing (-H1) holds trades across sessions - replay it with "
                          "`now` or `queue` over a range, not one session")
     if any(engine_of(st) for st in strategies):
-        raise SystemExit("the MTF swing (MTF-1M, MTF-3M) runs over a range - use `now` or `queue`, not one session")
+        raise SystemExit("the MTF swing (MTF-1M, MTF-3M) and NIFTY's afternoon rules (PM-EMA, PM-FIB, PM-ST) run over a "
+                         "range - use `now` or `queue`, not one session")
     notes = {"signals": 0, "rejected": defaultdict(int), "skipped": defaultdict(int),
              "bySetup": defaultdict(int), "symbols": 0, "incomplete": 0}
 
@@ -824,6 +825,18 @@ def run_range(conn, setup_ids, start, end, floors, log=None, on_progress=None, c
         costs.configure(spread_ticks)
         try:
             positions, notes, ledger, sessions = hour_swing.run_range(
+                conn, strategies, chosen, start, end, floors, log=log, on_progress=on_progress,
+                capital=capital, lot_step=lot_step, fixed_capital=fixed_capital)
+        finally:
+            costs.configure(0)
+        return positions, _report(positions, setup_ids, sessions, notes, ledger, spread_ticks)
+
+    # NIFTY's afternoon window (2027-01-01): its own replay (afternoon.py), one trade a day each rule, its own
+    # 13:45-14:20 window and 15:00 / 15:15 exit - reported in the same shape.
+    if engine_of(strategies[0]) == "afternoon":
+        costs.configure(spread_ticks)
+        try:
+            positions, notes, ledger, sessions = afternoon.run_range(
                 conn, strategies, chosen, start, end, floors, log=log, on_progress=on_progress,
                 capital=capital, lot_step=lot_step, fixed_capital=fixed_capital)
         finally:

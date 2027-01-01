@@ -32,7 +32,7 @@ export interface SetupOption {
   standalone?: boolean;
   /**
    * Which book the leg trades on. A run holds exactly one: the desk's own legs
-   * ("desk") or a variant of them ("atr-stop-600", "atr600-u", "desk-b-atr", NIFTY's "nifty-b-atr"). S1-0930 / S1-0945, -P15 / -RV5 / -RV3,
+   * ("desk") or a variant of them ("atr-stop-600", "atr600-u", "desk-b-atr", NIFTY's "nifty-b-atr"), or a rule of its own (NIFTY's afternoon "pm-afternoon"). S1-0930 / S1-0945, -P15 / -RV5 / -RV3,
    * the -SEC filters and NIFTY's -NATR2 were removed 2026-12-21 (archive/removed-strategies-2026-12-21);
    * -H1EQ, -WALL3 / -WALL5, the quant ideas and NIFTY's Gamma Blast 2026-12-30 (archive/removed-strategies-2026-12-30).
    * Mirrors `book_of` in backtest/strategies.py.
@@ -316,6 +316,45 @@ const BACKTEST_ONLY: SetupOption[] = [
       tag: `15-min · sectors ${months}`,
     })
   ),
+
+  /*
+   * NIFTY's afternoon window (2027-01-01, Gaurav: "from 1:45 p.m. to 3 p.m. there is a move in Nifty most of the
+   * times ... the entry can be from 1:45 to 2:20 and exit till 3 p.m. or 3:15"): three rules of their own, each
+   * long or short, entries on the 5-minute closes of 13:45-14:20, NIFTY's weekly ATM call or put, 1 lot, one trade
+   * a day each. Stop = the rule's own line, the premium capped at ₹1,000 a lot; ATR600's ₹600 ladder. v1 holds the
+   * grid's middle settings; each takes its grid winner's after `run.py afternoon`.
+   *
+   * Python: `PMS` in backtest/strategies.py, replayed by backtest/afternoon.py; tests/test_afternoon.py checks
+   * these entries match.
+   */
+  ...(
+    [
+      ["PM-EMA", "nifty-pm-ema", "NIFTY afternoon: 21 / 55 EMA pullback", "21/55 EMA",
+        "The 21 EMA over the 55 (under, for a short); the 3 candles before all close within 0.10% of the 21 EMA, on the 55's right side; the signal candle closes past their high (low). Line: the 55 EMA."],
+      ["PM-FIB", "nifty-pm-fib", "NIFTY afternoon: Fibonacci pullback of the day's move", "Fibonacci",
+        "The day's move to 13:45, at least 0.3%: a pullback to its 38.2% retracement, no close past the 78.6%, then a close past the previous candle the move's way. Line: the 78.6% level."],
+      ["PM-ST", "nifty-pm-st", "NIFTY afternoon: 5-min Supertrend", "Supertrend",
+        "The 5-min Supertrend (10, 3) turns inside the window: trade the new direction. Line: the Supertrend line - out when it turns back."],
+    ] as const
+  ).map(
+    ([setup, strategy, name, tag, rule]): SetupOption => ({
+      setup,
+      strategy,
+      strategyName: name,
+      version: 1,
+      label: name,
+      side: "BOTH",
+      option: "CE/PE",
+      description:
+        `${rule} Entries on the 5-min closes of 13:45-14:20, only the day's way (NIFTY at 13:45 against the previous close); ` +
+        "NIFTY's weekly ATM call or put, 1 lot, one trade a day. A 1-min NIFTY close past the line exits; the premium never loses " +
+        "more than ₹1,000 a lot. Cost at +₹900, +₹600 locked at +₹1,200, then every +₹600. Out at 15:15.",
+      backtestOnly: true,
+      book: "pm-afternoon",
+      tag: `NIFTY · 13:45-14:20 · ${tag}`,
+      instrument: "NIFTY",
+    })
+  ),
 ];
 
 export function listSetups(): SetupOption[] {
@@ -365,7 +404,7 @@ export function mixError(setupIds: string[]): string | null {
     setupIds.map((id) => all.find((s) => s.setup === id)?.book).filter(Boolean)
   );
   if (new Set([...books].map(bookFamily)).size > 1) {
-    return "A/B/C, its variants (-ATR600, -ATR600U, -BATR), NIFTY's -NBATR, the 1-hour swing and the MTF swings are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
+    return "A/B/C, its variants (-ATR600, -ATR600U, -BATR), NIFTY's -NBATR, the 1-hour swing, the MTF swings and NIFTY's afternoon PM- rules are alternatives, not additions — replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)";
   }
   if (books.size > 1) {
     const legs = [...new Set(setupIds)].map(legOf);

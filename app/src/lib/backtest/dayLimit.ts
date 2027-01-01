@@ -12,8 +12,8 @@ export const DAY_LIMIT = { default: 2_500, min: 500, max: 1_000_000 } as const;
 const DAYS = "days the daily loss limit was reached";
 const REFUSED = "daily loss limit";
 
-/** Rules with a replay of their own: they hold for days, or trade once a day. */
-const OWN_REPLAY = ["h1-", "mtf-"];
+/** Rules with a replay of their own: they hold for days, or trade once a day (NIFTY's afternoon PM- rules). */
+const OWN_REPLAY = ["h1-", "mtf-", "pm-"];
 
 /** Whether every one of these setups is a day trade the limit can stop. */
 export function takesDayLimit(setups: Pick<SetupOption, "book">[]): boolean {
