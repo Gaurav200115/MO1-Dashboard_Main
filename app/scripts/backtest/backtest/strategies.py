@@ -432,8 +432,49 @@ MTFS = (_mtf("MTF-1M", "mtf-swing-1m", "MTF swing: top 3 sectors by 1-month retu
         _mtf("MTF-3M", "mtf-swing-3m", "MTF swing: top 3 sectors by 3-month return (stock, Kotak MTF)", 63))
 
 
+# ---------------- NIFTY's afternoon window (2027-01-01) ----------------
+#
+# Gaurav: "from 1:45 p.m. to 3 p.m. there is a move in Nifty most of the times ... the entry can be from 1:45 to
+# 2:20 and exit till 3 p.m. or 3:15", three strategies on his indicators. afternoon.py has the rules, the grid
+# that tunes them (run.py afternoon) and the baseline study. One setup a strategy, each its own rule, long or
+# short (the call or the put, NIFTY's weekly ATM, 1 lot), one trade a day each, entries on the 5-minute closes
+# of 13:45-14:20. Stop = the rule's own line, the premium capped at Rs 1,000 a lot; ATR600's Rs 600 ladder.
+#
+# v1 carries the grid's middle values, for the page to run before the grid has: after the grid, each takes its
+# winner's settings (answer 6: "only the best version of each strategy becomes a normal Backtest page setup").
+PM_RISK = {
+    "lots": 1,
+    "moneyness": "ATM",
+    "stopBasis": "line",
+    "maxRiskRupees": 1000,
+    "rupeesPerTrade": 600,
+    "rewardMultiple": 2,
+    "trailStartMultiple": 2,
+    "trailLockMultiple": 1,
+    "trail": "ladder",
+    "breakevenAtR": 1.5,
+    "ladderBasis": "fixed",
+}
+PM_COMMON = {"engine": "afternoon", "instrument": "NIFTY", "dayFilter": True, "exitIst": "15:15"}
+
+
+def _pm(setup, sid, rule, name, params):
+    return {"id": sid, "version": 1, "name": name, "backtestOnly": True, "book": "pm-afternoon", "setups": [setup],
+            "setupLabels": {setup: name}, "sides": {setup: "BOTH"}, "legs": {},
+            "params": dict(PM_COMMON, rule=rule, **params), "risk": dict(PM_RISK)}
+
+
+PMS = (_pm("PM-EMA", "nifty-pm-ema", "ema", "NIFTY afternoon: 21 / 55 EMA pullback",
+           {"huddleBars": 3, "hugPct": 0.10}),
+       _pm("PM-FIB", "nifty-pm-fib", "fib", "NIFTY afternoon: Fibonacci pullback of the day's move",
+           {"retraceMin": 0.382, "pivotConfluence": False, "minMovePct": 0.3}),
+       _pm("PM-ST", "nifty-pm-st", "st", "NIFTY afternoon: 5-min Supertrend",
+           {"stPeriod": 10, "stMultiplier": 3, "stEntry": "flip"}))
+
+
 def engine_of(strategy):
-    """Which engine replays the MTF swing ("mtf"); None for every other rule."""
+    """Which engine replays a rule with a replay of its own: the MTF swing ("mtf"), NIFTY's afternoon window
+    ("afternoon"); None for every other rule."""
     return strategy["params"].get("engine")
 
 
@@ -454,7 +495,7 @@ def leg_of(strategy, setup):
 ALL_STRATEGIES = (BREAKOUT_RETRACE_21EMA, BREAKDOWN_RETRACE_21EMA,
                   BREAKOUT_RETRACE_21EMA_ATR600, BREAKDOWN_RETRACE_21EMA_ATR600,
                   BREAKOUT_RETRACE_21EMA_U, BREAKDOWN_RETRACE_21EMA_U,
-                  B_ATR_LONG, B_ATR_SHORT, NIFTY_B_ATR_LONG, NIFTY_B_ATR_SHORT, H1_LONG, H1_SHORT) + MTFS
+                  B_ATR_LONG, B_ATR_SHORT, NIFTY_B_ATR_LONG, NIFTY_B_ATR_SHORT, H1_LONG, H1_SHORT) + MTFS + PMS
 STRATEGIES = {s["id"]: s for s in ALL_STRATEGIES}
 
 
@@ -565,8 +606,9 @@ def selection(setup_ids):
     # run - except within a family (BOOK_FAMILY), one version of each leg.
     books = {book_of(STRATEGIES[sid]) for sid in chosen}
     if len({family_of(b) for b in books}) > 1:
-        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -BATR), NIFTY's -NBATR, the 1-hour swing and the MTF swings are alternatives, "
-                         "not additions - replay each set in a run of its own (A-ATR600U / C-ATR600U may run with B-ATR600)")
+        raise SystemExit("A/B/C, its variants (-ATR600, -ATR600U, -BATR), NIFTY's -NBATR, the 1-hour swing, the MTF swings and "
+                         "NIFTY's afternoon PM- rules are alternatives, not additions - replay each set in a run of its own "
+                         "(A-ATR600U / C-ATR600U may run with B-ATR600)")
     if len(books) > 1:
         legs = [leg_of(STRATEGIES[SETUPS[s]["strategy"]], s) for s in set(setup_ids)]
         twice = sorted({leg for leg in legs if legs.count(leg) > 1})

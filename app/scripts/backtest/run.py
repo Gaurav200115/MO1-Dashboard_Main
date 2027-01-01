@@ -46,6 +46,17 @@ Every command that replays takes --setups, defaulting to all of them:
                       volume, 21 EMA, ATR) and each trade's option minutes - saved in
                       Mongo trade_candles, read-only on the archive
 
+    --setups PM-EMA PM-FIB PM-ST
+                      NIFTY's afternoon window: entries on the 5-min closes of 13:45-14:20, the weekly ATM
+                      call or put, 1 lot, stop = the rule's own line (premium capped Rs 1,000 a lot), Rs 600
+                      ladder, out at 15:15 - backtest only (now / queue). See README "NIFTY's afternoon window"
+
+    afternoon --from F [--to T]
+                      NIFTY's afternoon window: the baseline study (does NIFTY move 13:45-15:15?) and the
+                      grid - 116 settings of PM-EMA / PM-FIB / PM-ST, chosen on --choose-from .. --check-from,
+                      checked after it and on the years before - LOGS/afternoon-study-<from>_<to>/ and Mongo
+                      afternoon_study. Read-only on the archive; waits out market hours
+
     holdstudy --run R [R ...]
                       what if we had held? each trade's stock over the next 1-3 sessions
                       from the signal day's 15:14 close, in daily ATRs, with and without
@@ -321,6 +332,31 @@ def cmd_trendstudy(args):
     return 0
 
 
+# ---------------- NIFTY's afternoon window (2027-01-01) ----------------
+
+def cmd_afternoon(args):
+    """The baseline study and the grid of PM-EMA / PM-FIB / PM-ST (afternoon.py). Writes
+    LOGS/afternoon-study-<from>_<to>/ and, unless --no-mongo, Mongo `afternoon_study`."""
+    from backtest import afternoon
+    results = _results()
+    end = args.end or dt.date.today()
+    if args.check_from <= args.choose_from:
+        raise SystemExit("--check-from must come after --choose-from")
+    mongo = None if args.no_mongo else results.client()
+    try:
+        with archive.connect() as conn:
+            doc = afternoon.run_study(afternoon.ArchiveSource(conn), args.start, end, args.choose_from,
+                                      args.check_from, args.spread_ticks, log=print)
+        folder = afternoon.save(doc, None if mongo is None else results.database(mongo))
+    finally:
+        if mongo is not None:
+            mongo.close()
+    print(doc["report"])
+    print(f"\nsaved: {folder}/report.txt, grid.csv, baseline.csv"
+          + ("" if args.no_mongo else f"; Mongo afternoon_study id {doc['_id']}"))
+    return 0
+
+
 # ---------------- the hold study ----------------
 
 def cmd_holdstudy(args):
@@ -526,6 +562,20 @@ def main():
     p.set_defaults(fn=cmd_trendstudy)
 
 
+    p = sub.add_parser("afternoon")
+    p.add_argument("--from", dest="start", type=_date, required=True,
+                   help="first day - as far back as the archive's NIFTY minutes go (5 years) for the baseline "
+                        "and the points check; trades need option minutes")
+    p.add_argument("--to", dest="end", type=_date, default=None, help="default: today")
+    p.add_argument("--choose-from", type=_date, default=dt.date(2026, 1, 1),
+                   help="the months the settings are chosen on start here (default 2026-01-01)")
+    p.add_argument("--check-from", type=_date, default=dt.date(2026, 9, 1),
+                   help="the check months start here (default 2026-09-01); before --choose-from = the older years")
+    p.add_argument("--spread-ticks", type=int, default=1, choices=(0, 1, 2),
+                   help="ticks paid on entry and given up on exit (default 1); charges always")
+    p.add_argument("--no-mongo", action="store_true", help="files only, nothing written to Mongo")
+    p.set_defaults(fn=cmd_afternoon)
+
     p = sub.add_parser("holdstudy")
     p.add_argument("--run", dest="runs", nargs="+", required=True,
                    help="finished backtest run id(s), as the Backtest page lists them")
@@ -571,7 +621,9 @@ def main():
     # The MTF swing reads stock prices, which go back 5 years; the limit is for the option replays.
     picked = getattr(args, "setups", None) or []
     ideas = bool(picked) and all(engine_of(STRATEGIES[SETUPS[s]["strategy"]]) for s in picked)
-    if getattr(args, "start", None) and not ideas and (args.end - args.start).days > S.MAX_RANGE_DAYS:
+    # The afternoon study reads NIFTY alone, a day at a time: years are fine.
+    if getattr(args, "start", None) and args.command != "afternoon" and not ideas \
+            and (args.end - args.start).days > S.MAX_RANGE_DAYS:
         parser.error(f"range longer than {S.MAX_RANGE_DAYS} days")
     return args.fn(args)
 

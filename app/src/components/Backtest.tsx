@@ -269,7 +269,7 @@ function defaultPicks(setups: SetupOption[], instrument: Instrument): string[] {
  * Strategy groups kept visible in the picker however old: every backtest rule
  * still in the code.
  */
-const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "desk-b-atr", "nifty-b-atr", "h1-option"];
+const PINNED_BOOKS = ["atr-stop-600", "atr600-u", "desk-b-atr", "nifty-b-atr", "h1-option", "pm-afternoon"];
 const isPinned = (book: string) => PINNED_BOOKS.includes(book) || book.startsWith("mtf-");
 
 /** The MTF swing reads stock prices, which go back further than the options: their dates, else null. */

@@ -123,6 +123,13 @@ def trade_document(position, run_id):
                       "profit": w["profit"], "step": w["step"]}
                 for key, w in context["whatIf"].items()}
 
+    # NIFTY's afternoon rules (afternoon.py): the rule, its line, the premium stop and ladder it set, and the
+    # day it was taken on (expiry day, the day's direction at 13:45).
+    if context.get("pmStop"):
+        trigger["pm"] = {"rule": context.get("rule"), "line": context.get("pivot"), "lineAtEntry": context.get("pivotValue"),
+                         "signal": context.get("signal"), "expiryDay": context.get("expiryDay"),
+                         "dayDirection": context.get("dayDirection"), "stop": dict(context["pmStop"])}
+
     # Break-even variants only: when the stop moved to the entry price.
     if context.get("breakeven"):
         trigger["breakeven"] = {"at": _ms(context["breakeven"]["at"]),

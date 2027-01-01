@@ -22,6 +22,7 @@ python run.py daycheck --day 2026-12-09     the desk's stocks that day: its numb
 python run.py now   --from A --to B         replay a range here and now
 python run.py queue --from A --to B         hand it to the worker instead
 python run.py recharge                      re-price every stored run's charges at today's rates
+python run.py afternoon --from A            NIFTY's afternoon window: the baseline study + the 116-setting grid
 ```
 
 `check`, `coverage`, `levels` and `session` write nothing. `now`, `queue` and `recharge` write to Mongo.
@@ -465,7 +466,52 @@ the trail. A session that opens under the stop sells at the open.
 
 `tests/test_mtf_swing.py`.
 
-## Tests
+## NIFTY's afternoon window (`--setups PM-EMA PM-FIB PM-ST`; `run.py afternoon`; 2027-01-01)
+
+Gaurav: "from 1:45 p.m. to 3 p.m. there is a move in Nifty most of the times ... the entry can be from 1:45 to
+2:20 and exit till 3 p.m. or 3:15", three strategies on his indicators, each optimised and backtested. He said
+yes to all six of: the three rules below; the day's direction as a filter, tested with and without; stop = the
+rule's own line, premium capped at Rs 1,000 a lot, the Rs 600 ladder, out at 15:00 or 15:15 (both tested), no
+fixed targets; a small grid chosen on Jan-Aug 2026 and checked on Sep-Dec 2026 and on older years; expiry day
+traded but reported apart; the baseline study first, the grid as one command on the VPS, and each strategy's
+winner becoming its Backtest page setup. `backtest/afternoon.py` has all of it in one place.
+
+Common to the three: NIFTY spot on 5-minute candles from 09:15, the indicators running on across sessions as on
+the chart. Entries on the close of a candle that starts at or after 13:45 and closes by 14:20 (13:45 ... 14:15,
+so 13:49 ... 14:19), on NIFTY's weekly ATM option - call for a long, put for a short - 1 lot; on expiry day the
+contract expiring that day. One trade a rule a day. `dayFilter`: longs only if NIFTY at 13:45 is over the
+previous session's close, shorts only under it. The line: a 1-minute NIFTY close beyond it exits at that
+minute's option close; the premium may not lose more than Rs 1,000 a lot (floored to the tick, as B-BATR),
+tested on each option minute's low; ATR600's ladder - cost at +Rs 900, +Rs 600 locked at +Rs 1,200, every
++Rs 600. Out at `exitIst` on the last option price before it.
+
+| Rule | Entry | Line | Grid |
+|---|---|---|---|
+| PM-EMA | 21 EMA over the 55; the N candles before all CLOSE within x% of the 21 EMA and over the 55; the candle closes over their highest high and over the 21 (short: mirror) | the 55 EMA, as it moves | N 2/3/4, x 0.05/0.10/0.15% |
+| PM-FIB | the day's move = high/low of the candles closed by 13:45 (low first = up), at least m% of NIFTY; after its end a candle reaches the r retracement, none closes past 78.6%, a window candle closes past the previous candle's high, still inside the move (short: mirror); pivot bonus = a desk pivot inside 38.2-61.8% | the 78.6% level | r 38.2/50%, bonus on/off, m 0.3/0.5% |
+| PM-ST | 5-min Supertrend (TradingView's) turns in the window (flip), or holds while a candle tests within 0.5 ATR of it and closes its colour beyond it (pullback) | the Supertrend line | period 7/10/14 x 2/3, flip/pullback |
+
+Each also x day filter on/off x out 15:00/15:15: 36 + 32 + 48 = 116 settings. The Backtest page setups are
+v1 with the grid's middle values (EMA 3 / 0.10%, FIB 38.2% / no bonus / 0.3%, ST 10x3 flip; filter on, out
+15:15); after the grid each takes its winner's and a new version. They run together or apart (book
+`pm-afternoon`, one ledger), never with another set; no entries-until, daily limit or top stocks (their own
+window, one index).
+
+**`run.py afternoon --from 2022-01-01`** (on the VPS, after 15:15 - it waits out market hours, and ends its
+read transaction every day): reads NIFTY's minutes from `--from` (5 years where the archive has them) and
+writes LOGS/afternoon-study-<from>_<to>/ (report.txt, grid.csv, baseline.csv) and Mongo `afternoon_study`:
+
+- **the baseline**: the 13:45 -> 15:00 / 15:15 move (median, share over 0.25% / 0.5%), how often it went the
+  day's way, against the same 90 minutes at 09:15 / 10:45 / 12:15; expiry days apart, by year; and the yardstick
+  - the ATM option the day's way at 13:45, no stop, out 15:00 / 15:15.
+- **the grid**: every setting after charges and a 1-tick spread (`--spread-ticks`), split into the older years
+  (before `--choose-from`, default 2026-01-01), the months chosen on and the check months (from `--check-from`,
+  default 2026-09-01), each with long / short and expiry day / other days. A setting **passes** with 20+ trades
+  and a profit in the months chosen on, 8+ trades and a profit in the check months, and no loss in the older
+  years when they hold 20+ trades. The winner = the passing setting with the most profit in the months chosen
+  on; its trades (and the top 3's) are kept. Also every signal in NIFTY points (spot only: the line and the exit
+  time, no option) over every day with minutes, as a check reaching back further than the option minutes.
+
 
 No database and no network — the pure parts of the engine, plus one whole session replayed against
 a stand-in archive:
@@ -484,7 +530,7 @@ python tests/test_ledger.py      the capital ledger: balance, skips, the 2x acco
 python tests/test_costs.py       realistic costs: spread at close, step-cost gate, fixed capital, run id
 python tests/test_day_loss_limit.py  no new trade once the day's closed trades have lost the limit
 python tests/test_top_stocks.py  top stocks: the month's first N by rank only, re-picked each month
-python tests/test_entry_until.py entries until: 13:00 by default, till 15:15 when set, run id, the rule check
+python tests/test_entry_until.py entries until: 15:00 by default, 13:00 as live, run id, the rule check
 python tests/test_charges.py     charges per trade and run.py recharge
 python tests/test_what_if.py     every trade under the live exit and the 1.5R break-even
 python tests/test_atr600u.py     ATR600U: re-break / 1-min close at the EMA, 0.15% zone, SL capped Rs 1,000
@@ -498,11 +544,12 @@ python tests/test_hour_swing.py  the 1-hour swing: candles, 55 EMA + ATR, ATR/2 
 python tests/test_b_atr.py       B on the ATR stop: B's risk, A and C as the desk, runs with them, setups.ts
 python tests/test_nifty_batr.py  -BATR on NIFTY's weekly options: the switches, 1 lot of 65, capped ATR stop, once a day
 python tests/test_mtf_swing.py   the MTF swing: sectors, range, cross, volume price, order, stop, trail, a slow second version
+python tests/test_afternoon.py   NIFTY's afternoon window: the three rules, the line stop, the grid, the study
 python tests/test_analysis.py    Trade analytics: the per-trade review, the what-if groups, the exit shapes and the A/C filters
 python tests/test_market_hours.py the worker sits out Mon-Fri 09:15-15:15 IST
 ```
 
-1,076 checks, plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
+1,133 checks (1,134 where pymongo is installed), plus, for the live desk, `node scripts/test-live-desk.mjs` (115), `node scripts/test-levels-ts.mjs` (23), `node scripts/test-feed.mjs` (44 - the Kite feed and the 09:00 reminder) and `node scripts/test-gate-ts.mjs` (6 - the Kite rate gates). `test_strategies.py` is the one that keeps the pair honest: each rule can be
 correct on its own and the two still wrong together. Give the long rule three slots and the
 short rule three more and the replay runs six positions where the desk runs three, on twice
 the risk, with every figure downstream of it inflated.
